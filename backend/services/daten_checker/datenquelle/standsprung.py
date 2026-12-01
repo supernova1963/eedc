@@ -37,8 +37,11 @@ und dessen Monatswert die Summe (``SUMME_NEU_FELDER``: ``km_gefahren`` — ``lad
 aus dem Kanal), beginnt die Summe in HA mitten in der Reihe neu, während der Stand weiterläuft (``zaehlerstand_sprung.
 finde_summe_neu``). Tag und Tabelle zählen den Stand, der Monatswert (Monatsabschluss-Vorschlag, «Aus HA laden») die Summe — für
 denselben Monat zwei Zahlen. Die Zeile nennt den Tag mit beiden Tageszahlen. Lösungsweg an der Quelle: «Summe anpassen» in HA an
-der genannten Stunde auf die Zunahme des Stands, danach «Aus Home Assistant neu übernehmen» — dann zählen Tag, Tabelle und
-Monatswert dieselbe Zahl. Warnung mit Aktion wie ein Mengen-Fund.
+der genannten Stunde auf die Zunahme des Stands, danach gleicht eedc nachts ab (oder sofort mit «Aus Home Assistant neu
+übernehmen» in der Reparatur-Werkbank) — dann zählen Tag, Tabelle und Monatswert dieselbe Zahl. **«Ein Sensor je Feld» (E1 a):**
+dieser Fall hat keinen Knopf in eedc (Auskunft): innerhalb der Statistik des zugeordneten Sensors verwirft eedc nichts, der
+Lösungsweg liegt in Home Assistant (Summe anpassen bzw. Template-Helfer). Bis dahin war der Knopf ein Sprung in die Werkbank
+(«Werte davor verwerfen»). Steht in derselben Zeile ein Mengen-Fund, trägt sie dessen Aktion.
 
 Der Kanalwert eines Mengen-Kanals ist ``sum + offset``; die Differenz zweier Zeilen derselben Quelle ist Δ ``sum`` — der Kern
 liest ``sum`` und ``state`` wörtlich.
@@ -71,6 +74,7 @@ from backend.services.daten_checker.kategorien import (
     CheckSeverity,
     aktion_spiegel_abgleich_tag,
 )
+from backend.services.daten_checker.ziele import ziel_werkbank
 
 #: Wie viele Funde die Meldung beim Namen nennt.
 BEISPIELE = 5
@@ -192,7 +196,8 @@ SATZ_WAS = ("In diesen Stunden ist der Zählerstand eines Sensors gesprungen —
             "und Jahr.")
 SATZ_BEGINN = ("Beginnt die Statistik eines Sensors in Home Assistant mit einem großen Stand statt bei 0 — etwa, weil sie "
                "importiert wurde —, zählt Home Assistant diesen Stand als Menge der ersten Stunde, eedc ebenso.")
-SATZ_MENGE = ("Gefunden: {namen}. Lösung in Home Assistant: Einstellungen → Werkzeuge → Statistik (in älteren "
+SATZ_MENGE = ("Gefunden: {namen}. Erster Schritt, in Home Assistant (der Knopf „Aus Home Assistant neu übernehmen“ wirkt "
+              "erst danach): Einstellungen → Werkzeuge → Statistik (in älteren "
               "Home-Assistant-Versionen: Entwicklerwerkzeuge → Statistik) → den Sensor suchen → beim Symbol „Summe anpassen“ "
               "unter „Zeitpunkt auswählen“ die Zeit des Sprungs in der genannten Stunde wählen, bei „Neuer Wert“ die echte "
               "Menge eintragen und „Anpassen“ drücken. eedc gleicht die "
@@ -211,12 +216,16 @@ SATZ_STAND = ("Bei Zählerständen (Gas, Wasser, Öl, Kilometerstand) rechnen Ta
 SATZ_SUMME_NEU = ("An einem Zählerstand, dessen Monatswert eedc aus der Summe der Statistik liest (gefahrene Kilometer), hat Home "
                   "Assistant die Summe neu begonnen, während der Stand weiterlief — meist nach einer Lücke in der Statistik. Tag "
                   "und Tabelle zählen die Zunahme des Stands, der Monatswert (Vorschlag im Monatsabschluss, „Aus HA laden“) "
-                  "nur die Summe: für denselben Monat stehen zwei Zahlen. Gefunden: {namen}. Lösung in Home Assistant: "
+                  "nur die Summe: für denselben Monat stehen zwei Zahlen. Gefunden: {namen}. Weg 1 in Home Assistant: "
                   "Einstellungen → Werkzeuge → Statistik (in älteren Home-Assistant-Versionen: Entwicklerwerkzeuge → Statistik) "
                   "→ den Sensor suchen → beim Symbol „Summe anpassen“ unter „Zeitpunkt auswählen“ die genannte Stunde wählen, "
-                  "bei „Neuer Wert“ die Zunahme des Stands in dieser Stunde eintragen und „Anpassen“ drücken. Danach hier „Aus "
-                  "Home Assistant neu übernehmen“ — dann zählen Tag, Tabelle und Monatswert dieselbe Zahl. Gespeicherte Monate "
-                  "ändern sich nicht von allein: im Monatsabschluss neu übernehmen oder von Hand berichtigen.")
+                  "bei „Neuer Wert“ die Zunahme des Stands in dieser Stunde eintragen und „Anpassen“ drücken. eedc gleicht die "
+                  "berichtigte Statistik beim nächsten nächtlichen Abgleich von selbst ab — oder sofort in der Reparatur-Werkbank "
+                  "mit der Operation „Aus Home Assistant neu übernehmen“ für den genannten Tag; dann zählen Tag, Tabelle und "
+                  "Monatswert dieselbe Zahl. Weg 2, wenn die Kilometer davor ohnehin nicht stimmen: in Home Assistant einen "
+                  "Template-Helfer anlegen, der erst ab der genannten Stunde zählt, und ihn diesem Feld zuordnen — eedc zeigt, "
+                  "was Home Assistant führt, und verwirft Werte innerhalb der Statistik des zugeordneten Sensors nicht. "
+                  "Gespeicherte Monate ändern sich nicht von allein: im Monatsabschluss neu übernehmen oder von Hand berichtigen.")
 
 
 class ZaehlerstandSpringtChecks:
@@ -237,8 +246,9 @@ class ZaehlerstandSpringtChecks:
         mengen = [f for f in funde if not f.stand]
         staende = [f for f in funde if f.stand and not f.summe_neu]
         summe_neu = [f for f in funde if f.summe_neu]
-        # Fund-Päckchen G: «Summe beginnt neu» hat wie ein Mengen-Fund einen Weg in HA und den Schritt danach in eedc.
-        mit_aktion = mengen or summe_neu
+        # Fix 4.3.3 (F2): «Aus Home Assistant neu übernehmen» nur für Mengen-Funde. «Summe beginnt neu» hat keinen Knopf in eedc
+        # («Ein Sensor je Feld», E1 a): der Lösungsweg liegt in Home Assistant (Summe anpassen bzw. Template-Helfer).
+        mit_aktion = mengen
         teile = ([SATZ_WAS] if mengen or staende else []) + (
             [SATZ_BEGINN] if any(f.sprung.art == BEGINN for f in funde) else [])
         if mengen:

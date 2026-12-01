@@ -238,11 +238,14 @@ async def _emob_komp_und_deckung(db, anlage, investitionen_by_id: dict, datum: d
     from backend.services.energie_profil.kanal_stunden import GRUPPE_EMOB, komponenten_der_tage
     from backend.services.snapshot.komponenten_beitraege import wallbox_deckt_ladung_ab
 
+    from backend.services.snapshot.feld_bis_grenze import mapping_des_tags
+
     komp = (await komponenten_der_tage(db, anlage.id, datum, datum, gruppen=(GRUPPE_EMOB,))).get(datum) or {}
+    mapping = await mapping_des_tags(db, anlage, datum)     # K1 «Keine», Abschnitt 2i: die Wallbox-Regel gilt je Tag
     deckt = wallbox_deckt_ladung_ab(
-        investitionen_by_id.values(), anlage.sensor_mapping, datum=datum,
+        investitionen_by_id.values(), mapping, datum=datum,
         ist_verfuegbar=lambda i, _f: f"wallbox_{i.id}" in komp,
-    ) or wallbox_deckt_ladung_ab(investitionen_by_id.values(), anlage.sensor_mapping, datum=datum)
+    ) or wallbox_deckt_ladung_ab(investitionen_by_id.values(), mapping, datum=datum)
     return komp, deckt
 
 
@@ -267,9 +270,9 @@ def _emob_ladung_leistung(zeilen: list, geraete: list[str], investitionen_by_id:
     """Leistungspfad der Tagesladung (BB2, Rückfall): je Serie ``wallbox``/``eauto`` der Geräte die Σ der Stunden-
     ``komponenten`` (dieselben Zeilen und Schlüssel wie ``/stunden``), davon der Betrag, summiert — Reihenfolge und
     Betrag je Serien-Summe wie bis dahin der Client (``TagKomponenten.tsx``: ``Math.abs`` der Tagessumme). Die
-    N-555-Serienregel beim Lesen (``emob_auto_verdraengt``): Bestandsstunden vor dem 25.9.2026 können Wallbox- und
-    E-Auto-Serie derselben Ladung tragen. ``None`` ohne Serie."""
-    from backend.services.live_sensor_config import emob_auto_verdraengt
+    N-555-Serienregel beim Lesen (``emob_auto_verdraengt`` über ``verdraengte_autos``): Bestandsstunden vor dem 25.9.2026
+    können Wallbox- und E-Auto-Serie derselben Ladung tragen. ``None`` ohne Serie."""
+    from backend.services.live_sensor_config import verdraengte_autos
     from ._shared import _key_to_serie_info
 
     inv_map = {int(i): inv for i, inv in investitionen_by_id.items()}
@@ -280,8 +283,11 @@ def _emob_ladung_leistung(zeilen: list, geraete: list[str], investitionen_by_id:
             serien.append((info["kategorie"], key.split("_")[1], key))
     if not serien:
         return None
-    if emob_auto_verdraengt(((kat, i) for kat, i, _ in serien), investitionen_by_id, datum):
-        serien = [s for s in serien if s[0] != "eauto"]
+    # N11 (Regel 6): eine Wallbox verdrängt das E-Auto nur, wenn ihre Serie an dem Tag Werte hat; N12: hat auch das Auto
+    # keine, fällt es wie bisher — dieselbe Stelle wie Live und Langzeitstatistik (``verdraengte_autos``).
+    werte = {i: [(z.komponenten or {}).get(key) for z in zeilen] for kat, i, key in serien}
+    weg = verdraengte_autos(((kat, i) for kat, i, _ in serien), investitionen_by_id, datum, werte)
+    serien = [s for s in serien if s[0] != "eauto" or str(s[1]) not in weg]
     summe = 0
     for _, _, key in serien:
         serie = 0
@@ -658,7 +664,7 @@ async def _wp_strom_je_geraet(ctx: _TagKontext) -> None:
     # Nenner?" — und das entscheidet die K3-Stufe des Bezugs, nicht das
     # Kennzeichen. Gemessen: 3,00 statt 3,75 an derselben Anlage.
     _stufe_je_inv = await get_wp_strom_stufe_je_investition(
-        ctx.db, ctx.anlage, investitionen_by_id,
+        ctx.db, ctx.anlage, investitionen_by_id, tag=datum,      # N10 (Regel 5): die Stufe des Tags
     )
     # N-766: die Summanden des Tages (Strom Heizen/Warmwasser) — Zweig 1 liest sie bei getrennter Strommessung mit.
     _summanden_tag = summanden_aus_tageswerten(_tagesdetail.werte_je_inv)
@@ -1299,9 +1305,13 @@ async def _ohne_handgriff_im_tag(db, anlage_id: int, datum: date, investitionen_
     from backend.core.tageswert_grund import GRUND_KEINE_ZAEHLERSTAENDE, TAGESWERT_GRUND_KURZ
     from backend.services.daten_checker.datenquelle.geloescht import tag_vor_erster_zeile
 
+    from backend.services.snapshot.aggregator import _vor_beginn_des_tags
+
     ohne = {GRUND_ZEITRAUM}
     wp = tuple(f"inv:{i}:" for i, inv in investitionen_by_id.items() if inv.typ == "waermepumpe")
-    if wp and await tag_vor_erster_zeile(db, anlage_id, datum, wp):
+    # N10 (Entscheid Master H-N10-4, T1): ebenso vor dem Beginn der Quelle eines Stromfelds — dort ist nichts nachzurechnen.
+    if wp and (await tag_vor_erster_zeile(db, anlage_id, datum, wp)
+               or any(k.startswith(wp) for k in await _vor_beginn_des_tags(db, anlage_id, datum))):
         ohne.add(TAGESWERT_GRUND_KURZ[GRUND_KEINE_ZAEHLERSTAENDE])
     return frozenset(ohne)
 

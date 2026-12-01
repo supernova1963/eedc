@@ -76,7 +76,6 @@ GET /api/datenquellen/{anlage_id}/felder
 GET /api/datenquellen/{anlage_id}/ha/sensoren
 GET /api/datenquellen/{anlage_id}/korrektur-laeufe
 GET /api/datenquellen/{anlage_id}/korrektur-lauf/{lauf}
-GET /api/datenquellen/{anlage_id}/wartende-wechsel
 GET /api/diagnostics/live-snapshot-5min
 GET /api/docs
 GET /api/dokumentation/_selftest
@@ -97,6 +96,7 @@ GET /api/energie-profil/{anlage_id}/tage
 GET /api/energie-profil/{anlage_id}/tage-werte
 GET /api/energie-profil/{anlage_id}/tagesprognose
 GET /api/energie-profil/{anlage_id}/verfuegbare-monate
+GET /api/energie-profil/{anlage_id}/verfuegbare-tage
 GET /api/energie-profil/{anlage_id}/waerme-temperaturen-stunden
 GET /api/energie-profil/{anlage_id}/waerme-verlauf
 GET /api/energie-profil/{anlage_id}/waerme-verlauf-stunden

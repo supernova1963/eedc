@@ -252,10 +252,17 @@ def _pool_schutz(
     return dedupliziert
 
 
+def wallbox_hat_werte(werte: Iterable) -> bool:
+    """**Nachtrag N11 (Regel 6, Entscheid Master 29.11.2026):** hat die Leistungsreihe einer Wallbox am Tag Werte? Eine gemessene
+    0 W ist ein Wert; nur eine Reihe ohne jeden Wert am Tag zählt nicht."""
+    return any(v is not None for v in werte)
+
+
 def emob_auto_verdraengt(
     serien: Iterable[tuple[str, str]],
     investitionen: Mapping[str, object],
     tag: Optional[date],
+    werte_je_wallbox: Optional[Mapping[str, Iterable]] = None,
 ) -> bool:
     """Die Quellen-Regel für E-Mob im Tagesverlauf (#356, N-555 Stufe 2) — **die eine Stelle für HA- und MQTT-Weg**
     (N-779): steht eine Serie einer am ``tag`` in Betrieb befindlichen Wallbox da, fallen die E-Auto-Serien.
@@ -294,7 +301,39 @@ def emob_auto_verdraengt(
             return True
         return inv.ist_aktiv_an(tag)
 
-    return any(kategorie == "wallbox" and _in_betrieb(inv_id) for kategorie, inv_id in serien)
+    # ⭐ Nachtrag N11, Regel 6 (Entscheid Master 29.11.2026): kennt der Aufrufer die Werte der Leistungsreihen des Tages
+    # (``werte_je_wallbox``: je Wallbox die Werte ihrer Reihe am Tag), verdrängt nur eine Wallbox, deren Reihe an dem Tag Werte
+    # hat (``wallbox_hat_werte``) — die Kurve des E-Autos erscheint nur, wo die Wallbox keine hat. Ohne die Werte (Serien-Bau
+    # vor dem Abruf) gilt die Regel wie bisher. Entschieden an den Daten der Reihe, nicht am Beginn ihres eedc-Kanals.
+    def _mit_werten(inv_id: str) -> bool:
+        return werte_je_wallbox is None or wallbox_hat_werte(werte_je_wallbox.get(str(inv_id)) or ())
+
+    # ⭐ Nachtrag N12 (Entscheid Master 30.11.2026): die Kurve des E-Autos steht nur, wo die Wallbox am Tag keine Werte hat
+    # UND das Auto welche hat. Hat auch kein Auto Werte, verdrängt die Wallbox in Betrieb wie bisher (keine leere Auto-Serie).
+    # Ein Auto, dessen Werte der Aufrufer nicht kennt (nicht in ``werte_je_wallbox``, z. B. vor dem HA-Abruf), zählt nicht als
+    # «ohne Werte».
+    serien = list(serien)
+    autos = [str(inv_id) for kategorie, inv_id in serien if kategorie == "eauto"]
+    ohne_auto_werte = werte_je_wallbox is not None and bool(autos) and all(
+        a in werte_je_wallbox and not wallbox_hat_werte(werte_je_wallbox[a]) for a in autos)
+    return any(kategorie == "wallbox" and _in_betrieb(inv_id) and (_mit_werten(inv_id) or ohne_auto_werte)
+               for kategorie, inv_id in serien)
+
+
+def verdraengte_autos(
+    serien: Iterable[tuple[str, str]],
+    investitionen: Mapping[str, object],
+    tag: Optional[date],
+    werte_je_geraet: Mapping[str, Iterable],
+) -> set[str]:
+    """**Nachtrag N12:** die ``inv_id`` der E-Autos, deren Serie am ``tag`` fällt — ``emob_auto_verdraengt`` je Auto (mit den
+    Wallboxen), mit den Werten der Leistungsreihen am Tag (``werte_je_geraet``: je Wallbox und je E-Auto). Die eine Stelle
+    für Live-Tagesverlauf, Langzeitstatistik und Tag-Ansicht."""
+    serien = [(kategorie, str(inv_id)) for kategorie, inv_id in serien]
+    wallboxen = [s for s in serien if s[0] == "wallbox"]
+    return {inv_id for kategorie, inv_id in serien
+            if kategorie == "eauto" and emob_auto_verdraengt(wallboxen + [(kategorie, inv_id)], investitionen, tag,
+                                                             werte_je_geraet)}
 
 
 def _emob_quelle(
@@ -321,6 +360,8 @@ def baue_investitions_serien(
     inv_live_map: dict[str, dict[str, str]],
     investitionen: dict[str, "object"],
     tag: Optional[date] = None,
+    *,
+    emob_regel: bool = True,
 ) -> tuple[list[TagesverlaufSerie], dict[str, list[str]]]:
     """Single Source of Truth für die Investitions-Serien-Selektion des
     Tagesverlaufs (Issue #318, M1).
@@ -358,7 +399,8 @@ def baue_investitions_serien(
     """
     serien, serie_entities = _serien_je_investition(inv_live_map, investitionen)
     dedupliziert = _pool_schutz(serien, serie_entities)
-    dedupliziert = _emob_quelle(dedupliziert, serie_entities, investitionen, tag)
+    if emob_regel:      # N11 (Regel 6): ``False`` — der Aufrufer wendet die Regel nach dem Abruf mit den Werten an
+        dedupliziert = _emob_quelle(dedupliziert, serie_entities, investitionen, tag)
     return dedupliziert, serie_entities
 
 

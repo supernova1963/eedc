@@ -132,6 +132,14 @@ export interface TagWerte {
   /** #110: V2H-Rückspeisung des E-Autos ins Haus (Tagesgröße aus dem Zählerpfad, steckt in Eigen-/Gesamtverbrauch
    *  und Autarkie). `null` = der Tag hat keinen V2H-Wert. Optional: ältere Server liefern das Feld nicht. */
   v2h_entladung?: number | null
+  /** Teil 2u «Netzstrom über den Speicher»: mit Netzlade-Zähler die Netzladung des Tages, der Netz-Anteil der Entladung
+   *  (kein Eigenverbrauch, kein Beitrag zur Autarkie) und der Netzbezug ohne die Netzladung — Eigenverbrauch + Netzbezug
+   *  direkt + Netzstrom über den Speicher = Gesamtverbrauch. `null` ohne Zähler; optional für ältere Server. */
+  speicher_netzladung?: number | null
+  netzstrom_ueber_speicher?: number | null
+  netzbezug_direkt?: number | null
+  /** Teil 2u: die Kappung bei 0 hat gegriffen (der Speicher lud mehr, als die PV übrig hatte) — der Rechenweg nennt sie. */
+  bilanz_gekappt?: boolean | null
   /** Vollzyklen des Tages = Entladung ÷ Kapazität (Backend-SoT). */
   speicher_vollzyklen: number | null
   speicher_effizienz: number | null
@@ -600,6 +608,11 @@ export interface VerfuegbarerMonat {
   tage: number
 }
 
+/** `GET /energie-profil/{id}/verfuegbare-tage` (#448) — jeder Tag mit Tageswerten, aufsteigend. */
+export interface VerfuegbareTage {
+  tage: string[]
+}
+
 export interface AnlageStats {
   stundenwerte: number
   tageszusammenfassungen: number
@@ -980,6 +993,10 @@ export const energieProfilApi = {
 
   getVerfuegbareMonate: (anlageId: number): Promise<VerfuegbarerMonat[]> =>
     api.get(`/energie-profil/${anlageId}/verfuegbare-monate`),
+
+  /** #448: alle Tage mit Tageswerten (`YYYY-MM-DD`, aufsteigend) — Tages-Navigation in Cockpit → Tag. */
+  getVerfuegbareTage: (anlageId: number): Promise<VerfuegbareTage> =>
+    api.get(`/energie-profil/${anlageId}/verfuegbare-tage`),
 
   deleteRohdatenAnlage: (anlageId: number): Promise<ProfildatenLoeschResult> =>
     api.delete(`/energie-profil/${anlageId}/rohdaten`),
