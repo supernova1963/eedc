@@ -15,7 +15,11 @@ from backend.api.deps import get_db
 from backend.models.anlage import Anlage
 from backend.services.activity_service import log_activity
 from backend.services.mqtt_client import MQTTClient
-from backend.services.ha_mqtt_sync import publish_anlage_sensors
+from backend.services.ha_mqtt_sync import (
+    entferne_anlage_sensoren,
+    entferne_sensoren_nach_anlagen_nummer,
+    publish_anlage_sensors,
+)
 from backend.services.mqtt_broker_settings import resolve_broker_config
 from backend.api.routes.ha_export.schemas import MQTTConfigRequest
 
@@ -123,15 +127,16 @@ async def remove_sensors_mqtt(
 
     Die Sensoren werden aus dem MQTT Discovery entfernt und
     verschwinden aus HA.
+
+    Seit 4.12.2026 auch für eine Anlagen-Nummer, zu der es keine Anlage mehr gibt (gelöscht, als der Broker nicht
+    erreichbar war, oder bevor «Anlage löschen» die Sensoren mitnahm): dann räumt der Bestand unter ihrer Nummer
+    allein, samt Monats-Topics (``ha_mqtt_sync.entferne_sensoren_nach_anlagen_nummer``).
     """
     # Anlage laden
     result = await db.execute(
         select(Anlage).where(Anlage.id == anlage_id)
     )
     anlage = result.scalar_one_or_none()
-
-    if not anlage:
-        raise not_found("Anlage")
 
     # B7-5: baute den MQTTConfig bisher von Hand aus ENV und umging damit den
     # Resolver — genau der Broker-Mismatch aus #655 (Remove traf einen anderen
@@ -143,14 +148,8 @@ async def remove_sensors_mqtt(
         config.username if config else None,
         config.password if config else None,
     )
-
-    client = MQTTClient(mqtt_config)
-
-    if not client.is_available:
-        raise HTTPException(
-            status_code=503,
-            detail="MQTT nicht verfügbar"
-        )
+    if not anlage:
+        return await _entfernen_ohne_anlage(db, anlage_id, mqtt_config)
 
     # ── Vollstaendig entfernen (#400) ────────────────────────────────────────
     #
@@ -165,8 +164,9 @@ async def remove_sensors_mqtt(
     # zwangslaeufig; sie sagt nur nie, dass sie es getan hat.* Jetzt zaehlt
     # `belegte_sensor_eintraege` dieselbe Belegung auf, die der Publisher
     # beschreibt, und `remove_sensors` nimmt je Sensor **alle drei** retained
-    # Topics zurueck (Config, Wert, Attribute).
-    from backend.services.ha_mqtt_sync import belegte_sensor_eintraege
+    # Topics zurueck (Config, Wert, Attribute). Seit 4.12.2026 liegt der Weg in
+    # `ha_mqtt_sync.entferne_anlage_sensoren` — «Anlage löschen» nimmt die
+    # Sensoren über denselben Code zurück.
 
     # ── Bestandsgetrieben statt definitionsgetrieben (S2, 21.09.2026) ───────
     #
@@ -177,8 +177,12 @@ async def remove_sensors_mqtt(
     # In-App-Hilfe beschrieb sie weiter als Weg zu den Startwerten. Mit
     # `anlage_id_bestand` fragt das Entfernen zusaetzlich den Bestand ab — nur
     # unter dem eigenen Praefix — und raeumt ihn mit.
-    eintraege = await belegte_sensor_eintraege(db, anlage)
-    ergebnis = await client.remove_sensors(eintraege, anlage_id_bestand=anlage.id)
+    ergebnis = await entferne_anlage_sensoren(db, anlage, mqtt_config)
+    if ergebnis is None:
+        raise HTTPException(
+            status_code=503,
+            detail="MQTT nicht verfügbar"
+        )
 
     if ergebnis["fehler"]:
         raise HTTPException(
@@ -207,6 +211,30 @@ async def remove_sensors_mqtt(
         "message": f"Sensoren für {anlage.anlagenname} entfernt",
         "anlage_id": anlage.id,
         "removed": ergebnis["sensoren"],
+        "topics": ergebnis["topics"],
+        "altlast_topics": ergebnis.get("altlast_topics") or [],
+    }
+
+
+async def _entfernen_ohne_anlage(db: AsyncSession, anlage_id: int, mqtt_config) -> dict:
+    """«Sensoren entfernen» für eine Nummer ohne Anlage (4.12.2026) — 503/502 wie der Weg mit Anlage."""
+    ergebnis = await entferne_sensoren_nach_anlagen_nummer(anlage_id, mqtt_config)
+    if ergebnis is None:
+        raise HTTPException(status_code=503, detail="MQTT nicht verfügbar")
+    if ergebnis["fehler"]:
+        raise HTTPException(status_code=502, detail=f"Entfernen fehlgeschlagen: {ergebnis['fehler']}")
+    await log_activity(
+        kategorie="ha_export",
+        aktion="MQTT-Sensoren einer gelöschten Anlage entfernt",
+        erfolg=True,
+        details=f"{ergebnis['topics']} Topics unter der Nummer {anlage_id} (Anlage gibt es nicht mehr)",
+        anlage_id=None,
+        db=db,
+    )
+    return {
+        "message": f"Sensoren der gelöschten Anlage {anlage_id} entfernt",
+        "anlage_id": anlage_id,
+        "removed": 0,
         "topics": ergebnis["topics"],
         "altlast_topics": ergebnis.get("altlast_topics") or [],
     }

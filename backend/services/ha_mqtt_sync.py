@@ -7,6 +7,7 @@ Anlage-Sensoren, das zuvor in `scheduler.mqtt_auto_publish_job` und der
 manuellen `/ha/export/mqtt/publish`-Route dupliziert war (#655).
 """
 
+import asyncio
 import os
 from typing import Optional, Any
 
@@ -107,6 +108,153 @@ async def belegte_sensor_eintraege(
         eintraege.extend((d, anlage.id, inv_id) for d in definitionen)
 
     return eintraege
+
+
+async def entferne_anlage_sensoren(
+    db,
+    anlage,
+    mqtt_config: MQTTConfig,
+    *,
+    mit_monatsdaten: bool = False,
+    frist_s: Optional[float] = None,
+) -> Optional[dict]:
+    """Nimmt alle MQTT-Sensoren einer Anlage aus Home Assistant zurueck — der EINE Weg
+    fuer «MQTT-Sensoren entfernen» (``DELETE /api/ha/export/mqtt/remove/{id}``) und
+    «Anlage loeschen» (``DELETE /api/anlagen/{id}``, 4.12.2026).
+
+    Heutige Belegung (``belegte_sensor_eintraege``) plus Bestand unter dem Praefix der
+    Anlage (``verwaiste_topics``). ``mit_monatsdaten`` nimmt zusaetzlich die retained
+    finalen Monatsdaten mit — nur beim Loeschen der Anlage; der Knopf «Sensoren
+    entfernen» laesst sie liegen (Lab 21.09.2026). ``frist_s`` begrenzt die Arbeit am
+    Broker (nicht die Datenbank-Abfrage davor): ein Broker, der nicht antwortet, haelt
+    aiomqtt je Verbindung bis zu ``keepalive`` (60 s) fest — beim Loeschen einer Anlage
+    soll das den Anwender nicht warten lassen.
+
+    Returns:
+        ``None``, wenn aiomqtt fehlt; sonst das Ergebnis von ``remove_sensors``
+        (``sensoren``, ``topics``, ``altlast_topics``, ``fehler``).
+    """
+    client = MQTTClient(mqtt_config)
+    if not client.is_available:
+        return None
+    eintraege = await belegte_sensor_eintraege(db, anlage)
+    return await _mit_frist(client.remove_sensors(
+        eintraege, anlage_id_bestand=anlage.id, mit_monatsdaten=mit_monatsdaten,
+    ), frist_s)
+
+
+async def entferne_sensoren_nach_anlagen_nummer(
+    anlage_id: int,
+    mqtt_config: MQTTConfig,
+    *,
+    frist_s: Optional[float] = None,
+) -> Optional[dict]:
+    """Nimmt alles zurueck, was unter der Nummer einer **nicht mehr bestehenden** Anlage
+    auf dem Broker liegt (4.12.2026): Discovery ``eedc_<id>_*``, Zustands-, Attribut- und
+    Monats-Topics unter ``eedc/anlage/<id>/``. Ohne Anlage gibt es keine Belegung — es
+    bleibt die bestandsgetriebene Haelfte von ``remove_sensors`` (``verwaiste_topics``),
+    derselbe Weg wie «Sensoren entfernen». Fuer Reste einer Anlage, die geloescht wurde,
+    als der Broker nicht erreichbar war oder bevor «Anlage loeschen» die Sensoren
+    mitnahm, und fuer die ersetzte Anlage beim Import mit neuer Nummer.
+
+    Returns: wie ``entferne_anlage_sensoren``; ``sensoren`` ist hier immer 0, die Zahl
+    steht in ``topics``.
+    """
+    client = MQTTClient(mqtt_config)
+    if not client.is_available:
+        return None
+    return await _mit_frist(client.remove_sensors(
+        [], anlage_id_bestand=anlage_id, mit_monatsdaten=True,
+    ), frist_s)
+
+
+async def _mit_frist(arbeit, frist_s: Optional[float]) -> dict:
+    """Broker-Arbeit mit optionaler Frist (s. ``entferne_anlage_sensoren``)."""
+    if frist_s is None:
+        return await arbeit
+    try:
+        return await asyncio.wait_for(arbeit, timeout=frist_s)
+    except asyncio.TimeoutError:
+        return {"sensoren": 0, "topics": 0, "altlast_topics": [],
+                "fehler": f"Broker antwortet nicht binnen {frist_s:.0f} s"}
+
+
+#: Frist fuer die Ruecknahme beim Loeschen einer Anlage (s. ``entferne_anlage_sensoren``).
+LOESCHEN_FRIST_S = 20.0
+
+
+async def sensoren_der_geloeschten_anlage_zuruecknehmen(db, anlage) -> None:
+    """«Anlage loeschen» (4.12.2026): nimmt ihre MQTT-Sensoren, Zustands- und
+    Monats-Topics aus Home Assistant zurueck — sonst blieben die Entitaeten mit dem
+    letzten Zustand stehen, der Knopf «MQTT-Sensoren entfernen» ginge danach nicht
+    mehr (die Anlage fehlt), und eine neue Anlage gleichen Namens bekaeme
+    Entitaets-IDs mit ``_2``.
+
+    Laeuft **vor** dem Loeschen (die Belegung braucht die Komponenten der Anlage) und
+    nur, wenn ein Broker eingerichtet ist (``broker_konfiguriert`` oder Export an).
+    Scheitert der Broker, wird die Anlage trotzdem geloescht; das
+    Aktivitaetsprotokoll sagt dann, dass die Sensoren in Home Assistant stehen
+    geblieben sind. Der Eintrag traegt keine ``anlage_id`` — die Zeile gibt es nach
+    dem Commit nicht mehr.
+    """
+    if not await _broker_eingerichtet(db):
+        return
+    ergebnis = await entferne_anlage_sensoren(
+        db, anlage, await resolve_broker_config(db),
+        mit_monatsdaten=True, frist_s=LOESCHEN_FRIST_S,
+    )
+    await _ruecknahme_protokollieren(
+        db, ergebnis, f"der Anlage {anlage.anlagenname}", "beim Löschen der Anlage", anlage.id,
+    )
+
+
+async def sensoren_der_ersetzten_anlage_zuruecknehmen(db, alt_id: int, neu_id: int, anlagenname: str) -> None:
+    """JSON-Import mit «Überschreiben» (4.12.2026): die ersetzte Anlage wird geloescht und neu angelegt.
+
+    ⛔ **Nur bei neuer Nummer.** SQLite vergibt die Nummer der geloeschten Zeile erneut, wenn sie die hoechste war
+    (Tabelle ``anlagen`` ohne ``AUTOINCREMENT``; gemessen 4.12.2026: einzige Anlage 1 → wieder 1, Anlage 1 neben 2 →
+    3). Bei gleicher Nummer publiziert der naechste Export unter denselben ``unique_id`` weiter — HA behaelt die
+    Entitaeten und ihren Verlauf; ein Zuruecknehmen wuerde sie erst entfernen. Bei neuer Nummer hat der Bestand unter
+    der alten keinen Absender mehr und wird nach Nummer geraeumt (``entferne_sensoren_nach_anlagen_nummer``).
+    Laeuft nach dem Commit des Imports — ein gescheiterter Import (Rollback) behaelt die alte Anlage samt Sensoren.
+    """
+    if alt_id == neu_id or not await _broker_eingerichtet(db):
+        return
+    ergebnis = await entferne_sensoren_nach_anlagen_nummer(
+        alt_id, await resolve_broker_config(db), frist_s=LOESCHEN_FRIST_S,
+    )
+    await _ruecknahme_protokollieren(
+        db, ergebnis, f"der ersetzten Anlage {anlagenname} (Nummer {alt_id})", "beim Ersetzen der Anlage", alt_id,
+    )
+
+
+async def _broker_eingerichtet(db) -> bool:
+    """«Eingerichtet» = Broker konfiguriert oder Export an (Auto-Publish aus heisst nicht «nie publiziert»)."""
+    from backend.services.mqtt_broker_settings import broker_konfiguriert, export_aktiviert
+    return await broker_konfiguriert(db) or await export_aktiviert(db)
+
+
+async def _ruecknahme_protokollieren(db, ergebnis: Optional[dict], wessen: str, anlass: str, nummer: int) -> None:
+    """Ein Protokoll-Eintrag je Ruecknahme; ``anlage_id=None`` — die Zeile gibt es nach dem Commit nicht mehr. Blieben
+    die Sensoren stehen, kommt die Nummer in die Ablage der Reste (``mqtt_export_reste``) — der Daten-Checker nennt sie
+    dann mit der Aktion «MQTT-Sensoren gelöschter Anlagen entfernen», ohne selbst am Broker zu lauschen."""
+    from backend.services.activity_service import log_activity
+    from backend.services.mqtt_export_reste import ablegen_nach_loeschen
+
+    fehler = "MQTT-Bibliothek fehlt" if ergebnis is None else ergebnis["fehler"]
+    if fehler:
+        details = (f"Die MQTT-Sensoren {wessen} sind in Home Assistant stehen "
+                   f"geblieben — der Broker war nicht erreichbar ({fehler}).")
+    else:
+        details = (f"{ergebnis['sensoren']} Sensorstellen / {ergebnis['topics']} Topics {wessen} "
+                   f"aus Home Assistant entfernt.")
+    aktion = "stehen geblieben" if fehler else "entfernt"
+    if fehler:
+        await ablegen_nach_loeschen(db, nummer)
+    await log_activity(
+        kategorie="ha_export", aktion=f"MQTT-Sensoren {anlass} {aktion}",
+        erfolg=not fehler, details=details, anlage_id=None, db=db,
+    )
 
 
 async def publish_anlage_sensors(
