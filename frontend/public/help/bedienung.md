@@ -55,7 +55,7 @@ Fast alle Sichten sind aus **Blöcken** aufgebaut — abgegrenzte Karten wie „
 - **Reihenfolge ändern (↑ ↓):** In Cockpit- und Komponenten-Sichten lassen sich Blöcke verschieben, sodass du die für dich wichtigsten oben hast.
 - **Einzelne Anzeigen parken:** Nicht nur ganze Blöcke, sondern einzelne Kacheln, Diagramme oder Tabellen kannst du **parken** (ausblenden). Am Seitenende zeigt eine Zeile „Geparkt (n)", über die du Geparktes jederzeit wieder einblendest. Ist alles in einem Block geparkt, verschwindet der Block selbst.
 
-Deine Klapp-Zustände, die Reihenfolge und die geparkten Elemente werden **pro Sicht im Browser gespeichert** und bleiben nach einem Neustart erhalten. Ein **Zurücksetzen**-Knopf stellt die Standard-Anordnung einer Sicht wieder her.
+Deine Klapp-Zustände, die Reihenfolge und die geparkten Elemente werden **pro Sicht im Browser gespeichert** und bleiben nach einem Neustart erhalten. Gespeichert wird, was du selbst stellst: der Klapp-Zustand, sobald du einen Block auf- oder zuklappst, die Reihenfolge, sobald du einen Block verschiebst. Bis dahin beginnt jeder Block so, wie er vorgesehen ist – auch einer, der erst kurz nach dem Rest der Sicht erscheint (etwa „CO₂-Bilanz“ in *Cockpit → Jahr*): eingeklappt, wenn er eingeklappt vorgesehen ist, und an seinem Platz. Ein **Zurücksetzen**-Knopf stellt die Standard-Anordnung einer Sicht wieder her und löscht dabei das Gespeicherte der Sicht.
 
 > **Hinweis zum Layout:** eedc ist als datendichte Analyse-App primär für den Desktop gedacht. Live, Cockpit-Monat und die Komponenten-Sichten funktionieren auch am Smartphone gut; für die datendichten Tabellen (Auswertungen → Tabelle, Cockpit → Aussicht) empfehlen wir Querformat oder Desktop. **Weggesperrt ist dabei nichts:** wo eine Tabelle auf einem schmalen Bildschirm nicht lesbar wäre, zeigt eedc dieselben Daten als **Karten** — eine je Zeile —, etwa in *Auswertungen → Prognose*, in den Komponenten-Finanzen und im T-Konto. Bei stark erhöhtem Anzeigezoom (iOS „Größerer Text", HA-Companion-Seitenzoom) können einzelne Layouts eng werden — eine bewusste Designentscheidung statt Layout-Patches, die den datendichten Charakter aufweichen würden.
 
@@ -63,11 +63,36 @@ Deine Klapp-Zustände, die Reihenfolge und die geparkten Elemente werden **pro S
 
 - **Anlagen-Auswahl:** Hast du mehrere Anlagen angelegt, wählst du die aktive Anlage über den **Anlagen-Selektor** in der oberen Leiste. Alle Sichten beziehen sich dann auf diese Anlage; die Auswahl wird gemerkt.
 - **Status-Fußzeile:** Am unteren Rand läuft eine dünne Statusleiste mit drei Zonen:
-  - **Links (global):** installations-weite Hinweise — aktuelle **Version / Update-Verfügbarkeit**, ein **offener Monatsabschluss**, der **Community-Teilen**-Status und die **MQTT-Verbindung**. Jedes Symbol öffnet bei Tipp/Klick ein kleines Popover mit Erklärung und oft einem Direktsprung zur passenden Stelle.
+  - **Links (global):** installations-weite Hinweise — die Zahl der **Daten-Checker**-Befunde (nur wenn es welche gibt), aktuelle **Version / Update-Verfügbarkeit**, ein **offener Monatsabschluss**, der **Community-Teilen**-Status und die **MQTT-Verbindung**. Jedes Symbol öffnet bei Tipp/Klick ein kleines Popover mit Erklärung und oft einem Direktsprung zur passenden Stelle. Die Daten-Checker-Zahl erscheint beim Start erst etwa zwei Sekunden, nachdem die geöffnete Sicht geladen ist — die Prüfung läuft danach, damit sie den Aufbau der Sicht nicht bremst.
   - **Rechts (Sicht):** die **Frische** der gerade gezeigten Daten (z. B. ein Live-Punkt mit „(5 s)").
   - **Ganz rechts (Meta):** ein Demo-Schalter (nur im Debug-Betrieb).
 
   Die Farbe eines Symbols folgt der Schwere (grün = ok, blau = Info, amber = Warnung, rot = Fehler, grau = kein Zustand).
+
+- **Ladezeit und „Stand HH:MM“:** Die aufwendigen Zahlen (Monat, Jahr, Finanzen, ROI, Aussichten, Daten-Checker u. a.) rechnet
+  eedc im Hintergrund vorab und hält sie bereit — die Sicht erscheint dann ohne Wartezeit. Im Kopf von *Cockpit → Tag*,
+  *Monat* und *Jahr* steht klein **„Stand HH:MM“**: die Uhrzeit, zu der eedc die ältesten Zahlen der Ansicht gerechnet hat.
+  - Den **laufenden** Tag, Monat und das laufende Jahr rechnet eedc nach jeder neuen Stunde und alle 15 Minuten neu; diese
+    Zahlen sind also höchstens etwa eine Viertelstunde alt. Ebenso die Jahressicht eines **vergangenen** Jahres und die
+    Tagesdetails eines vergangenen Tages: sie enthalten Werte, die sich mit der Zeit ändern (den Durchschnitt über alle
+    Jahre bzw. das Tages-Soll mit dem Lernfaktor von heute).
+  - **Vergangene** Monate (und die übrigen Werte vergangener Tage) gelten bis zum nächsten Morgen (eedc rechnet sie um 06:37
+    neu), bis eedc für diesen Zeitraum etwas Neues speichert, oder bis du **Aktualisieren** drückst. Eine nachträgliche
+    Korrektur in der Home-Assistant-Statistik an einem vergangenen Monat ohne Abschluss zeigt eedc also am nächsten Morgen
+    oder nach **Aktualisieren**.
+  - **Änderst du etwas** (Monatsabschluss, Gerät, Tarif, Zuordnung, ein Korrektur-Lauf, den du startest …), verwirft eedc die
+    vorgehaltenen Zahlen der Anlage sofort — auch alles, was ein so gestarteter Lauf danach im Hintergrund schreibt — und
+    rechnet sie im Hintergrund neu; der nächste Aufruf zeigt nie den Stand von vor der Änderung. Wechselst du direkt nach dem
+    Speichern in eine Sicht, dauert sie einmal so lange wie früher.
+  - **Aktualisieren** im Kopf rechnet die ganze Ansicht sofort neu — alle Blöcke, nicht nur die Kennzahlen; „Stand“ zeigt
+    danach die Uhrzeit des Klicks. In *Cockpit → Monat* und *Jahr* gilt das auch für einen vergangenen Monat bzw. ein
+    vergangenes Jahr, ebenso in *Cockpit → Aussicht*.
+  - Ist Home Assistant gerade nicht erreichbar (oder schlägt ein Abruf fehl), zeigt eedc wie bisher, was es ohne diese Werte
+    rechnen kann, hält diese Zahlen aber nicht vor: der nächste Aufruf rechnet wieder neu.
+  - Kommen Werte über MQTT, hält eedc in den ersten Minuten nach einem Neustart nichts vor, bis die erste MQTT-Nachricht da
+    ist (höchstens 5 Minuten).
+  - Direkt nach einem Neustart von eedc rechnet eedc zuerst Monat und Jahr, dann die übrigen Sichten, den Daten-Checker zuletzt;
+    danach, wenn nichts anderes zu tun ist, die vergangenen Monate.
 
 ### 1.5 Eine eedc-Anzeige im Home-Assistant-Dashboard
 
@@ -1553,13 +1578,13 @@ Bevor der Vergleich Werte zeigt, teilst du deine Anlagendaten anonym. Den Schalt
 
 - **Vorschau:** zeigt, welche Daten geteilt werden
 - **Anonymisierung:** nur Bundesland, keine Adresse/PLZ
-- **Jederzeit löschbar** — auch rückwirkend
+- **Jederzeit löschbar:** „Geteilte Daten löschen“ im selben Block entfernt die Daten dieser Anlage vom Community-Server und schaltet das automatische Teilen aus
 
 Solange nichts geteilt ist, führt der Community-Bereich dich mit „Jetzt teilen" direkt zu diesem Schalter. Der Teilen-Status ist zusätzlich in der Status-Fußzeile sichtbar.
 
 ### 5.2 Die Community-Reiter
 
-Oben wählst du einen **Zeitraum** (letzter Monat, letzte 12 Monate, letztes vollständiges Jahr, seit Installation) sowie — bei mehreren Anlagen — die Anlage. Ein Symbol öffnet den Community-Server (energy.raunet.eu) im Browser.
+Oben wählst du einen **Zeitraum** (letzter Monat, letzte 12 Monate, letztes vollständiges Jahr, seit Installation) sowie — bei mehreren Anlagen — die Anlage. „Seit Installation“ steht nur zur Wahl, wenn an der Anlage ein Installationsdatum eingetragen ist. Ein Symbol öffnet den Community-Server (energy.raunet.eu) im Browser.
 
 Der Community-Bereich hat **sechs Reiter**: **Übersicht · PV-Ertrag · Komponenten · Regional · Trends · Statistiken**.
 
@@ -1588,7 +1613,7 @@ Der Community-Bereich hat **sechs Reiter**: **Übersicht · PV-Ertrag · Kompone
 ### 5.3 Datenschutz
 
 - Nur aggregierte Statistiken werden angezeigt; kein Rückschluss auf einzelne Anlagen.
-- Daten sind jederzeit — auch rückwirkend — wieder löschbar.
+- Die geteilten Daten einer Anlage sind jederzeit wieder löschbar (*Einstellungen → Stammdaten → Community-Share*, „Geteilte Daten löschen“).
 - Server: https://energy.raunet.eu (Open Source).
 - Bei jedem Aufruf des Community-Servers nennt eedc **Produktvariante und Version** (`eedc-homeassistant/4.0.47` oder `eedc/4.0.47`), so wie ein Browser seinen Namen mitschickt. Damit lässt sich im Zugriffsprotokoll des Servers zählen, wie viele Installationen aktiv sind und welche Versionen laufen. Es geht keine Kennung deiner Installation mit, und es entsteht kein zusätzlicher Kontakt: Die Angabe steckt nur in Aufrufen, die es vorher schon gab.
 

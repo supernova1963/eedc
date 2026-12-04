@@ -1,11 +1,21 @@
 # Was ist neu
 
-> **Stand:** Dezember 2026 (v4.3.4)
+> **Stand:** Dezember 2026 (v4.3.5)
 > **Diese Seite** zeigt pro Version, was sich für dich als Anwender geändert hat — kürzer als der technische [CHANGELOG](https://github.com/supernova1963/eedc-homeassistant/blob/main/CHANGELOG.md), ausführlicher als die Schnellübersicht-Tabelle in der [Übersicht](BENUTZERHANDBUCH.md#was-ist-neu-seit-v316).
 >
 > **Kein Banner, kein Pop-up:** eedc zeigt diese Liste nicht ungefragt an. HA-App-Nutzer sehen den Changelog ohnehin schon im Add-on-Store, GitHub-Releases haben einen eigenen. Wer wissen will, was neu ist, schaut hier rein — Pull statt Push.
 >
 > **Lesehinweis:** Die jüngsten Versionen stehen oben. Jeder Punkt verlinkt entweder auf die zuständige Hilfe-Sektion oder direkt auf die App-Funktion (sofern erreichbar). Anker-URLs (`?doc=was-ist-neu`) sind teilbar.
+
+---
+
+## v4.3.5 — 4. Dezember 2026
+
+**Die aufwendigen Sichten erscheinen jetzt ohne Wartezeit.** eedc rechnet die Zahlen von *Cockpit → Tag, Monat und Jahr*, der Auswertungen, der Aussichten und des Daten-Checkers im Hintergrund vorab und hält sie bereit – den laufenden Zeitraum und die Jahressicht nach jeder neuen Stunde und alle 15 Minuten, vergangene Monate jede Nacht. An einer nachgebauten Anlage mit dreieinhalb Jahren Daten (gemessen auf einem Entwicklungsrechner, beim Öffnen der App direkt auf die Sicht): *Auswertungen → ROI* 0,3 statt 14,1 s, *Aussichten → Langfristig* 0,3 statt 7,8 s, *Cockpit → Jahr* 0,3 statt 6,8 s, *Cockpit → Monat* 0,3 statt 5,9 s, *Cockpit → Tag* 0,4 statt 3,2 s, die Seite *Daten-Checker* 0,3 statt 4,0 s. Im Kopf von *Cockpit → Tag, Monat und Jahr* steht klein **„Stand HH:MM“**: die Uhrzeit, zu der eedc die ältesten Zahlen der Ansicht gerechnet hat. **Aktualisieren** rechnet die ganze Ansicht mit allen Blöcken sofort neu – in *Cockpit → Monat* und *Jahr* auch für vergangene Monate und Jahre (etwa nach einer nachträglichen Korrektur in Home Assistant), im Daten-Checker auch jedes **Anwenden**. Änderst du etwas (Monatsabschluss, Gerät, Tarif …), verwirft eedc die vorgehaltenen Zahlen der Anlage sofort und rechnet sie im Hintergrund neu; der nächste Aufruf zeigt nie den Stand von vor der Änderung. Wechselst du direkt nach dem Speichern oder direkt nach einem Neustart von eedc in eine Sicht, rechnet eedc sie beim Aufruf – auch das geht schneller als bisher, weil die aufwendigen Abrufe einer Sicht jetzt nacheinander laufen statt gleichzeitig. Die Zahlen selbst bleiben dieselben. Neu für dich sichtbar: die Zahl der Daten-Checker-Befunde in der Status-Fußzeile erscheint erst etwa zwei Sekunden, nachdem die Sicht geladen ist. Nebenbei behoben: in *Auswertungen → Tabelle* beginnt der Block „Energieprofil“ wieder im letzten Monat mit Tagesdaten. → [Bedienung §1.4](HANDBUCH_BEDIENUNG.md#14-anlagen-auswahl-und-status-fußzeile)
+
+**Community-Vergleich: jede Anlage zählt einmal.** Wer seine Anlagendaten teilt, wird beim Community-Server jetzt an einer festen Kennung wiedererkannt – auch wenn sich Leistung, Region oder Installationsjahr ändern. Bisher entstand dadurch ein zweiter Eintrag, und eine Anlage zählte im Vergleich doppelt. Ohne Installationsdatum geht kein Installationsjahr mehr mit; trage es unter *Einstellungen → Stammdaten → Anlage* nach, wenn du „Seit Installation“ vergleichen möchtest. Die Vorschau zeigt zusätzlich, welche eedc-Version teilt und ob als Add-on oder Standalone. Die Demo-Anlage wird nicht geteilt. Geteilte Daten löschst du wieder direkt im Block Community-Share; das schaltet das automatische Teilen aus.
+
+**Jede Sicht beginnt in ihrem Standard.** Der Standard einer Sicht – Reihenfolge und Klapp-Zustand ihrer Blöcke, so wie **zurücksetzen** ihn herstellt – gilt jetzt vom ersten Öffnen an: in *Cockpit → Tag, Monat und Jahr* ist „Kennzahlen“ offen, die übrigen Blöcke sind eingeklappt. Bisher standen beim ersten Öffnen in einem neuen Browser viele Blöcke offen, je nachdem, wie schnell ihre Daten kamen. eedc merkt sich Klapp-Zustand und Reihenfolge erst, wenn du selbst klappst oder verschiebst; ein früher gemerkter Zustand gilt weiter, bis du die Sicht **zurücksetzt**. → [Bedienung §1.3](HANDBUCH_BEDIENUNG.md#13-das-block-modell-klappen-fokussieren-umsortieren-parken)
 
 ---
 
@@ -8064,7 +8074,7 @@ Jetzt öffnet auch sie den **laufenden** Monat — mit einer Einschränkung, und
 - **Ist noch ein Monatsabschluss offen**, bleibt alles beim Alten: die Sicht geht auf dem jüngsten Monat auf, für den Werte gepflegt sind. Dort beginnt der Weg zum offenen Abschluss, und der Knopf „Abschluss starten" steht direkt daneben. Es wäre wenig hilfreich, in den laufenden Monat zu springen und den offenen Abschluss aus dem Blick zu verlieren.
 - **In einen Monat nach dem laufenden** springt die Sicht nie.
 
-Bei der Gelegenheit wurde die Frage „ist überhaupt noch etwas offen?" richtiggestellt: Sie hieß in dieser Sicht bisher „ist der jüngste gepflegte Monat älter als der Vormonat?" — ein **fehlender Monat mitten in der Historie** fiel damit durch, obwohl der Hinweis unten in der Statusleiste ihn längst nennt. Beide antworten jetzt gleich. Merken wirst du das nur, wenn du eine solche Lücke hast: dann steht der Knopf „Abschluss starten" da, wo er vorher fehlte.
+Bei der Gelegenheit wurde die Frage „ist überhaupt noch etwas offen?" richtiggestellt: Sie hieß in dieser Sicht bisher „ist der jüngste gepflegte Monat älter als der Vormonat?" — ein **fehlender Monat mitten in der Historie** fiel damit durch, obwohl der Hinweis unten in der Status-Fußzeile ihn längst nennt. Beide antworten jetzt gleich. Merken wirst du das nur, wenn du eine solche Lücke hast: dann steht der Knopf „Abschluss starten" da, wo er vorher fehlte.
 
 > Über die Monatsleiste erreichst du weiterhin jeden Monat; ein Direktsprung aus *Cockpit → Jahr* landet unverändert auf dem angeklickten Monat. *(coolxmad, [#353](https://github.com/supernova1963/eedc-homeassistant/issues/353))*
 
@@ -9176,7 +9186,7 @@ Was du jetzt siehst:
 
 **Was du tun musst: nichts.** Wenn deine Jahres-Erzeugung sichtbar **gestiegen** ist, ist das die
 Korrektur — die alte Zahl war zu klein, deine Anlage ist unverändert. Den offenen Monatsabschluss
-meldet eedc weiterhin: als Symbol in der Statusleiste unten und als Befund im Daten-Checker.
+meldet eedc weiterhin: als Symbol in der Status-Fußzeile unten und als Befund im Daten-Checker.
 → [Handbuch → Cockpit → Jahr/Gesamt](HANDBUCH_BEDIENUNG.md#24-jahrgesamt)
 
 ### … und der Verlauf darunter zeigt diesen Monat jetzt auch

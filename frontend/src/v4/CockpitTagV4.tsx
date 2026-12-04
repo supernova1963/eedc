@@ -60,6 +60,39 @@ function wochentagOf(iso: string): number { return new Date(iso + 'T12:00:00').g
 // Wochentag-Rückblick ab dem gewählten Tag (das `tage-werte`-Backend deckelt 366 T).
 const FENSTER_TAGE = 90
 
+// L4 (Ladezeiten Stufe 1, 2.12.2026): Rail-Liste ([heute−90, heute]) und gewählter Tag ([datum−90, datum]) fragten beim
+// Öffnen zwei fast gleiche 90-Tage-Fenster (je 0,3–0,5 s). Für datum = gestern/heute deckt [gestern−90, heute] beide:
+// EIN Abruf, beide warten auf dasselbe Versprechen und lassen den einen Tag weg, den das gemeinsame Fenster ihrem eigenen
+// voraushat (Rail: gestern−90; Tag gestern: heute; Tag heute: gestern−90) — sie zeigen dieselben Tage wie vorher
+// (gemessen 2.12.2026 an beiden Mess-Datensätzen: herausgeschnittene Zeilen = Antwort des eigenen Fensters).
+// Ein älterer Tag fragt sein eigenes Fenster wie bisher.
+const offeneFenster = new Map<string, Promise<TagWerte[]>>()
+function holeFenster(anlageId: number, von: string, bis: string): Promise<TagWerte[]> {
+  const schluessel = `${anlageId}:${von}:${bis}`
+  let p = offeneFenster.get(schluessel)
+  if (!p) {
+    p = energieProfilApi.getTageWerte(anlageId, von, bis)
+    offeneFenster.set(schluessel, p)
+    const weg = () => { offeneFenster.delete(schluessel) }
+    p.then(weg, weg)
+  }
+  return p
+}
+function ohneTag(tw: TagWerte[], tag: string): TagWerte[] {
+  return tw.filter((r) => r.datum !== tag)
+}
+/** Das gemeinsame Fenster von Rail und Tag — nur, wenn der gewählte Tag gestern oder heute ist. */
+function gemeinsamesFenster(datum: string): { von: string; bis: string } | null {
+  const heute = heuteISO()
+  const gestern = gesternISO()
+  return datum === heute || datum === gestern ? { von: vorTagen(gestern, FENSTER_TAGE), bis: heute } : null
+}
+function tagesFenster(anlageId: number, datum: string): Promise<TagWerte[]> {
+  const g = gemeinsamesFenster(datum)
+  if (!g) return energieProfilApi.getTageWerte(anlageId, vorTagen(datum, FENSTER_TAGE), datum)
+  return holeFenster(anlageId, g.von, g.bis).then((tw) => ohneTag(tw, datum === g.bis ? g.von : g.bis))
+}
+
 /** Ø über die gleichen Wochentage im Fenster — client-seitiges Mittel vorab-
  *  aggregierter Tageswerte (wie Monat `glMonStats`). */
 function berechneWochentagStats(fenster: TagWerte[], datum: string): GleicheWochentagStats | null {
@@ -114,7 +147,8 @@ function CockpitTagInner({ anlageId }: { anlageId: number | undefined }) {
   const railQ = useApiData(
     async () => {
       const heute = heuteISO()
-      const tw = await energieProfilApi.getTageWerte(anlageId!, vorTagen(heute, FENSTER_TAGE), heute)
+      const g = gemeinsamesFenster(heute)!
+      const tw = ohneTag(await holeFenster(anlageId!, g.von, g.bis), g.von)
       const entries: TagRailEintrag[] = tw.map((r) => ({ datum: r.datum, pv_kwh: r.erzeugung ?? 0, heute: r.datum === heute }))
       if (!entries.some((e) => e.datum === heute)) entries.push({ datum: heute, pv_kwh: 0, heute: true })
       const neuesterMitDaten = tw.reduce<string | null>((m, r) => (m && m >= r.datum ? m : r.datum), null)
@@ -160,7 +194,7 @@ function CockpitTagInner({ anlageId }: { anlageId: number | undefined }) {
       // Rest auch ohne die Zusatzwerte lädt (Bauer lassen fehlende Felder weg).
       const [stundenAntwort, fenster, detail] = await Promise.all([
         energieProfilApi.getStunden(anlageId!, datum),
-        energieProfilApi.getTageWerte(anlageId!, vorTagen(datum, FENSTER_TAGE), datum),
+        tagesFenster(anlageId!, datum),
         energieProfilApi.getTagDetail(anlageId!, datum).catch(() => null),
       ])
       const vortagISO = tagVerschieben(datum, -1)
@@ -244,6 +278,8 @@ function CockpitTagInner({ anlageId }: { anlageId: number | undefined }) {
   // Vortages — dasselbe „zwei Tage in einer Anzeige" eine Ebene höher.
   const angezeigterTag = tagQ.data?.datum ?? datum
   const laedtTag = angezeigterTag !== datum ? datum : null
+  // Ladezeiten Stufe 2: Auswahl der Sicht für «Stand HH:MM» (ein Schlüssel, keine Anzeige).
+  const standAuswahl = [anlageId, datum].join(':')
   // **Paarung** — der Verlauf gehört zu DIESEN Kacheln, oder er wird nicht
   // gezeigt. Das ist die Klausel, die zwei Tage in einem Block ausschließt,
   // egal welche der beiden Abfragen zuerst antwortet.
@@ -390,7 +426,7 @@ function CockpitTagInner({ anlageId }: { anlageId: number | undefined }) {
         </div>
 
         <div className="flex-1 min-w-0 space-y-4">
-          <TagHeader datum={angezeigterTag} laedtTag={laedtTag} laufend={istHeute} tag={tag} onReload={laden} reloading={reloading} />
+          <TagHeader datum={angezeigterTag} laedtTag={laedtTag} laufend={istHeute} tag={tag} onReload={laden} reloading={reloading} standAuswahl={standAuswahl} />
 
           {/* Päckchen CC: `tag-detail` wird mit `.catch` geladen — fehlt es bei vorhandener Tag-Zeile, fehlen Speicher-Bilanz,
               Wirkungsverluste und E-Mobilität im Hub. Das sagt die Sicht, statt still leere Blöcke zu zeigen. */}
