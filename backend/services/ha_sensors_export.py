@@ -560,7 +560,7 @@ WAERMEPUMPE_SENSOREN = [
         unit="€",
         icon="mdi:cash-plus",
         category=SensorCategory.WAERMEPUMPE,
-        formel="Kosten alte Heizung - WP-Kosten",
+        formel="Kosten Vergleichsheizung - WP-Kosten",
         device_class="monetary",
         state_class="total",
     ),
@@ -574,7 +574,7 @@ WAERMEPUMPE_SENSOREN = [
         unit="kWh",
         icon="mdi:fire",
         category=SensorCategory.WAERMEPUMPE,
-        formel="Σ Stunden im Heizbetrieb × Stromverbrauch (Teilmenge des Gesamtstroms)",
+        formel="Aus dem Zähler der Betriebsart, sonst Σ Stunden im Heizbetrieb × Stromverbrauch (Teilmenge des Gesamtstroms; Herkunft im Attribut „herkunft“)",
         device_class="energy",
         state_class="total",
     ),
@@ -589,7 +589,7 @@ WAERMEPUMPE_SENSOREN = [
         unit="kWh",
         icon="mdi:water-boiler",
         category=SensorCategory.WAERMEPUMPE,
-        formel="Σ Stunden im Warmwasserbetrieb × Stromverbrauch (Teilmenge des Gesamtstroms)",
+        formel="Aus dem Zähler der Betriebsart, sonst Σ Stunden im Warmwasserbetrieb × Stromverbrauch (Teilmenge des Gesamtstroms; Herkunft im Attribut „herkunft“)",
         device_class="energy",
         state_class="total",
     ),
@@ -599,7 +599,7 @@ WAERMEPUMPE_SENSOREN = [
         unit="kWh",
         icon="mdi:snowflake",
         category=SensorCategory.WAERMEPUMPE,
-        formel="Σ Stunden im Kühlbetrieb × Stromverbrauch (Teilmenge des Gesamtstroms)",
+        formel="Aus dem Zähler der Betriebsart, sonst Σ Stunden im Kühlbetrieb × Stromverbrauch (Teilmenge des Gesamtstroms; Herkunft im Attribut „herkunft“)",
         device_class="energy",
         state_class="total",
     ),
@@ -788,7 +788,8 @@ PROGNOSE_SENSOREN = [
     # summiert alle 24 VORHERGESAGTEN Stunden — auch die vergangenen, für die
     # längst Messwerte vorliegen; er folgt damit OpenMeteo, nicht der Realität.
     # Dieser hier folgt der Realität: was heute schon erzeugt wurde plus die
-    # Prognose der Reststunden. Beide bleiben nebeneinander stehen, weil sie
+    # Prognose der Stunden nach der letzten Messstunde (N-835: ab der Messgrenze,
+    # nicht ab der Uhr). Beide bleiben nebeneinander stehen, weil sie
     # verschiedene Fragen beantworten.
     SensorDefinition(
         key="eedc_prognose_heute_rollend_kwh",
@@ -796,7 +797,7 @@ PROGNOSE_SENSOREN = [
         unit="kWh",
         icon="mdi:sun-clock",
         category=SensorCategory.PROGNOSE,
-        formel="Heute bereits erzeugt + eedc-Prognose der verbleibenden Stunden × Nachführ-Faktor aus dem gemessenen Vormittag — folgt dem IST, anders als die reine Tagesprognose",
+        formel="Heute bereits erzeugt (bis zur letzten gemessenen Stunde) + eedc-Prognose aller Stunden danach × Nachführ-Faktor aus dem gemessenen Vormittag — die noch nicht gemessenen Stunden bis jetzt zählen mit ihrer Prognose; folgt dem IST, anders als die reine Tagesprognose",
         state_class="measurement",
     ),
     SensorDefinition(

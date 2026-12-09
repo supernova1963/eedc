@@ -138,7 +138,7 @@ Jede Anzeige mit einem ⤢ hat eine solche Adresse — die Liste oben sind nur d
   url: <Adresse aus „Link / Einbetten">
   ```
 
-  Geprüft haben wir die eedc-Karte im Browser. Anwender nutzen sie auf einem Android-Wandtablet im **Fully Kiosk Browser** und in der freien Kiosk-App [Kiosk Satellite](https://kiosksatellite.com), jeweils auch mit einem **eingeschränkten Home-Assistant-Benutzer** — die Karte braucht keine Administrator-Rechte; Kiosk Satellite meldet sich dafür mit einem langlebigen Zugriffstoken dieses Benutzers an. In der Home-Assistant-App auf Handy oder Tablet ist sie weiter ungeprüft.
+  Geprüft haben wir die eedc-Karte im Browser. Anwender nutzen sie auf einem Android-Wandtablet im **Fully Kiosk Browser** und in der freien Kiosk-App [Kiosk Satellite](https://kiosksatellite.com), jeweils auch mit einem **eingeschränkten Home-Assistant-Benutzer** — die Karte braucht keine Administrator-Rechte; Kiosk Satellite meldet sich dafür mit einem langlebigen Zugriffstoken dieses Benutzers an. **Ab Home Assistant 2026.12 braucht ein Benutzer ohne Administrator-Rechte dafür die eedc-Karte 0.1.1 oder neuer** — die ältere Fassung meldet ihm dort „Home Assistant hat die Verbindung zu eedc abgelehnt … Unauthorized". Das haben wir im Browser mit einem solchen Benutzer geprüft, auch im Kiosk-Modus. In der Home-Assistant-App auf Handy oder Tablet ist sie weiter ungeprüft.
 - **Bleibst du bei der Webseiten-Karte:** nach einem Neustart einmal **eedc** in der Seitenleiste öffnen und das Dashboard neu laden. Danach hält die Verbindung — im Test war eine Karte auch nach einer Viertelstunde ohne geöffnetes Panel noch erreichbar und ließ sich neu laden. Zeigt die Karte stattdessen einen eedc-Fehler wie „nicht erreichbar", ist das Add-on gerade nicht da (Neustart, Update); sie holt sich die Anzeige beim nächsten Abruf von selbst.
 - **Chart ⇄ Tabelle und die Zeitraum-Auswahl bleiben bedienbar.** In den Bilanzen blätterst du also auch in der Karte durch Tage, Monate oder Jahre.
 - **Geparktes bleibt geparkt — und in der Karte lässt sich nichts zurückholen** (der Parkplatz liegt außerhalb des Vollbilds). Schneide die Anzeige deshalb **vorher** in eedc zu; beim Börsenpreis-Block etwa lassen sich einzelne Kennzahlen und die Kurve getrennt parken. Geparkt wird pro Gerät und Browser: Ein Wandtablet kann eine andere Auswahl zeigen als dein Rechner.
@@ -643,7 +643,7 @@ Aus dem feingranularen Stunden-Bestand des Monats zeigt die Sicht zusätzlich:
 > **Die Ergebnis-Leiter in vier Zeilen** (Netto-Ertrag und Monatsergebnis rechnet eedc für Monat, Jahr und Gesamt gleich):
 >
 > 1. **Netto-Ertrag** = Einspeise-Erlös + Eigenverbrauchs-Ersparnis (+ Balkonkraftwerk-Rest, + Erlös eines Geräts mit eigenem Vergütungssatz, + Sonstige Positionen) − bei Regelbesteuerung die USt auf den Eigenverbrauch. Das ist, was deine **Erzeugung** einbringt — dieselbe Zahl wie unter *Komponenten → PV-Anlage*, im PDF-Jahresbericht und im HA-Sensor.
-> 2. **+ Wärmepumpen- und E-Mobilitäts-Ersparnis − Stromrechnung** (Netzbezug inkl. Grundgebühr) — ein Zwischenstand, den der Tooltip zeigt. Die Wärmepumpen-Ersparnis ist die Summe deiner Geräte, jedes mit seinen eigenen Angaben (alte Heizung, Preis, Zusatzkosten) und den Preisen des Monats — in Monat, Jahr und Übersicht dieselbe Zahl, auch im laufenden Monat.
+> 2. **+ Wärmepumpen- und E-Mobilitäts-Ersparnis − Stromrechnung** (Netzbezug inkl. Grundgebühr) — ein Zwischenstand, den der Tooltip zeigt. Die Wärmepumpen-Ersparnis ist die Summe deiner Geräte, jedes mit seinen eigenen Angaben (Vergleichsheizung, Preis, Zusatzkosten) und den Preisen des Monats — in Monat, Jahr und Übersicht dieselbe Zahl, auch im laufenden Monat.
 > 3. **− Betriebskosten** der Komponenten, die in diesem Monat schon (und noch) in Betrieb waren.
 > 4. = **Monatsergebnis**. Fehlt die Stromrechnung eines Monats, steht dort „—" mit dem Grund im Tooltip — eedc rechnet sie nicht als 0.
 >
@@ -654,6 +654,43 @@ Aus dem feingranularen Stunden-Bestand des Monats zeigt die Sicht zusätzlich:
 Die **Erfassung** eines Monats (Zählerstände, Monatsabschluss) läuft über das Formular unter [Einstellungen → Daten → Monatsdaten](HANDBUCH_EINSTELLUNGEN.md); ein offener Monatsabschluss wird zusätzlich in der Status-Fußzeile angezeigt.
 
 **Leerer Zustand:** Liegen für den Monat keine Daten vor, bietet eedc konkrete Erfassungs- und Import-Wege als Aktionskarten an.
+
+#### Monat teilen: Monatstext und Monatskarte
+
+In einem **vergangenen** Monat steht im Kopf der Sicht neben „Aktualisieren" der Knopf **„Teilen"**. Er öffnet den Dialog „Monat teilen – Oktober 2026" (mit dem Monat, den die Sicht gerade zeigt): einen fertigen **Monatstext** zum Kopieren und die **Monatskarte** als Bild zum Speichern — etwa für einen Beitrag im Forum oder unter einem Video. Im laufenden Monat gibt es den Knopf nicht; den Monatstext gibt es, sobald der Monat abgeschlossen ist.
+
+**Wann es einen Monatstext gibt:** nur für einen Monat mit **Monatsabschluss** — mit ihm hast du die Werte des Monats bestätigt. Abgeschlossen ist ein Monat, sobald er unter *Einstellungen → Daten → Monatsdaten* eine gespeicherte Zeile hat, aus dem Monatsabschluss oder aus einem Import. Fehlt der Abschluss, sagt der Dialog „Für Oktober 2026 gibt es keinen Monatstext." und darunter „Für diesen Monat gibt es keinen Monatsabschluss." Hast du gemessene Werte dieses Monats, holst du ihn unter *Einstellungen → Daten → Monatsdaten* nach: „Monat einfügen" wählen, Jahr und Monat einstellen und mit „Monat erfassen & abschließen" speichern; steht der Monat dort als „offen", geht es auch über „Erfassen" in seiner Zeile. Außerdem brauchen PV-Erzeugung, Einspeisung und Netzbezug einen Wert für den ganzen Monat; fehlt einer der drei oder deckt er nur einen Teil des Monats, nennt der Dialog den Grund je Größe. Text, Bild und Schalter erscheinen in beiden Fällen nicht. Woran es liegt und was zu tun ist, zeigen die Hinweise unter den Kacheln und der Daten-Checker.
+
+**Was der Text enthält** — dieselben Zahlen wie die Kacheln, gerundet wie dort:
+
+- **Kopf:** „Monatsbilanz PV-Anlage – Oktober 2026", darunter die Leistung der Anlage in kWp und das Bundesland (in Österreich, der Schweiz und Italien das Land).
+- **Kennzahlen:** PV-Erzeugung, Direktverbrauch (nur mit Speicher), Eigenverbrauch, Autarkie, Ertrag je kWp, Einspeisung, Netzbezug. Eine Kennzahl ohne Wert fehlt im Text.
+- **Community-Vergleich:** „Ertrag je kWp in der Community: Ø … kWh/kWp aus … Anlagen" — der Durchschnitt aller Anlagen, die ihre Daten teilen.
+- **Geräte:** je eine Zeile für Speicher, Balkonkraftwerk, Wallbox (ohne Wallbox „Laden zu Hause"), E-Auto, für jede Wärmepumpe (Arbeitszahl, dahinter Heizen, Warmwasser und Kühlen, soweit getrennt gemessen) und für jedes sonstige Gerät. Ein Wert, den eedc nur schätzt — der Verbrauch je 100 km aus der Ladung, der Wirkungsgrad des Speichers ohne Ladestand —, fehlt.
+- **Monatsergebnis** in Euro und eine Schlusszeile „Erstellt mit eedc – Energie Effizienz Data Center" — beide über die Schalter.
+
+**Die vier Schalter** gelten für Text und Bild gemeinsam; dein Browser merkt sie sich zusammen mit Hell/Dunkel für das nächste Mal:
+
+| Schalter | Vorgabe | Erscheint nur, wenn … |
+|---|---|---|
+| „Bundesland nennen" | an | eedc das Bundesland bzw. Land aus Postleitzahl und Land der Anlage kennt |
+| „Community-Vergleich" | an | deine Anlage ihre Daten mit der Community teilt ([§5.1](#51-daten-teilen-voraussetzung)) |
+| „Hinweis auf eedc" | an | immer |
+| „Monatsergebnis in Euro" | aus | eedc für den Monat ein Monatsergebnis ohne fehlenden Posten hat |
+
+Der Community-Vergleich fragt beim Community-Server nur Jahr und Monat ab, keine Kennung deiner Anlage. Antwortet der Server nicht, fehlt die Zeile.
+
+**Monatstext:** Das Feld zeigt den fertigen Text; „Text kopieren" legt ihn in die Zwischenablage (der Knopf zeigt kurz „Kopiert"). Der Text enthält keinen Link, keine Hashtags und keine Emojis. Klappt das Kopieren in der App nicht, markiere den Text im Feld und kopiere ihn von Hand.
+
+**Monatskarte:** ein Bild im Hochformat 1080 × 1350 Pixel mit denselben Zahlen wie der Text, wahlweise „Hell" oder „Dunkel" (Umschalter „Bild:"). Passen nicht alle Gerätezeilen auf das Bild, schließt es mit „+ 3 weitere Geräte" (bzw. „+ 1 weiteres Gerät") — der Text nennt immer alle. Nur auf dem Bild steht unter dem Community-Vergleich „Vergleich: energy.raunet.eu". „Bild speichern" legt die Datei `eedc-monatskarte-2026-10-hell.png` (bzw. `-dunkel`) in deine Downloads; in der iPhone-App öffnet sich dafür das Teilen-Blatt. Klappt das Speichern in der App nicht, drücke lange auf das Vorschaubild.
+
+> **Was Monatstext und Monatskarte nicht zeigen:**
+>
+> - **Werte je Gerät** bei Speicher, E-Auto, Wallbox und Balkonkraftwerk — hast du mehrere davon, steht eine Zeile je Art mit der Summe und der Zahl der Geräte, z. B. „Speicher (2 Geräte)".
+> - **Den laufenden Monat** und Monate ohne vollen Wert für PV-Erzeugung, Einspeisung oder Netzbezug.
+> - **Einen regionalen Community-Vergleich** — der Vergleich ist der Durchschnitt aller teilenden Anlagen; ohne Teilen mit der Community gibt es ihn nicht.
+> - **Den Namen deiner Anlage**, einen Link, Hashtags oder Emojis.
+> - **Andere Bildformate** als das Hochformat, und kein Teilen-Menü des Telefons direkt aus dem Dialog.
 
 ### 2.4 Jahr/Gesamt
 
@@ -735,7 +772,7 @@ Wie bei jedem Block lässt sich der Verlauf über ⤢ auf **Vollbild** stellen u
 
 > **Nicht zu verwechseln mit der CO₂-Amortisation** unter **Auswertungen → CO₂** (§4.4). Diese Sicht hier beantwortet „**wann** habe ich wie viel gespart" — Zeitverlauf, nach Quelle getrennt. Die Amortisation beantwortet „**wann ist die Herstellungs-CO₂ meiner Komponenten wieder eingespielt**" (Lebensdauer) und rechnet deshalb immer über die gesamte Historie, nie über ein einzelnes Jahr.
 
-> **Entfallen: die Social-Media-Textvorlage.** Bis Version 3 konntest du über ein Teilen-Symbol im Kopf des Cockpits einen kopierfertigen Text für Social-Media-Posts erzeugen. Mit der neuen Oberfläche (v4) ist diese Funktion weggefallen; dieser Abschnitt hat sie bis Juli 2026 weiter beschrieben. Nicht gemeint ist das **Teilen mit der Community** — das gibt es unverändert, siehe [5. Community](#5-community).
+> **Zurück als Monatstext: die Social-Media-Textvorlage.** Bis Version 3 konntest du über ein Teilen-Symbol im Kopf des Cockpits einen kopierfertigen Text für Social-Media-Posts erzeugen; mit der neuen Oberfläche (v4) war diese Funktion weggefallen. Seit Version 4.3.7 gibt es dafür in *Cockpit → Monat* den Knopf „Teilen" — mit Monatstext und Monatskarte für jeden abgeschlossenen Monat, siehe [Monat teilen](#monat-teilen-monatstext-und-monatskarte). Nicht gemeint ist das **Teilen mit der Community** — das gibt es unverändert, siehe [5. Community](#5-community).
 
 **Kennzahl-Tooltips** — jede Kennzahl zeigt bei Hover/Tipp Formel, eingesetzte Zahlen und Ergebnis. Bei ROI- und Amortisations-Werten kommt eine **„Sicht"-Zeile** hinzu, die die Bezugsbasis klärt (pro Investition vs. gesamt, Jahres-ROI vs. kumuliert, IST vs. Prognose) — eedc zeigt bewusst mehrere ROI-Sichten parallel.
 
@@ -1060,7 +1097,7 @@ wählst du oben im Selektor, die Kacheln wechseln mit):
 
 In der Monatstabelle steht ein Monat, in dem das Auto nur einen Anteil am Rest der Wallbox bekommt, als eigene Zeile **„aus Wallbox-Rest"** (ohne km) — so ergibt die Tabelle die Kachel „Heimladung". Liegt an „Heim: gesamt" ein Ladezähler je Auto (etwa evccs „Ladevorgänge: Energie [Fzg.]"), steht je Monat **„aus n Ladevorgängen"** dabei, und wie viele davon die Wallbox nicht voll gezählt hat.
 
-> **Wo wird die Heimladung erfasst — Wallbox oder E-Auto?** Beides ist möglich, und es zählt nichts doppelt. Die **Wallbox** misst die **Summe** aller Ladungen an ihr. Hat ein Auto eine **eigene Messung** („Heim: PV", „Heim: Netz" oder „Heim: gesamt", auch 0), trägt es diese — auch neben der Wallbox. Als eigene Messung zählt auch ein Sensor der Lade-Steuerung (etwa evcc), der die Ladung an der Wallbox dem Auto zurechnet und am Feld „Heim: gesamt" hängt; lädt nur **ein** Auto an der Wallbox, genügt die Wallbox — „Heim: gesamt" bleibt dann auf „Keine". Beginnt die Quelle von „Heim: gesamt" erst im Lauf eines Monats, zählt in diesem Monat die Wallbox bzw. dein Monatsabschluss, ab dem ersten vollen Monat die eigene Messung. **Ein neu zugeordneter Zähler zählt ab seinem ersten Wert:** beginnt die Statistik eines Ladezählers der Wallbox in Home Assistant erst nach der Zuordnung, zählt bis dahin weiter, was vorher galt – die Tage davor zeigen die Ladung des E-Autos, am ersten Tag zählt das E-Auto bis zur ersten Stunde der Wallbox (Beispiel: Statistik ab 04:00 – E-Auto 6,0 kWh, Wallbox 26,4 kWh). Ebenso bei „Heim: Netz“ neben „Heim: gesamt“ oder dem Fahrverbrauch und bei „Heim: PV/Netz“ neben dem berechneten PV-Anteil; dort zählt am Tag des ersten Werts noch der bisherige Wert, die neue Quelle ab dem Folgetag (gibt es für „Heim: PV“ keinen berechneten PV-Anteil, zählt es schon ab seiner ersten Stunde). Bis dahin sagt *Cockpit → Tag* „Zähler zugeordnet, aber für diesen Tag liegen keine Zählerstände vor“ – zuzuordnen ist nichts. Der **Rest der Wallbox** geht nach Kilometern an die privaten Autos ohne eigene Messung; gibt es keines, zählt er nur als Verbrauch (Gäste, Verluste). Ein **Dienstwagen** mit eigener Messung zählt dienstlich und fehlt im Rest. **Ohne Wallbox** (z. B. Schuko-Lader) erfasst du die Heimladung direkt am E-Auto. Km, Verbrauch, externe Ladung und V2H stehen immer am E-Auto. Mehr in [Berechnungen §3.4](BERECHNUNGEN.md#34-e-auto-einsparung).
+> **Wo wird die Heimladung erfasst — Wallbox oder E-Auto?** Beides ist möglich, und es zählt nichts doppelt. Die **Wallbox** misst die **Summe** aller Ladungen an ihr. Hat ein Auto eine **eigene Messung** („Heim: PV", „Heim: Netz" oder „Heim: gesamt", auch 0), trägt es diese — auch neben der Wallbox. Als eigene Messung zählt auch ein Sensor der Lade-Steuerung (etwa evcc), der die Ladung an der Wallbox dem Auto zurechnet und am Feld „Heim: gesamt" hängt; lädt nur **ein** Auto an der Wallbox, genügt die Wallbox — „Heim: gesamt" bleibt dann auf „Keine". Beginnt die Quelle von „Heim: gesamt" erst im Lauf eines Monats, zählt in diesem Monat die Wallbox bzw. dein Monatsabschluss, ab dem ersten vollen Monat die eigene Messung. **Ein neu zugeordneter Zähler zählt ab seinem ersten Wert:** beginnt die Statistik eines Ladezählers der Wallbox in Home Assistant erst nach der Zuordnung, zählt bis dahin weiter, was vorher galt – die Tage davor zeigen die Ladung des E-Autos, am ersten Tag zählt das E-Auto bis zur ersten Stunde der Wallbox (Beispiel: Statistik ab 04:00 – E-Auto 6,0 kWh, Wallbox 26,4 kWh). Ebenso bei „Heim: Netz“ neben „Heim: gesamt“ oder dem Fahrverbrauch und bei „Heim: PV/Netz“ neben dem berechneten PV-Anteil; dort zählt am Tag des ersten Werts noch der bisherige Wert, die neue Quelle ab dem Folgetag (gibt es für „Heim: PV“ keinen berechneten PV-Anteil, zählt es schon ab seiner ersten Stunde). Bis dahin sagt *Cockpit → Tag* „Zähler zugeordnet, aber für diesen Tag liegen keine Zählerstände vor“ – zuzuordnen ist nichts. Der **Rest der Wallbox** geht nach Kilometern an die privaten Autos ohne eigene Messung; gibt es keines, zählt er nur als Verbrauch (Gäste, Verluste). Ein **Dienstwagen** mit eigener Messung zählt dienstlich und fehlt im Rest. **Ohne Wallbox** (z. B. Schuko-Lader) erfasst du die Heimladung direkt am E-Auto. Ein privates E-Auto, an dem nie ein Heim-Wert stand und dem kein Zähler dafür zugeordnet ist, zeigt die drei Heim-Felder im Monatsabschluss nicht mehr, sobald eine private Wallbox, die in Betrieb ist, Lade-Daten trägt oder einen zugeordneten Zähler hat – seine Heimladung kommt dann von der Wallbox (Dienstwagen und Autos ohne private Wallbox behalten sie). Km, Verbrauch, externe Ladung und V2H stehen immer am E-Auto. Mehr in [Berechnungen §3.4](BERECHNUNGEN.md#34-e-auto-einsparung).
 
 ### 3.6 Wallbox
 
@@ -1276,7 +1313,7 @@ Die Finanz-Sicht ist der Ort für **Erlöse, Einsparungen, Kosten und die Amorti
 **Mehrkosten-Ansatz für Investitionen:**
 
 - **PV-System:** volle Kosten (keine Alternative)
-- **Wärmepumpe:** Kosten minus Gasheizung (konfigurierbar); optional plus jährliche Zusatzkosten der Alt-Heizung (Schornsteinfeger, Wartung, Gaszähler-Grundpreis) und ein monatlich gepflegter Gaspreis (verhindert, dass ein Tarifwechsel rückwirkend die ganze Historie ändert)
+- **Wärmepumpe:** Kosten minus Gasheizung (konfigurierbar); optional plus jährliche Zusatzkosten der Vergleichsheizung (Schornsteinfeger, Wartung, Gaszähler-Grundpreis) und ein monatlich gepflegter Gaspreis (verhindert, dass ein Tarifwechsel rückwirkend die ganze Historie ändert)
 - **E-Auto:** Kosten minus Verbrenner (konfigurierbar)
 
 > **Zwei Amortisations-Sichten:** Hier siehst du den **kumulierten Fortschritt** (Σ Erträge / Investition). Unter *Auswertungen → ROI* dagegen den **ROI pro Jahr** (jährliche Einsparung / Investition) — das Cockpit zeigt keine Rendite. Beide sind korrekt, aber für verschiedene Zwecke — der „Sicht"-Tooltip an jeder Anzeige erklärt die Bezugsbasis.
@@ -1421,7 +1458,7 @@ Die Vergleichs- und Bewertungsfläche für mehrere PV-Prognosequellen — vier Q
 - **Kennzahl-Matrix Heute / Morgen / Übermorgen** mit VM/NM-Split am astronomischen Solar Noon (proportional)
 - **Stundenprofil-Diagramm** (IST grün, eedc orange, Solcast blau, OpenMeteo gelb)
 - **24-Stunden- und 7-Tage-Vergleich** tabellarisch, mit Wettersymbolen und farbkodierten Δ-Spalten (grün < 15 %, gelb 15–30 %, rot > 30 %)
-- **Genauigkeits-Tracking:** **MAPE** (Streuung, in % vom IST) und **MBE** (systematischer Bias, neutral gefärbt — Vorzeichen ist Information, keine Wertung). Ein **diagnostischer Modus** trennt Über- und Unterschätzung, sodass Asymmetrien sichtbar werden. Der Umschalter **„Zeitpunkt: Day-Ahead | Mittag | Abend"** legt fest, welcher Stand je Quelle verglichen wird (Standard Day-Ahead; Mittag = der Stand um 12 Uhr); die eedc-Spalte ist die Prognose, die eedc an dem Tag angezeigt hat. Unter den Kennzahlen sagt ein Satz, welche Quelle an deiner Anlage zu diesem Zeitpunkt am besten trifft (ab 14 Tagen); eine Kopfzeile erscheint nur, wenn eedc seine Korrektur ausgesetzt hat, weil sie zuletzt schlechter war als die rohe Wetterprognose — Details im [Handbuch Prognosen §6](HANDBUCH_PROGNOSEN.md#6-genauigkeits-tracking-mape--bias).
+- **Genauigkeits-Tracking:** **MAPE** (Streuung, in % vom IST) und **Bias (MPE)** (systematischer Versatz in % vom IST, neutral gefärbt — Vorzeichen ist Information, keine Wertung). Ein **diagnostischer Modus** trennt Über- und Unterschätzung, sodass Asymmetrien sichtbar werden. Der Umschalter **„Zeitpunkt: Day-Ahead | Mittag | Abend"** legt fest, welcher Stand je Quelle verglichen wird (Standard Day-Ahead; Mittag = der Stand um 12 Uhr); die eedc-Spalte ist die Prognose, die eedc an dem Tag angezeigt hat. Unter den Kennzahlen sagt ein Satz, welche Quelle an deiner Anlage zu diesem Zeitpunkt am besten trifft (ab 14 Tagen); eine Kopfzeile erscheint nur, wenn eedc seine Korrektur ausgesetzt hat, weil sie zuletzt schlechter war als die rohe Wetterprognose — Details im [Handbuch Prognosen §6](HANDBUCH_PROGNOSEN.md#6-genauigkeits-tracking-mape--bias).
 - **Lernfaktor-Status:** Ist der eedc-Lernfaktor noch nicht aktiv, zeigt ein Banner, wie viele der nötigen Tage gesammelt sind. Sobald genug Daten vorliegen, wechselt der Lernfaktor in eine **saisonale Kaskade** (Monatsfaktor ≥ 15 Tage → Quartalsfaktor ≥ 15 Tage → 30-Tage-Fenster).
 - **Reparatur bei IST-Lücke:** Bei unvollständigen IST-Werten erscheint ein ⚠-Symbol; ein Klick listet die fehlenden Stunden und bietet „Tag neu berechnen" (holt fehlende Snapshots nach).
 
@@ -1465,6 +1502,11 @@ Der interaktive Überblick über alle Monatswerte in einer sortierbaren Tabelle 
 > und wer noch gar keinen Abschluss gemacht hatte, sah keine Tageswerte — obwohl sie
 > gemessen vorlagen. Wenn deine Tagesansicht früher auf dem falschen Monat stand, ist das
 > die Korrektur.*
+
+> **Monat ohne PV-Wert.** Trägt ein abgeschlossener Monat keine PV-Erzeugung (weder Modul- noch Balkonkraftwerk-Wert noch
+> Tageswerte), stehen **„PV-Erzeugung"** und **„Spez. Ertrag"** als „—", nicht als 0 — wie Einspeisung und Eigenverbrauch
+> daneben. Eine gemessene 0 bleibt 0. Den spezifischen Ertrag liefert eedc fertig: PV-Erzeugung des Monats ÷ kWp der am
+> Monatsende aktiven PV-Module und Balkonkraftwerke (ohne gepflegte Leistung: die kWp der Anlage), **nicht** aufs Jahr hochgerechnet.
 
 > **Womit sich eine Zeile vergleicht.** Jede Monatszeile steht ihrem **eigenen** Vorjahresmonat gegenüber — Dezember 2025 dem Dezember 2024, auch wenn der Zeitraum „Alle Jahre" umfasst. Gibt es diesen Vorjahresmonat nicht (weil deine Aufzeichnung später beginnt), bleibt die Vergleichsspalte **leer („—")**; es wird kein Ersatzwert eingesetzt und kein Δ von 0,0 % angezeigt. Dasselbe gilt für Tageszeilen.
 >
@@ -1674,7 +1716,7 @@ Die neue Oberfläche ordnet Vertrautes neu. Diese Tabelle zeigt, wo frühere Ber
 | **Infothek** (eigener Tab) | **Einstellungen → Infothek** |
 | **Sensor-Zuordnung / MQTT-Inbound** (Assistenten) | **Einstellungen → Datenquellen** (eine Fläche) |
 | **Einstellungen-Dropdown** | **Einstellungen** als Kachel-Raster |
-| **Social-Media-Textvorlage** (Teilen-Symbol ↗ im Cockpit-Kopf) | **entfällt ersatzlos.** Mit v4 war sie nicht mehr erreichbar, seit Juli 2026 ist sie auch im Programm zurückgebaut. Das **Teilen mit der Community** ist eine andere Funktion und bleibt (siehe [5. Community](#5-community)). |
+| **Social-Media-Textvorlage** (Teilen-Symbol ↗ im Cockpit-Kopf) | **Cockpit → Monat → „Teilen"** (seit 4.3.7): Monatstext und Monatskarte für jeden abgeschlossenen Monat, siehe [Monat teilen](#monat-teilen-monatstext-und-monatskarte). Mit v4 war die alte Textvorlage nicht mehr erreichbar und wurde im Juli 2026 zurückgebaut. Das **Teilen mit der Community** ist eine andere Funktion und bleibt (siehe [5. Community](#5-community)). |
 
 ---
 

@@ -17,6 +17,13 @@ der Liste — Wahrheitswert und ``null`` bleiben, eine Zahl nur mit ``fremde_zah
 ein Blatt in einer Liste gehört zum Schlüssel der Liste) oder unter einem Elternschlüssel aus ``text_unter`` (für Schlüssel, die
 eedc dynamisch bildet); sonst Marke. Leer = kein Text-Blatt erlaubt.
 
+**Profil Backup** (Vollbackup, Bauplan 7.12.2026 B-2/V-8/GE-8): je Spalte eine zweite Klasse ``Spalte.backup`` — ``rein`` oder
+``zugang`` (die Zugangs-Orte: mit ``zugang_pfade`` diese JSON-Pfade, ohne die ganze Spalte — seit dem Entscheid Gernot 7.12.2026
+gehen beide Klassen ins Vollbackup, die Einteilung bleibt als Verzeichnis der Zugangs-Orte); ``Spalte.blob`` für BLOB-Spalten (eigenes
+ZIP-Mitglied). Die Tabellen aus ``NIE`` stehen für das Backup in ``BACKUP_ZUSATZ`` (``api_cache`` und ``settings`` in
+``BACKUP_NIE``), ``settings`` in ``BACKUP_EINSTELLUNGEN``, die Teile in ``BACKUP_TEILE``; eigene Schlüsselwort-Liste
+``BACKUP_SCHLUESSELWOERTER`` (ohne ``hash`` und ``kundennummer``). Das Profil Diagnose liest keines dieser Felder.
+
 Importe nur stdlib + ``backend.core.investition_parameter`` (das Werkzeug lädt diese Datei ohne Backend-Last, ``als_json``).
 """
 
@@ -124,6 +131,11 @@ class Spalte:
     #: Seriennummer oder Kennung bliebe sonst stehen (Einwertung Master S1). ``null`` und Wahrheitswerte bleiben immer.
     fremde_zahlen_bleiben: bool = False
     freitext: bool = False
+    #: Profil Backup: ``rein`` oder ``zugang`` (Zugangs-Ort; geht seit 7.12.2026 mit ins Backup); ``zugang_pfade`` = JSON-Pfade (Liste als ``[]``).
+    backup: str = "rein"
+    zugang_pfade: frozenset = frozenset()
+    #: BLOB-Spalte — im Backup ein eigenes Mitglied ``dateien/<tabelle>/<schlüssel>/<spalte>``, die Zelle nennt es.
+    blob: bool = False
 
 
 @dataclass(frozen=True)
@@ -147,9 +159,10 @@ class Tabelle:
         return self.filterart[len("ueber:"):].split(".", 1)[0] if self.filterart.startswith("ueber:") else None
 
 
-def _js(klasse="rein", ts=(), tu=(), ober=None, fremde_zahlen=False) -> Spalte:
+def _js(klasse="rein", ts=(), tu=(), ober=None, fremde_zahlen=False, zugang=()) -> Spalte:
     return Spalte(klasse=klasse, json=True, text_schluessel=frozenset(ts), text_unter=frozenset(tu),
-                  oberschluessel=None if ober is None else frozenset(ober), fremde_zahlen_bleiben=fremde_zahlen)
+                  oberschluessel=None if ober is None else frozenset(ober), fremde_zahlen_bleiben=fremde_zahlen,
+                  backup="zugang" if zugang else "rein", zugang_pfade=frozenset(zugang))
 
 
 def _tab(filterart: str, namen: str, **sonder: Spalte) -> Tabelle:
@@ -203,9 +216,12 @@ REGISTER: dict[str, Tabelle] = {
                            ober=("basis", "investitionen", "quellen", "invertieren", "live_sensors", "updated_at"),
                            ts=("sensor_id", "strategie", "quelle", "entity_id", "id", "label", "name", "seit",
                                "updated_at"),
-                           tu=("live", "live_sensors")),
+                           tu=("live", "live_sensors"), zugang=("solcast_config.api_key",)),
+        # Profil Backup (Zugangs-Orte): Geräte-Passwort und je Cloud-Quelle die `credentials` (Liste bzw. Alt-Form als ein Objekt) — wie
+        # `api/routes/import_export/json_operations.py::_sanitize_connector_config` (JSON-Export bis 4.3.6).
         connector_config=_js("allowlist", ober=("connector_id", "field_inv_map", "last_fetch", "meter_snapshots"),
-                             ts=("connector_id", "last_fetch", "timestamp"))),
+                             ts=("connector_id", "last_fetch", "timestamp"),
+                             zugang=("password", "cloud_import[].credentials", "cloud_import.credentials"))),
     "data_provenance_log": _tab(
         "natural_key",
         "id table_name row_pk_json field_name source writer written_at old_value new_value input_hash decision "
@@ -225,10 +241,11 @@ REGISTER: dict[str, Tabelle] = {
         "id anlage_id typ bezeichnung anschaffungsdatum stilllegungsdatum anschaffungskosten_gesamt "
         "anschaffungskosten_alternativ betriebskosten_jahr leistung_kwp ausrichtung neigung_grad ha_entity_id parameter "
         "einsparung_prognose_jahr co2_einsparung_prognose_kg graue_last_kg aktiv parent_investition_id created_at updated_at",
-        parameter=_js("allowlist", ober=PARAMETER_ALLOWLIST, ts=PARAMETER_ALLOWLIST | {"bezeichnung"}, fremde_zahlen=True)),
+        parameter=_js("allowlist", ober=PARAMETER_ALLOWLIST, ts=PARAMETER_ALLOWLIST | {"bezeichnung"}, fremde_zahlen=True,
+                      zugang=("oberflaeche_url",))),
     "kanal": _tab("anlage", "id anlage_id key einheit art aufbaubar_ab"),
     "kanal_nachfuellung": _tab("ueber:kanal.kanal_id", "kanal_id statistic_id abgeschlossen_ts ergebnis",
-                               ergebnis=_js(ts=("grund",))),
+                               ergebnis=_js(ts=("grund", "beginn"))),
     "kanal_quelle": _tab("ueber:kanal.kanal_id", "kanal_id gueltig_ab familie statistic_id offset verworfen_ts teilung"),
     "kanal_statistik": _tab("ueber:kanal.kanal_id", "kanal_id start_ts sum state mean min max familie"),
     "korrekturprofile": _tab(
@@ -304,8 +321,105 @@ REGISTER: dict[str, Tabelle] = {
 }
 
 
+# ─── Profil Backup (Vollbackup, Bauplan 7.12.2026 §2 B-2, §3, §4; Wächter W-7 in test_diagnose_paket_register.py) ────────
+
+PROFIL_BACKUP = "backup"
+BACKUP_KLASSEN = frozenset({"rein", "zugang"})
+
+#: Schlüsselwort-Liste des Backups (GE-8): Zugangsdaten-Wörter, ohne ``hash`` und ``kundennummer`` — Kennungen und Kunden-
+#: nummern sind keine Zugänge (``anlagen.community_hash``, ``community_hash_ausstehend``, ``versorger_daten``, Infothek-
+#: ``parameter`` gehen mit; Entscheid Gernot 7.12.2026, GF-10). Seit dem Entscheid Gernot 7.12.2026 (Zugangsdaten gehen mit) nur noch
+#: Einteilungs-Prüfung: kein Spaltenname mit Klasse ``rein`` und kein Register-JSON-Schlüssel ohne Zugangs-Pfad darf darauf passen (W-7).
+BACKUP_SCHLUESSELWOERTER = re.compile(r"token|passw|secret|authori[sz]ation|api_?key|apikey|credential|bearer|^pw$", re.I)
+
+
+def ist_backup_schluesselwort(name: str) -> bool:
+    return bool(BACKUP_SCHLUESSELWOERTER.search(name))
+
+
+_BLOB = Spalte(blob=True)
+
+#: Die ``NIE``-Tabellen mit Zeilen im Backup (V-4: Foto und Infothek mit Anhängen; Infothek vollständig, GF-10).
+BACKUP_ZUSATZ: dict[str, Tabelle] = {
+    "anlage_foto": _tab("anlage", "anlage_id dateiname mime_type daten thumbnail created_at updated_at",
+                        daten=_BLOB, thumbnail=_BLOB),
+    "infothek_dateien": _tab("ueber:infothek_eintraege.eintrag_id",
+                             "id eintrag_id dateiname dateityp mime_type beschreibung daten thumbnail created_at",
+                             daten=_BLOB, thumbnail=_BLOB),
+    "infothek_eintraege": _tab(
+        "anlage", "id anlage_id bezeichnung kategorie notizen parameter investition_id ansprechpartner_id sortierung aktiv "
+                  "in_anlagendoku created_at updated_at",
+        notizen=_FREI, parameter=_js()),
+    "infothek_investition": _tab("ueber:infothek_eintraege.infothek_eintrag_id", "id infothek_eintrag_id investition_id"),
+}
+
+#: ``NIE``-Tabellen ohne Zeilen im Backup: ``api_cache`` (Zwischenspeicher), ``settings`` (über ``BACKUP_EINSTELLUNGEN``).
+BACKUP_NIE = frozenset({"api_cache", "settings"})
+
+
+@dataclass(frozen=True)
+class Einstellung:
+    """Ein ``settings``-Schlüssel (oder Präfix, endet auf «:») im Backup.
+
+    ``backup``: ``rein`` · ``zugang`` (Zugangs-Ort: mit ``zugang_pfade`` diese Pfade, ohne der ganze Wert; geht seit 7.12.2026 mit
+    ins Backup) · ``nie`` (Zustand des Vollbackups selbst). ``bezug``: ``installation`` · ``je_anlage`` (der Wert trägt Einträge mehrerer Anlagen) · ``anlage`` (der
+    Eintrag gehört einer Anlage: Nummer hinter dem Präfix bzw. ``anlage_id`` im Wert)."""
+    backup: str
+    bezug: str
+    zugang_pfade: frozenset = frozenset()
+    teile: tuple = ()
+
+
+#: ``settings`` → Klasse im Backup (Bauplan Fassung 1 §3.2, Fassung 2 §3.2). ``vollbackup_auftrag`` schreibt das Zurückspielen (S3,
+#: Kennung des übernommenen Auftrags) — Klasse ``nie``, damit kein Backup ihn je trägt.
+BACKUP_EINSTELLUNGEN: dict[str, Einstellung] = {
+    "mqtt_inbound": Einstellung("zugang", "installation", frozenset({"password"}), ("E",)),
+    "mqtt_export": Einstellung("rein", "je_anlage", teile=("E", "G")),
+    "ha_remote": Einstellung("zugang", "installation"),
+    "einstellungen_pin": Einstellung("zugang", "installation"),
+    # Schlüssel der Entsperr-Nachweise, kein Zugang des Anwenders — nie im Backup (Entscheid Master 7.12.2026, Nachmessung S3 Nr. 12);
+    # bringt das Backup eine PIN in eine leere Installation, erzeugt das Zurückspielen ihn neu.
+    "sperre_secret": Einstellung("nie", "installation"),
+    "custom_import_templates": Einstellung("rein", "installation", teile=("E",)),
+    "community_nachsende_lauf": Einstellung("rein", "je_anlage", teile=("G",)),
+    "wetter_altbestand_nachzug": Einstellung("rein", "je_anlage", teile=("M",)),
+    "mqtt_export_reste": Einstellung("rein", "installation"),
+    "korrektur_lauf:": Einstellung("rein", "anlage", teile=("M",)),
+    "gehaltene_tage:": Einstellung("rein", "anlage", teile=("M",)),
+    "vollbackup_auftrag": Einstellung("nie", "installation"),
+}
+
+#: Teile je Tabelle (Bauplan Fassung 1 §3.1 Spalte «Teil»: G Grundlage · MW Monatswerte · I Infothek mit Foto · E Einstellungen ·
+#: M Messwerte · P Protokoll) — steht im Kopf, damit eine spätere Version alte Dateien ohne Raten zerlegt.
+TEILE = frozenset({"G", "MW", "I", "E", "M", "P"})
+BACKUP_TEILE: dict[str, tuple] = {
+    **{t: ("G",) for t in ("anlagen", "investitionen", "strompreise", "strompreis_zeitfenster", "pvgis_prognosen",
+                           "pvgis_monatsprognosen")},
+    **{t: ("MW",) for t in ("monatsdaten", "investition_monatsdaten")},
+    **{t: ("M",) for t in ("kanal", "kanal_quelle", "kanal_statistik", "kanal_nachfuellung", "sensor_snapshots",
+                           "mqtt_energy_snapshots", "mqtt_live_snapshots", "tages_zusammenfassung", "tages_energie_profil",
+                           "emob_ladebloecke", "korrekturprofile", "zuordnung_wechsel")},
+    "mqtt_gateway_mappings": ("E", "M"),
+    **{t: ("I",) for t in BACKUP_ZUSATZ},
+    **{t: ("P",) for t in ("activity_log", "data_provenance_log")},
+    "migrations": (),
+}
+
+
+def backup_register() -> dict[str, Tabelle]:
+    """Alle Tabellen mit Zeilen im Backup: ``REGISTER`` ∪ ``BACKUP_ZUSATZ``."""
+    return {**REGISTER, **BACKUP_ZUSATZ}
+
+
+def einstellung(key: str) -> Optional[Einstellung]:
+    """Die Klasse eines ``settings``-Schlüssels (genau oder über ein Präfix) — ``None`` ⇒ unbekannt."""
+    if key in BACKUP_EINSTELLUNGEN:
+        return BACKUP_EINSTELLUNGEN[key]
+    return next((e for p, e in BACKUP_EINSTELLUNGEN.items() if p.endswith(":") and key.startswith(p)), None)
+
+
 def als_json() -> str:
-    """Das Register als JSON (für das Werkzeug unter ``~/.claude/plans/diagnose-werkzeug/``: Namen nur aus dem Register)."""
+    """Das Register als JSON (für das Werkzeug unter ``~/claude/eedc-werkzeug/diagnose/``: Namen nur aus dem Register)."""
     def _spalte(s: Spalte) -> dict:
         return {"klasse": s.klasse, "json": s.json, "text_schluessel": sorted(s.text_schluessel),
                 "text_unter": sorted(s.text_unter),

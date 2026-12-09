@@ -110,14 +110,14 @@ Diese Tabelle ist der Kern dieses Handbuchs. Sie beantwortet die Frage, die fast
 | **Arbeitszahl Heizen / Warmwasser getrennt** | getrennte Strommessung **und** getrennte Wärmemengen | „—" mit Grund *„Strom nicht getrennt je Funktion gemessen"* — **außer** dein Gerät hat nur eine der beiden Funktionen, dann steht dort seine Gesamtzahl (s. Lage F) |
 | **Arbeitszahl Kühlen** | *Strom Kühlbetrieb* **und** *Nutzenergie Kühlbetrieb* (Kältemengenzähler) | „—" mit Grund *„kein Kältemengenzähler zugeordnet"* |
 | **Aufteilung Heizen/Kühlen/Lüften/Entfeuchten** | entweder **gemessene** Betriebsart-Zähler **oder** ein *Betriebsmodus*-Sensor, den eedc laufend mitliest | der Block fehlt ganz — und zwar bewusst, statt vier Nullen zu zeigen |
-| **Ersparnis vs. Alternative** | gemessene oder abgeleitete Wärme **und** ein Alt-Preis am Gerät | die Kachel erscheint gar nicht. ⚠ In *Cockpit → **Tag*** gibt es sie **nie**: eedc rechnet die Ersparnis monatsweise, weil die Zusatzkosten der Vergleichsheizung Monatsgrößen sind. Der Monat und das Jahr zeigen sie |
+| **Ersparnis vs. Alternative** | gemessene oder abgeleitete Wärme **und** ein Preis der Vergleichsheizung am Gerät | die Kachel erscheint gar nicht. ⚠ In *Cockpit → **Tag*** gibt es sie **nie**: eedc rechnet die Ersparnis monatsweise, weil die Zusatzkosten der Vergleichsheizung Monatsgrößen sind. Der Monat und das Jahr zeigen sie |
 | **CO₂-Einsparung** | Stromverbrauch und Wärme | der Wärmepumpen-Anteil fehlt in der Bilanz |
 | **Kompressor-Starts / Betriebsstunden** | ein *Total-Increasing*-Zähler dafür | die Kacheln erscheinen gar nicht |
 | **Tages**werte statt nur Monatswerte | dieselben Zähler — aber **fortlaufend mitgeschrieben** | „—" mit Grund, siehe Kasten |
 
 > ⚑ **Der Strom der Wärmepumpe wird immer voll gerechnet, auch der Teil aus der eigenen PV — dessen Wert steht auf der PV-Seite als Eigenverbrauch.** Sonst zählte dieselbe Kilowattstunde zweimal.
 
-> ⚑ **Die *Zusatzkosten Alt-Heizung (€/Jahr)*** (am Gerät unter *Einstellungen → Komponenten*, Abschnitt *Vergleich mit alter Heizung (ROI)*) **zählen je Monat mit Wärme ein volles Zwölftel — auch im Monat der Anschaffung und im Monat der Stilllegung.** eedc rechnet nicht nach Tagen. Weichen deine tatsächlichen Kosten in so einem Monat ab (die alte Heizung lief noch ein paar Tage mit, der Grundpreis lief weiter), trägst du die Abweichung als Ausgabe an der Wärmepumpe ein: *Einstellungen → Daten → Monatsdaten*, im Monat im Abschnitt der Wärmepumpe *+ Sonstige Erträge & Ausgaben erfassen*, Typ *Ausgabe*. Ein Monat ohne Wärme (Strom und Wärme 0 oder nur Strom im Standby) trägt kein Zwölftel — dort hat die Wärmepumpe nichts ersetzt. Bei mehreren Wärmepumpen zählt jede ihre Zusatzkosten nur in ihren eigenen Monaten. Ebenso trägt ein Monat **mit Wärme, aber ohne gemessenen Strom** (0 oder nicht erfasst) keine Ersparnis und kein Zwölftel — ohne Strom ist die Ersparnis nicht bestimmbar; sobald du den Strom des Monats nachträgst, zählt er (der Daten-Checker nennt fehlenden Wärmepumpen-Strom unter „Stromverbrauch fehlt in … Monat(en)“). In der **Prognose** unter *Aussichten → Finanzen* zählen die Zusatzkosten nur für Wärmepumpen, die heute in Betrieb sind — eine stillgelegte ersetzt keine Heizung mehr.
+> ⚑ **Die *Zusatzkosten der Vergleichsheizung (€/Jahr)*** (am Gerät unter *Einstellungen → Komponenten*, Abschnitt *Vergleichsheizung (ROI)*) **zählen je Monat mit Wärme ein volles Zwölftel — auch im Monat der Anschaffung und im Monat der Stilllegung.** eedc rechnet nicht nach Tagen. Weichen deine tatsächlichen Kosten in so einem Monat ab (die alte Heizung lief noch ein paar Tage mit, der Grundpreis lief weiter), trägst du die Abweichung als Ausgabe an der Wärmepumpe ein: *Einstellungen → Daten → Monatsdaten*, im Monat im Abschnitt der Wärmepumpe *+ Sonstige Erträge & Ausgaben erfassen*, Typ *Ausgabe*. Ein Monat ohne Wärme (Strom und Wärme 0 oder nur Strom im Standby) trägt kein Zwölftel — dort hat die Wärmepumpe nichts ersetzt. Bei mehreren Wärmepumpen zählt jede ihre Zusatzkosten nur in ihren eigenen Monaten. Ebenso trägt ein Monat **mit Wärme, aber ohne gemessenen Strom** (0 oder nicht erfasst) keine Ersparnis und kein Zwölftel — ohne Strom ist die Ersparnis nicht bestimmbar; sobald du den Strom des Monats nachträgst, zählt er (der Daten-Checker nennt fehlenden Wärmepumpen-Strom unter „Stromverbrauch fehlt in … Monat(en)“). In der **Prognose** unter *Aussichten → Finanzen* zählen die Zusatzkosten nur für Wärmepumpen, die heute in Betrieb sind — eine stillgelegte ersetzt keine Heizung mehr.
 
 > ### ⚠ Monat da, Tag leer — das ist der häufigste Fall und kein Fehler
 >
@@ -491,7 +491,7 @@ Ohne Wärmemengenzähler rechnet eedc die Heizwärme aus *Strom × gepflegter Ar
 
 ### Schritt 4 — Betriebsart erfassen (optional, aber lohnend)
 
-Es gibt **zwei Wege**, und **gemessen schlägt abgeleitet**:
+Es gibt **zwei Wege**, und **ein Zähler ersetzt seine Betriebsart** — die übrigen bleiben aus dem Betriebsmodus:
 
 **Weg A — Betriebsart-Zähler (genauer).** Du ordnest *Strom Heizbetrieb*, *Strom Kühlbetrieb*, *Strom Lüftbetrieb*, *Strom Entfeuchtungsbetrieb* zu, soweit vorhanden. eedc rechnet nichts, es liest ab.
 
@@ -677,22 +677,89 @@ Es gibt **zwei Wege**, und **gemessen schlägt abgeleitet**:
 > Aktuelle Aktion, bleibt eine Wärmepumpe mit 8 W im Modus „Heizen" — eine Schwelle würde Ruhe aus
 > dem Messrauschen erfinden.
 
-> ### Zähler schlagen den Betriebsmodus
+> ### Zähler schlagen den Betriebsmodus — je Betriebsart
 >
-> Hast du **Zähler je Betriebsart** (Schritt 4, Weg A), brauchst du den Betriebsmodus für die
-> Aufteilung **nicht** — er wird dann gar nicht dafür herangezogen. Der Modus ist der Weg für
-> alle, die **nur einen** Zähler haben. Beides zuzuordnen schadet nicht (der Modus trägt weiter
-> Icon und Klartext in der Live-Sicht), bringt für die Aufteilung aber nichts dazu.
+> Hast du für eine Betriebsart einen **Zähler** (Schritt 4, Weg A), zeigt eedc für **diese**
+> Betriebsart den Zähler, so wie Home Assistant ihn führt. Die Betriebsarten **ohne** Zähler
+> kommen weiter aus dem Betriebsmodus — **dieselben Zahlen wie ohne den Zähler**, zusammen
+> höchstens der Strom des Geräts minus deine Zähler. Ein Beispiel: Luft-Wasser-Wärmepumpe mit
+> Betriebsmodus und einem Zähler *Strom Kühlbetrieb*. Kühlen ist dein Zähler, Heizen und
+> Warmwasser rechnet eedc aus dem Modus, der Rest des Stroms steht unter *nicht aufgeteilt*.
+> Nachrechnen lässt sich das je Tag: Heizen + Warmwasser aus dem Modus ≤ Strom − Zähler.
 >
-> ⛔ **Und das gilt schon ab dem ersten Zähler.** Ordnest du auch nur **einen** Betriebsart-Zähler
-> zu, gilt für dieses Gerät **nur noch** der gemessene Weg — die übrigen Betriebsarten erscheinen
-> dann unter *nicht aufgeteilt*, statt aus dem Modus abgeleitet zu werden. Ordne deshalb entweder
-> alle zu, die du hast, oder verlass dich auf den Modus.
+> **Woher jede Zahl kommt, steht darunter — je Betriebsart.** Unter dem Balken der Strom-Aufteilung
+> (*Cockpit → Tag*, *Monat*, *Jahr*: *Strom-Aufteilung nach Betriebsart* bzw. *Strom-Aufteilung
+> Heizen/Kühlen*; Komponenten-Hub: *Aufteilung Heizen/Kühlen*) stehen in diesem Fall
+> zwei Zeilen: **„Gemessen: Kühlen“** und **„Aus dem Betriebsmodus: Heizen, Warmwasser · 161
+> Stunden erfasst“**. Hat eine Betriebsart im Zeitraum mal einen Zähler und mal nicht (etwa Heizen
+> im März aus dem Modus, im Juli aus einem Zähler), steht sie unter **„Teils gemessen, teils aus
+> dem Betriebsmodus“**. Kommt alles aus Zählern, steht dort wie bisher *Herkunft: gemessen*; kommt
+> alles aus dem Modus, *Modus erfasst: n Stunden*. Dieselbe Angabe tragen der Monatsbericht
+> („Gemessen: Kühlen. Aus dem Betriebsmodus: Heizen, Warmwasser.“), die Tabelle *Kosten je
+> Funktion* je Zeile und die HA-Sensoren *Strom Heizbetrieb*, *Strom Warmwasserbetrieb* und
+> *Strom Kühlbetrieb* im Attribut `herkunft` („gemessen“, „aus dem Betriebsmodus abgeleitet“ oder
+> „teils gemessen, teils abgeleitet“).
+>
+> Hast du für **jede** Betriebsart deines Geräts einen Zähler (Heizen, Kühlen und — wenn das Gerät
+> Warmwasser bereitet, also ein Warmwasser-Wert zugeordnet oder eingetragen ist — Warmwasser),
+> brauchst du den Betriebsmodus für die Aufteilung nicht; der Daten-Checker fragt dann auch
+> nicht mehr danach. Beides zuzuordnen schadet nie (der
+> Modus trägt weiter Icon und Klartext in der Live-Sicht). **Lüften** und **Entfeuchten**
+> erscheinen weiter nur mit eigenem Zähler.
 >
 > ⚑ **Getrennte Zähler für Heizen und Warmwasser zählen dabei mit.** Misst du *Strom Heizen* und
 > *Strom Warmwasser* getrennt (Schritt 2) und ordnest daneben einen Betriebsart-Zähler zu (etwa
 > *Strom Kühlbetrieb*), stehen diese beiden Zähler im Balken *Strom-Aufteilung nach Betriebsart*
-> als **Heizen** und **Warmwasser** — gemessen, in Tag und Monat.
+> als **Heizen** und **Warmwasser** — gemessen, in Tag und Monat. Ohne einen Betriebsart-Zähler
+> bleibt es dort bei der Aufteilung aus dem Betriebsmodus.
+>
+> ⚠ **Grenzen, die du kennen solltest:**
+> - Liegt die Ableitung über dem, was die Zähler übrig lassen, kürzt eedc die abgeleiteten
+>   Betriebsarten anteilig — deine Zähler nie. Übersteigen deine Zähler **allein** den Strom des
+>   Geräts, gilt der Absatz «Übersteigen deine Betriebsart-Zähler den Anlagenzähler» unten.
+> - Melden Modus und Zähler in derselben Stunde verschiedene Betriebsarten (etwa eine Abtauung,
+>   die das Gerät als Kühlen bucht), steht die Energie dieser Stunde in beiden Betriebsarten,
+>   solange der Tag noch Rest hat. Einzelne Stunden können dann über ihrem Strom liegen; der Tag
+>   übersteigt den Strom nie.
+> - Greift die Kürzung nur an einzelnen Tagen, kann der Monat um die gekürzte Menge über der
+>   Summe seiner Tage liegen.
+> - Im Monat, in dem ein Zähler beginnt oder (mit «Bisherige Werte bleiben» auf «Keine») endet, zeigt
+>   der Monat für diese Betriebsart nur den Zähler; die Tage davor bzw. danach zeigen sie aus dem
+>   Modus.
+> - Fehlt einem Innengerät der Zähler einer Betriebsart, fehlt sein Anteil dort.
+> - Ein **Tag**, für den eedc den Strom je Betriebsart aus dem Modus nicht mitgeschrieben hat (der
+>   Zähler stand schon, bevor eedc für das Gerät damit begann), zeigt neben dem Zähler die
+>   Aufteilung aus den gespeicherten Stundenwerten — wie bei einem Gerät ohne Zähler. Ein solcher
+>   **Monat vor dem laufenden Monat** zeigt auch ohne Abschluss beides nebeneinander, mit derselben
+>   Aufteilung wie seine Tage; schließt du ihn ab, speichert eedc genau diese Aufteilung neben
+>   deinem Zähler. Werte gehen dabei keine verloren; die Aufteilung bleibt so gespeichert, bis du
+>   den Monat erneut abschließt.
+> - Ein abgeschlossener Monat zeigt die Aufteilung, die der Abschluss gespeichert hat. Hat er
+>   neben deinem Zähler keine gespeichert — das betrifft Monate, die du vor 4.3.7 neben einem
+>   Betriebsart-Zähler abgeschlossen hast —, zeigen *Cockpit → Monat* und *Jahr* die Aufteilung
+>   sofort (eedc trägt sie beim Lesen nach, gespeicherte Werte ändern sich nicht); der
+>   Komponenten-Hub und die Tabelle «Kosten je Funktion» zeigen sie erst, nachdem der Monat einmal
+>   neu abgeschlossen ist. So schließt du ihn neu ab:
+>   1. *Einstellungen → Daten → Monatsdaten* öffnen.
+>   2. In der Zeile des Monats das Stift-Symbol anklicken — es öffnet «Monatsdaten bearbeiten».
+>   3. Nichts ändern und **«Speichern & abschließen»** anklicken.
+>
+>   Das erneute Abschließen speichert die Aufteilung und — ohne Heizen-Zähler und ohne gemessene
+>   Heizwärme, wenn eine Arbeitszahl gepflegt ist — die Heizwärme aus dem Betriebsmodus. Es bildet
+>   Überschuss, Defizit, Vollzyklen, Performance Ratio und Spitzen-Netzbezug des Monats neu. Die
+>   Werte im Formular gelten danach als von Hand eingetragen; sie ändern sich nicht.
+> - Der HA-Sensor «Strom Kühlbetrieb» kann im laufenden Monat neben einem Kühl-Zähler um wenige
+>   Hundertstel kWh von *Cockpit → Monat* abweichen — das Cockpit zeigt den Zähler.
+> - Stellst du einen Zähler mit «Bisherige Werte bleiben» auf «Keine», zählt er ab dann nicht
+>   mehr: die Betriebsart kommt wieder aus dem Modus.
+> - Ob dein Gerät Warmwasser bereitet, erkennt eedc nur an einem Warmwasser-Wert (zugeordnet,
+>   eingetragen oder aus dem Modus). Bereitet deine Wärmepumpe Warmwasser, ohne dass eedc einen
+>   solchen Wert kennt, fragt der Daten-Checker nicht mehr nach dem Betriebsmodus, sobald Heizen
+>   und Kühlen Zähler haben — der Warmwasser-Strom steht dann unter *nicht aufgeteilt*. Ordne in
+>   diesem Fall den Betriebsmodus trotzdem zu (Schritt 4, Weg B).
+> - Ohne Leistungssensor zeigt ein Monat, in dem die Mitschrift des Stroms je Betriebsart erst
+>   beginnt oder eine Lücke hat, in *Cockpit → Monat* und *Jahr* keine Aufteilung, obwohl seine
+>   Tage eine zeigen — siehe Schritt 6, Kasten «Was diese Wahl berührt — und was nicht».
 
 > ### Was dein Anlagenzähler erfassen muss
 >
@@ -705,13 +772,15 @@ Es gibt **zwei Wege**, und **gemessen schlägt abgeleitet**:
 > das heute nicht abbilden. Melde dich, wenn deine Anlage so gebaut ist; die Frage ist
 > beschrieben und wartet auf einen echten Fall.
 >
-> ⚑ **Übersteigen deine Betriebsart-Zähler den Anlagenzähler**, sagt eedc es und weist **keine**
-> Aufteilung aus. Zwei Ursachen sind möglich und von außen nicht unterscheidbar: der
+> ⚑ **Übersteigen deine Betriebsart-Zähler den Anlagenzähler**, weist eedc neben ihnen **keine**
+> Aufteilung aus dem Betriebsmodus aus: ein Monat zeigt nur die Zähler; ein Tag, an dem sie den
+> Strom des Geräts um mehr als 0,5 kWh übersteigen, zeigt sie nicht und stattdessen — wie bisher —
+> die Aufteilung aus dem Betriebsmodus. Zwei Ursachen sind möglich und von außen nicht unterscheidbar: der
 > Anlagenzähler erfasst nicht alles (siehe oben) — oder die Zähler sind herstellerseitig
 > **gerechnete Anteile** statt Messungen. **Falsche Eingangswerte erzeugen falsche Ergebnisse;
 > eedc korrigiert sie nicht, es nennt sie.**
 
-**Beide Wege ganz oder gar nicht je Gerät.** Wer Betriebsart-Zähler hat, für den gelten sie; der abgeleitete Weg wird dort nicht zusätzlich angewendet. Eine Aufteilung, deren eine Hälfte aus einem Zähler und deren andere aus einer Rechnung stammt, trüge ein halbwahres Etikett.
+**Je Betriebsart ein Weg.** Eine Betriebsart mit Zähler zeigt den Zähler, eine ohne den Wert aus dem Betriebsmodus — beide nie addiert. Bis Version 4.3.6 galt «ganz oder gar nicht je Gerät»: schon ein einziger Zähler ließ die übrigen Betriebsarten unter *nicht aufgeteilt* fallen.
 
 ### Schritt 5 — Die Kältemenge (nur mit Kältemengenzähler)
 
@@ -760,7 +829,7 @@ Die Leistungsfelder erscheinen in *Cockpit → Live*: Unter dem Gerät steht *Le
 > bleibt die gemessene Menge, statt über sie hinauszuwachsen. **Ohne getrennte Leistungssensoren —
 > der Normalfall — ändert sich für dich nichts.**
 
-> ⚑ **Was diese Wahl berührt — und was nicht.** Deine **Mengen** kommen aus den kWh-Zählern und bleiben unberührt: Stromverbrauch, Wärme, Kosten, CO₂, Ersparnis und die **Arbeitszahlen für Heizen, Warmwasser und gesamt**. Die **Aufteilung nach Betriebsart** entsteht dagegen aus dem Leistungspfad — eedc liest dort die *Form* der Stunden ab und legt die Zählermenge darauf. Welchen Leistungssensor du zuordnest, kann deshalb verschieben, wie viel Strom dem Heizen, Kühlen oder Warmwasser zugerechnet wird, und damit auch die **Arbeitszahl Kühlen** (ihr Nenner ist genau dieser Anteil). Wenn dein Gerät im Kühlbetrieb läuft und du nur *Leistung Heizen* und *Leistung Warmwasser* zugeordnet hast, tragen die Kühlstunden im Leistungspfad nichts — ordne dann **Leistung Kühlen** dazu (oder statt der Aufteilung **Leistung gesamt**).
+> ⚑ **Was diese Wahl berührt — und was nicht.** Deine **Mengen** kommen aus den kWh-Zählern und bleiben unberührt: Stromverbrauch, Wärme, Kosten, CO₂, Ersparnis und die **Arbeitszahlen für Heizen, Warmwasser und gesamt**. Die **Aufteilung nach Betriebsart** entsteht dagegen aus dem Leistungspfad — eedc liest dort die *Form* der Stunden ab und legt die Zählermenge darauf. **Eine Leistung trägt dabei nur die Stunden ihrer eigenen Betriebsart** (seit 4.3.7): *Leistung gesamt* trägt jede Stunde, *Leistung Heizen* nur die Heizen-Stunden, *Leistung Warmwasser* nur die Warmwasser-Stunden, *Leistung Kühlen* nur die Kühl-Stunden. Eine Stunde mit Betriebsart, deren Leistung eedc nicht gespeichert hat, teilt nichts auf: ihr Strom steht unter *nicht aufgeteilt*, und eedc rechnet die übrigen Stunden nicht auf den Tageszähler hoch — das tut es nur an einem Tag, an dem die Leistung jede Betriebsart-Stunde trägt. An jedem anderen Tag ist eine Teilmenge höchstens die gespeicherte Leistung der Stunden dieser Betriebsart. Das gilt für Tage und Monate, deren Aufteilung eedc aus den gespeicherten Stundenwerten nimmt; einen Tag, für den eedc den Strom je Betriebsart selbst mitgeschrieben hat (aus Stromzähler und Betriebsmodus), und einen vollständig so mitgeschriebenen Monat teilt es nach dieser Mitschrift auf — dort braucht es keine Leistung. In einem Monat, in dem diese Mitschrift erst beginnt oder eine Lücke hat, bilden *Cockpit → Monat* und *Jahr* die Aufteilung für den ganzen Monat aus den Leistungswerten; die einzelnen Tage zeigen an Tagen mit Mitschrift die Mitschrift. Ein Gerät ohne Leistungssensor zeigt in einem solchen Monat deshalb keine Aufteilung in Monat und Jahr, obwohl seine Tage eine zeigen; ab dem ersten vollständig mitgeschriebenen Monat stimmen beide überein. Ganz ohne Leistung gibt es an den übrigen Tagen keine Aufteilung (bis 4.3.6 stand dann „Heizen 0, Kühlen 0“ und alles unter *nicht aufgeteilt*). Ein Monat ganz ohne passende Leistung zeigt keine Aufteilung und zählt im Jahr wie ein Monat ohne Betriebsmodus: sein Strom steht dort nicht unter *nicht aufgeteilt*; die Tage nennt der Daten-Checker. Ordnest du statt *Leistung gesamt* getrennte Leistungen je Betriebsart zu, steht der Strom der Stunden ohne Betrieb (Aus) unter *nicht aufgeteilt*, und Heizen und Warmwasser werden an solchen Tagen nicht auf den Tagesstrom hochgezogen (Beispiel: Heizen 10,00 statt 11,67, Warmwasser 2,00 statt 2,33, nicht aufgeteilt 2,00) — das ist keine Lücke, der Daten-Checker meldet es nicht. Ein abgeschlossener Monat behält die gespeicherte Aufteilung; schließt du ihn erneut ab, speichert eedc die Aufteilung nach heutiger Regel — gibt es keine, bleibt die gespeicherte. Welchen Leistungssensor du zuordnest, entscheidet deshalb, wie viel Strom dem Heizen, Kühlen oder Warmwasser zugerechnet werden kann, und damit auch die **Arbeitszahl Kühlen** (ihr Nenner ist genau dieser Anteil). Wenn dein Gerät im Kühlbetrieb läuft und du nur *Leistung Heizen* und *Leistung Warmwasser* zugeordnet hast, bleibt der Strom der Kühlstunden *nicht aufgeteilt* — ordne dann **Leistung Kühlen** dazu oder, am einfachsten, **Leistung gesamt**. Fehlt die Leistung für Stunden mit Betriebsart, nennt der Daten-Checker es für die letzten 30 Tage (*Betriebsart ohne gespeicherte Leistung*, Knopf **«Sensor zuordnen»**); für vergangene Tage — auch ältere — holt «Tag neu aggregieren» in der Reparatur-Werkbank die neu zugeordnete Leistung, soweit Home Assistant sie für diese Tage führt.
 
 > ⛔ **Watt ist keine Kilowattstunde.** Ein Leistungssensor gehört **nie** in ein kWh-Feld. Die Stundenwerte eines Leistungssensors ergeben zwar eine plausible Zahl — sie speist aber nicht die Zählerpfade, aus denen der Block *Wärme/Klima* entsteht. Liefert dein Gerät **nur** Leistung, baue in Home Assistant unter *Helfer → Integral-Sensor* (Riemannsche Summe) einen kWh-Zähler daraus.
 
@@ -1016,10 +1085,16 @@ Der Blockteil ist parkbar und fokussierbar wie jedes andere Element.
 * **Getrennte Stromzähler** für Heizen und Warmwasser ⇒ die beiden Achsen sind die
   Aufteilung. Kommt ein **gemessener** Betriebsart-Zähler dazu (Kühlen, Lüften,
   Entfeuchten), steht er daneben — er misst etwas anderes, nicht dasselbe noch einmal.
+  Eine Betriebsart, die dort nur aus dem Betriebsmodus kommt (etwa Kühlen neben einem
+  Zähler *Strom Lüftungsbetrieb*), steht nicht daneben, sondern bleibt unter
+  *System/Standby* — sonst stünde derselbe Strom zweimal in der Tabelle. Im Balken der
+  Strom-Aufteilung steht er als *Kühlen* mit der Herkunft *Aus dem Betriebsmodus*.
 * **Kein getrennter Stromzähler, aber ein Betriebsart-Zähler oder ein
   Betriebsmodus-Sensor** ⇒ die Aufteilung entsteht daraus. Die Spalte *Herkunft*
-  sagt dir, welcher Weg gegriffen hat: **gemessen** (ein Zähler) oder
-  **abgeleitet** (aus dem Modus gerechnet).
+  sagt dir **je Zeile**, welcher Weg gegriffen hat: **gemessen** (ein Zähler) oder
+  **abgeleitet** (aus dem Modus gerechnet) — bei einem Zähler *Strom Kühlbetrieb*
+  neben dem Betriebsmodus also Kühlen „gemessen“, Heizen und Warmwasser
+  „abgeleitet“.
 * **Weder noch** ⇒ das Gerät steht in keiner Zeile. Sein Strom zählt trotzdem zur
   Anlage; die Zeile *„Aufgeteilte Menge X von Y kWh"* unter dem Bild sagt, wie viel
   davon aufgeteilt ist.

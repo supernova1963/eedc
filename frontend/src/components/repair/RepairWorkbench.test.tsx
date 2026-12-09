@@ -35,6 +35,12 @@ vi.mock('../../api/repair', async (importOriginal) => {
 
 import RepairWorkbench from './RepairWorkbench'
 import { renderMitProvidern, stubMatchMedia } from '../../test/render'
+import { useLocation } from 'react-router-dom'
+
+function AdressProbe() {
+  const ort = useLocation()
+  return <span data-testid="adresse">{ort.search}</span>
+}
 
 const antwort = (over: Partial<KanalAbgleichErgebnis> = {}): KanalAbgleichErgebnis => ({
   anlage_id: 7, hat_spiegel: true, kanaele: 3, abschnitte: 3, gleich: 2,
@@ -193,8 +199,8 @@ const SAETZE_ZEIT = [
   'Verworfen werden die Werte von «Smart #1 · Gefahrene km» vor 10.05.2025 06:00. Danach verhält sich das Feld, als wäre seine Quelle erst ab diesem Zeitpunkt zugeordnet.',
   'Gelöscht werden nur Daten dieses Felds vor dem Zeitpunkt: 2.536 Stundenzeilen des Kanals (31.10.2024 … 17.02.2025); 2.536 Zählerstände.',
   'Den Tag des Zeitpunkts (10.05.2025) bildet eedc für alle Felder neu — aus der Statistik von Home Assistant bzw. den gespeicherten Zählerständen; Werte anderer Felder können sich an diesem Tag ändern.',
-  'Gespeichert bleiben: Wetter, Börsen- und Kraftstoffpreise, Prognosen und die gespeicherten Monatswerte. An den übrigen neu gebildeten Tagen ändert der Neu-Aufbau an den anderen Feldern nur, was dort auch «Tag neu aggregieren» ändern würde.',
-  'Für 10/2024 bis 05/2025 sind Monatswerte gespeichert. Sie bleiben, wie sie sind.',
+  'Gespeichert bleiben: Wetter, Börsen- und Kraftstoffpreise, Prognosen und die eingetragenen Monatswerte. An den übrigen neu gebildeten Tagen ändert der Neu-Aufbau an den anderen Feldern nur, was dort auch «Tag neu aggregieren» ändern würde.',
+  'Für 10/2024 bis 05/2025 sind Monatswerte gespeichert. Was dort eingetragen ist, bleibt, wie es ist; was eedc aus den Tagen bildet (Überschuss, Defizit, Vollzyklen, Performance Ratio, Spitzen-Netzbezug), bildet es neu.',
   'Soll ein Monat zu den verbliebenen Werten passen, ändere ihn unter Einstellungen → «Daten» → «Monatsdaten» von Hand.',
   'Home Assistant behält seine Statistik. eedc holt die Zeit vor dem Zeitpunkt für dieses Feld nicht wieder — auch nicht mit «Aus Home Assistant neu übernehmen» oder «Tag neu aggregieren».',
   'Danach bildet eedc die betroffenen Tage im Hintergrund neu.',
@@ -249,6 +255,16 @@ describe('RepairWorkbench — Werte eines Felds vor einem Zeitpunkt verwerfen (F
     for (const satz of SAETZE_ZEIT) expect(await screen.findByText(satz)).toBeInTheDocument()
     // Der Knopf, den der Lösungsweg nennt (kein Diff ⇒ «Operation ausführen»).
     expect(screen.getByRole('button', { name: /Operation ausführen/ })).toBeInTheDocument()
+    // Vollbackup S6 (Frage 7): neben einem Plan «… verwerfen» der Knopf «Vorher Vollbackup herunterladen».
+    expect(screen.getByRole('button', { name: /Vorher Vollbackup herunterladen/ })).toBeInTheDocument()
+  })
+
+  it('Vollbackup S6 (G-7): «Lücken aus HA-LTS nachfüllen» vorbelegt aus der Adresse — von/bis an ihrem Platz, Adresse aufgeräumt', async () => {
+    renderMitProvidern(<><RepairWorkbench anlageId={7} /><AdressProbe /></>,
+      { route: '/einstellungen/daten?block=energieprofil&karte=werkbank&operation=vollbackfill&von=2026-11-29&bis=2026-12-07' })
+    expect((await screen.findByLabelText('Von (optional)')).textContent).toContain('29. November 2026')
+    expect(screen.getByLabelText('Bis (optional)').textContent).toContain('7. Dezember 2026')
+    await waitFor(() => expect(screen.getByTestId('adresse').textContent).not.toMatch(/von=|bis=|operation=/))
   })
 
   it('eine geteilte Quelle: der Vermerk sagt, dass die Werte dieser Quelle verworfen sind', async () => {
@@ -320,6 +336,14 @@ describe('RepairWorkbench — Chips von „Werte eines Felds vor einem Zeitpunkt
   it('jeder Schlüssel der Vorschau und des Ergebnisses hat eine Bezeichnung', () => {
     const schluessel = [...Object.keys(planAntwortZeit().plan.estimated_changes), ...Object.keys(ERGEBNIS_ZEIT)]
     expect(schluessel.filter((k) => !(k in REPARATUR_AENDERUNG_LABELS))).toEqual([])
+    // K4 Z-A3 (Lab rc66 9.12.2026): «Lücken aus HA-LTS nachfüllen», Ziel des Angebots nach dem Zurückspielen — Vorschau
+    // `_plan_vollbackfill` und die Ganzzahlen von `_execute_vollbackfill` («3 tage_im_zeitraum», «0 uebersprungen_existiert» im Lab).
+    // K4 Runde 2: «Tag neu aggregieren» (Ergebnis `_execute_reaggregate_day`, Z-B1 `10-tag-aus-link.json`).
+    for (const k of ['tage_im_zeitraum', 'verarbeitet', 'geschrieben', 'uebersprungen_keine_daten', 'uebersprungen_existiert',
+      'stunden_verfuegbar', 'komponenten_erwartet', 'komponenten_geschrieben']) {
+      expect(REPARATUR_AENDERUNG_LABELS[k], k).toBeTruthy()
+      expect(REPARATUR_AENDERUNG_LABELS[k]).not.toContain('_')
+    }
   })
 
   it('Vorschau und Ergebnis zeigen die Bezeichnungen, keinen rohen Schlüssel', async () => {

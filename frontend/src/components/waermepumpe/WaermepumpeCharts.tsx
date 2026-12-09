@@ -105,9 +105,9 @@ export function WaermepumpeKostenvergleich({ zusammenfassung: z }: { zusammenfas
           {fmtZahl(z.wp_kosten_euro, 2)} €
         </p>
         <p className="mx-auto max-w-md text-xs text-gray-500 dark:text-gray-400">
-          Für dieses Gerät ist „Nichts ersetzt (Neubau)" hinterlegt oder es liegt keine
-          gemessene Wärmemenge vor — es gibt also keine frühere Heizung, gegen die sich
-          eine Ersparnis rechnen ließe. Stromverbrauch, PV-Anteil und Kosten werden
+          Für dieses Gerät ist „Kein Vergleich" hinterlegt oder es liegt keine
+          gemessene Wärmemenge vor — ohne Vergleichsheizung oder ohne Wärmemenge lässt sich
+          keine Ersparnis rechnen. Stromverbrauch, PV-Anteil und Kosten werden
           unverändert ausgewertet.
         </p>
       </div>

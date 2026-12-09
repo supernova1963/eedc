@@ -54,8 +54,11 @@ export function vorschauAussage(plan: RepairPlan): VorschauAussage {
     : teile.join(' · ') || 'Keine Änderung angekündigt'
   if (monate.length > 0) satz += ` (${monate.join(', ')})`
   // 4.12.2026: «MQTT-Sensoren gelöschter Anlagen entfernen» nennt die Anlagen-Nummern aus der Vorschau.
+  // N-837: dazu je Nummer der Gerätename aus Home Assistant — die Nummer kann einer anderen eedc-Installation gehören.
   const nummern = Array.isArray(vorschau.nummern) ? (vorschau.nummern as unknown[]).map(String) : []
-  if (nummern.length > 0) satz += ` (Nummer ${nummern.join(', ')})`
+  const geraete = (vorschau.geraete && typeof vorschau.geraete === 'object' ? vorschau.geraete : {}) as Record<string, unknown>
+  const mitGeraet = nummern.map((n) => (typeof geraete[n] === 'string' && geraete[n] ? `${n}: ${geraete[n]}` : n))
+  if (nummern.length > 0) satz += ` (Nummer ${mitGeraet.join(Object.keys(geraete).length > 0 ? '; ' : ', ')})`
   const endgueltig = vorschau.endgueltig === true
   if (vorbedingung) satz += ` — ${VORBEDINGUNG_HA}`
   if (endgueltig) satz += ` — ${ENDGUELTIG}`
@@ -85,6 +88,12 @@ export function ergebnisMeldung(result: RepairResult, knopf: string): ReparaturM
     case 'mqtt_reste_entfernen':
       // Ein nicht erreichbarer Broker kommt als Satz des Backends, nicht als Fehler der Anfrage.
       return { art: s.fehler ? 'hinweis' : 'ok', text: String(s.meldung ?? `${knopf}: ausgeführt.`) }
+    case 'wetter_backfill':
+      // Prüfrunde K7 (6.12.2026): ohne Koordinaten fragt der Knopf keinen Wetterdienst — kein grünes «ausgeführt».
+      if (s.ohne_koordinaten === true) {
+        return { art: 'hinweis', text: `${knopf}: nichts geschrieben — der Anlage fehlen die Koordinaten (Breitengrad und Längengrad), ohne sie kann eedc keinen Wetterdienst fragen. Trage sie unter „Anlage bearbeiten“ ein und drücke den Knopf danach noch einmal.` }
+      }
+      return { art: 'ok', text: `${knopf}: ausgeführt.` }
     case 'kraftstoffpreis_backfill': {
       const n = Number(s.monats_aktualisiert ?? 0)
       if (n > 0) return { art: 'ok', text: `${n} Monat(e) haben jetzt einen Ø-Benzinpreis (Quelle: EU Weekly Oil Bulletin, ${String(s.land ?? '')}).` }

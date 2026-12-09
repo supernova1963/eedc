@@ -6,9 +6,15 @@ Zwei Befunde, beide an der Zielgruppe von v4.0.24:
 Heiz-/Kühl-Aufteilung (die ``climate``-Entität) und meldete deshalb
 „Betriebsmodus nicht zugeordnet — Heiz- und Kühlstrom bleiben zusammen" auch
 dort, wo der Verbrauch je Betriebsart **gemessen** ankommt. Beide Halbsätze
-waren falsch, und der zweite wog schwerer: ``modus_strom_zeile`` entscheidet
+waren falsch, und der zweite wog schwerer: ``modus_strom_zeile`` entschied
 *gemessen schlägt abgeleitet, ganz oder gar nicht je Zeile* — wer dem Rat der
-Meldung folgte, erzeugte einen Split, den eedc anschließend verwirft.
+Meldung folgte, erzeugte einen Split, den eedc anschließend verwarf.
+
+**N-845 (F10, 7.12.2026):** seit «der Zähler ersetzt seine Betriebsart, die
+Ableitung bleibt» entfällt der Hinweis nur noch, wenn **jede** Betriebsart des
+Geräts einen Zähler hat (Luft-Luft: Heizen und Kühlen; sonst dazu Warmwasser).
+Ein einzelner Zähler lässt ihn stehen — sonst blieben Heizen bzw. Warmwasser
+ohne Betriebsmodus *nicht aufgeteilt*, ohne dass jemand es sagt.
 
 **N-310** — ein Feld-Key kann eine Innengeräte-Adresse tragen
 (``betriebsart_strom_kuehlen_kwh-3``). Beide Sensor-Prüfungen schlugen den
@@ -89,11 +95,15 @@ async def test_ohne_jede_aufteilung_bleibt_der_hinweis_wortgleich(db):
 
 
 async def test_zaehler_am_geraet_zugeordnet_beendet_die_falschmeldung(db):
-    """F-60, Zweig 1 — der Weg, den die v4.0.24-Zielgruppe geht."""
-    anlage, _ = await _anlage_mit_klima(db, mapping=lambda iid: {
+    """F-60, Zweig 1 — der Weg, den die v4.0.24-Zielgruppe geht: Zähler für
+    Heizen UND Kühlen (jede Betriebsart einer Luft-Luft-WP, N-845 F10)."""
+    anlage, inv = await _anlage_mit_klima(db, mapping=lambda iid: {
         "investitionen": {str(iid): {"felder": {
             BETRIEBSART_STROM_FELD[HEIZEN]: {
                 "strategie": "sensor", "sensor_id": "sensor.klima_heizen",
+            },
+            BETRIEBSART_STROM_FELD[KUEHLEN]: {
+                "strategie": "sensor", "sensor_id": "sensor.klima_kuehlen",
             },
         }}},
     })
@@ -105,6 +115,59 @@ async def test_zaehler_am_geraet_zugeordnet_beendet_die_falschmeldung(db):
     # ABLIEST statt zu rechnen.
     assert "gemessen" in ergebnisse[0].details
 
+    # Nachmessung N-845, B2: eine alte Abschluss-Zeile aus der Zeit mit Betriebsmodus trägt
+    # `modus_strom_warmwasser_kwh: 0.0` (der Abschluss schreibt das Feld für jedes Gerät mit Split) — das
+    # belegt kein Warmwasser; der Hinweis bleibt weg, die OK-Zeile sagt weiter «gemessen».
+    alt_zeile = {"stromverbrauch_kwh": 100.0, "modus_strom_heizen_kwh": 20.0, "modus_strom_kuehlen_kwh": 60.0,
+                 "modus_strom_warmwasser_kwh": 0.0, "modus_abdeckung_h": 500.0}
+    imd = InvestitionMonatsdaten(investition_id=inv.id, jahr=2025, monat=6, verbrauch_daten=dict(alt_zeile))
+    db.add(imd)
+    await db.commit()
+    ergebnisse = await _modus_meldungen(db, anlage)
+    assert [e.schwere for e in ergebnisse] == ["ok"] and "gemessen" in ergebnisse[0].details
+    # Gegenprobe in derselben Welt: Warmwasser-Strom über 0 belegt Warmwasser — dafür gibt es keinen Zähler,
+    # der Hinweis kommt (F10).
+    imd.verbrauch_daten = {**alt_zeile, "modus_strom_warmwasser_kwh": 5.0}
+    await db.commit()
+    ergebnisse = await _modus_meldungen(db, anlage)
+    assert [e.schwere for e in ergebnisse] == ["info"]
+
+
+async def test_n845_ein_einzelner_zaehler_beendet_den_hinweis_nicht(db):
+    """F10 (N-845): nur «Strom Kühlbetrieb» — Heizen bliebe ohne Betriebsmodus
+    *nicht aufgeteilt*. Der Hinweis bleibt (bis 4.3.6 verschwand er, und der
+    Lösungsweg nannte die Zuordnung des Modus «wirkungslos»). Belegt das Gerät
+    Warmwasser (hier ein Wärmezähler Warmwasser), gehört es dazu: Heizen + Kühlen
+    genügen dann nicht; mit getrennter Strommessung zählen «Strom Heizen» und
+    «Strom Warmwasser» neben dem Kühl-Zähler (Tor N-766). Beleglage, nicht Bauart
+    (SOLL §3.2a R1, Wächter P13)."""
+    def _felder(*felder):
+        return lambda iid: {"investitionen": {str(iid): {"felder": {
+            f: {"strategie": "sensor", "sensor_id": f"sensor.{f}"} for f in felder}}}}
+
+    anlage, _ = await _anlage_mit_klima(db, mapping=_felder(BETRIEBSART_STROM_FELD[KUEHLEN]))
+    nur_kuehlen = await _modus_meldungen(db, anlage)
+    assert [e.schwere for e in nur_kuehlen] == ["info"]
+    assert "Betriebsmodus nicht zugeordnet" in nur_kuehlen[0].meldung
+    # N-845 (Schnitt 2): der Text nennt, was der Zähler misst und was offen bleibt — nicht «Heiz- und Kühlstrom
+    # bleiben zusammen» (Kühlen ist gemessen; Gegenprobe ohne jeden Zähler: `test_ohne_jede_aufteilung_…`).
+    assert "Heizen bleibt „nicht aufgeteilt“" in nur_kuehlen[0].meldung
+    assert "bleiben zusammen" not in nur_kuehlen[0].meldung
+    assert nur_kuehlen[0].details.startswith("Kühlen liest eedc aus deinem Zähler ab.")
+
+    lw = {"wp_art": "luft_wasser", "kuehlung_art": "aktiv"}
+    anlage, _ = await _anlage_mit_klima(db, parameter=lw, mapping=_felder(
+        BETRIEBSART_STROM_FELD[HEIZEN], BETRIEBSART_STROM_FELD[KUEHLEN], "warmwasser_kwh"))
+    assert [e.schwere for e in await _modus_meldungen(db, anlage)] == ["info"]
+    anlage, _ = await _anlage_mit_klima(db, parameter=lw, mapping=_felder(
+        BETRIEBSART_STROM_FELD[HEIZEN], BETRIEBSART_STROM_FELD[KUEHLEN]))
+    assert [e.schwere for e in await _modus_meldungen(db, anlage)] == ["ok"]   # ohne Warmwasser-Beleg
+
+    anlage, _ = await _anlage_mit_klima(
+        db, parameter={**lw, "getrennte_strommessung": True},
+        mapping=_felder("strom_heizen_kwh", "strom_warmwasser_kwh", BETRIEBSART_STROM_FELD[KUEHLEN]))
+    assert [e.schwere for e in await _modus_meldungen(db, anlage)] == ["ok"]
+
 
 async def test_zaehler_je_innengeraet_beendet_die_falschmeldung(db):
     """F-60, Zweig 1 + Suffix — `betriebsart_strom_kuehlen_kwh-2`.
@@ -113,9 +176,11 @@ async def test_zaehler_je_innengeraet_beendet_die_falschmeldung(db):
     Aufteilung", obwohl beide Innengeräte zugeordnet sind.
     """
     feld = feld_je_innengeraet(BETRIEBSART_STROM_FELD[KUEHLEN], 2)
+    heizen = feld_je_innengeraet(BETRIEBSART_STROM_FELD[HEIZEN], 1)
     anlage, _ = await _anlage_mit_klima(db, parameter=MIT_LISTE, mapping=lambda iid: {
         "investitionen": {str(iid): {"felder": {
             feld: {"strategie": "sensor", "sensor_id": "sensor.wohnzimmer_kuehlen"},
+            heizen: {"strategie": "sensor", "sensor_id": "sensor.buero_heizen"},
         }}},
     })
     ergebnisse = await _modus_meldungen(db, anlage)
@@ -134,6 +199,9 @@ async def test_quelle_ueber_mqtt_beendet_die_falschmeldung(db):
     anlage, _ = await _anlage_mit_klima(db, mapping=lambda iid: {
         "quellen": {
             f"inv_energy_{iid}_{BETRIEBSART_STROM_FELD[HEIZEN]}": {
+                "quelle": "mqtt_inbound_standard", "entity_id": None,
+            },
+            f"inv_energy_{iid}_{BETRIEBSART_STROM_FELD[KUEHLEN]}": {
                 "quelle": "mqtt_inbound_standard", "entity_id": None,
             },
         },
@@ -173,6 +241,7 @@ async def test_gemessene_monatszeile_ohne_jede_zuordnung_beendet_die_meldung(db)
         investition_id=inv.id, jahr=2025, monat=6,
         verbrauch_daten={
             "stromverbrauch_kwh": 120.0,
+            BETRIEBSART_STROM_FELD[HEIZEN]: 20.0,
             BETRIEBSART_STROM_FELD[KUEHLEN]: 90.0,
         },
     ))
@@ -213,6 +282,19 @@ async def test_der_abgeleitete_weg_traegt_weiter_und_sagt_es(db):
     assert "Betriebsmodus" in ergebnisse[0].details or "gekühlt" in ergebnisse[0].details
     # Und ausdrücklich NICHT als gemessen ausgewiesen — es ist gerechnet.
     assert "gemessen" not in ergebnisse[0].details
+
+    # N-845 (Schnitt 2): Betriebsmodus UND «Strom Kühlbetrieb» (die Lage des Melders) — weder «Betriebsart wird
+    # gemessen» noch nur «Betriebsmodus ist zugeordnet»: Kühlen aus dem Zähler, der Rest aus dem Betriebsmodus.
+    anlage, _ = await _anlage_mit_klima(db, mapping=lambda iid: {
+        "investitionen": {str(iid): {
+            "live": {"betriebsmodus": "climate.klima"},
+            "felder": {BETRIEBSART_STROM_FELD[KUEHLEN]: {"strategie": "sensor", "sensor_id": "sensor.kuehlen"}},
+        }},
+    })
+    teils = await _modus_meldungen(db, anlage)
+    assert [e.schwere for e in teils] == ["ok"]
+    assert teils[0].meldung.startswith("Heiz- und Kühlstrom werden getrennt")
+    assert teils[0].details.startswith("Betriebsarten mit eigenem Zähler liest eedc aus dem Zähler ab")
 
 
 async def test_der_namens_helfer_loest_das_innengeraete_suffix_auf():

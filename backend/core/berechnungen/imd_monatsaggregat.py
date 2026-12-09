@@ -29,7 +29,7 @@ D1-Entscheid (2026-06-14): WP-Heizung/Wärme werden hier **kanonisch** gelesen
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from backend.core.field_definitions.wp_strom import WP_GESAMT_STROM_FELDER
@@ -37,6 +37,7 @@ from backend.core.berechnungen.betriebsart_gemessen import (
     betriebsart_nutzenergie_kwh,
     nutzenergie_ohne_kennzahl_kwh,
     funktionsfremd_abzug_kwh,
+    herkunft_je_betriebsart,
     modus_strom_zeile,
     summanden_gelten,
 )
@@ -201,6 +202,10 @@ class ImdTypBeitrag:
     #: die Aufteilung ist zu zeigen, obwohl `wp_modus_abdeckung_h` 0 ist —
     #: ein Zähler hat keine „Stunden mit Signal".
     wp_modus_gemessen: bool = False
+    #: N-845 (Schnitt 2): die Herkunft **je Betriebsart** dieser Zeile (``gemessen`` / ``abgeleitet``,
+    #: ``betriebsart_gemessen.herkunft_je_betriebsart``) — das Etikett, das ``wp_modus_gemessen`` («mindestens ein
+    #: Zähler») nicht mehr tragen kann, seit eine Zeile beides enthalten darf.
+    wp_modus_herkunft: dict = field(default_factory=dict)
     #: Der **Gesamtstrom dieser Zeile**, aber nur wenn sie einen Modus-Split
     #: trägt. Er ist die Bezugsgröße für „nicht aufgeteilt".
     #:
@@ -415,8 +420,14 @@ def imd_typ_beitrag(
             wp_hat_split=hat_split,
             # N-391: die Herkunft der Wärme, nicht ihre Menge — s. Feld-Docstring.
             wp_waerme_ist_gesamt=bool(_waerme_gesamt),
-            # #263 — **gemessen schlägt abgeleitet** (ADR-002/P8), und zwar
-            # **ganz oder gar nicht je Zeile**.
+            # ⭐ **N-845 (7.12.2026): der Zähler ersetzt seine Betriebsart,
+            # die Ableitung bleibt** (`modus_strom_zeile`; Deckel auf
+            # Strom − Zähler). Der Absatz darunter beschreibt die bis dahin
+            # geltende Regel und ihren Grund; das «halbwahre Etikett» löst die
+            # Herkunft je Betriebsart (`ModusStromZeile.gemessene_modi`).
+            #
+            # #263 — bis N-845: **gemessen schlägt abgeleitet** (ADR-002/P8),
+            # und zwar **ganz oder gar nicht je Zeile**.
             #
             # ⚠ Der naheliegende Weg wäre je Betriebsart: Kühlen gemessen,
             # Heizen aus dem Modus nachgereicht. Er ist beim Durchspielen der
@@ -468,6 +479,7 @@ def imd_typ_beitrag(
             wp_nutzenergie_entfeuchten=_nutz.entfeuchten_kwh,
             wp_modus_abdeckung_h=_f(data, MODUS_ABDECKUNG_FELD),
             wp_modus_gemessen=_gemessen,
+            wp_modus_herkunft=herkunft_je_betriebsart(_modus),
             wp_modus_strom_bezug=(
                 _strom.menge_kwh
                 if (_f(data, MODUS_ABDECKUNG_FELD) > 0 or _gemessen) else 0.0

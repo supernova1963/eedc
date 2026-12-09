@@ -70,7 +70,7 @@ Der Daten-Checker ist eine der Kacheln in der Einstellungs-Kategorie **Daten** (
 Die Prüfung läuft pro Anlage. eedc hält ihr Ergebnis bis zu 15 Minuten bereit (es wird nach jeder neuen Stunde und alle
 15 Minuten im Hintergrund neu gerechnet, nach jeder Änderung sofort verworfen; war Home Assistant bei der Prüfung nicht
 erreichbar, hält eedc das Ergebnis nicht vor); deshalb erscheinen Block und Status-Fußzeile ohne Wartezeit. **Aktualisieren** im Kopf prüft immer neu, mit dem Stand dieses Augenblicks (z. B. nach einer Korrektur);
-ebenso nach jedem **Anwenden** eines Handgriffs. Je Anlage läuft immer nur eine Prüfung: Läuft beim Öffnen schon eine (etwa die für die Status-Fußzeile), zeigt der Block deren Ergebnis, statt eine zweite zu starten; das Ergebnis von **Aktualisieren** erscheint auch in der Status-Fußzeile und im Block **Daten-Qualität**.
+ebenso nach jedem **Anwenden** eines Handgriffs. Je Anlage läuft immer nur eine Prüfung: Läuft beim Öffnen schon eine (etwa die für die Status-Fußzeile), zeigt der Block deren Ergebnis, statt eine zweite zu starten; das Ergebnis von **Aktualisieren** erscheint auch in der Status-Fußzeile und im Block **Daten-Qualität**. Führt das Ergebnis Befunde der Schwere „Fehler“, nennt auch das **Monatsabschluss-Formular** ihre Zahl oben mit dem Link „Daten-Checker öffnen“ (seit 4.3.7; aus demselben Ergebnis wie die Status-Fußzeile, kein eigener Prüflauf) — ohne die Fehler, die genau den Monat des Formulars betreffen; abschließen kannst du trotzdem.
 
 ### Aufbau der Ergebnis-Fläche
 
@@ -158,8 +158,8 @@ dabei nichts — weder in seinen Daten noch in Home Assistant. Ist Home Assistan
 
 eedc verschickt die Datei nicht — den Weg zu uns wählst du. Die Datei ist nicht verschlüsselt. Wer sie zusätzlich
 schützen möchte, packt sie vorher in ein kennwortgeschütztes Archiv und nennt uns das Kennwort auf einem anderen Weg.
-Für eine Analyse durch uns schick das Diagnose-Paket, nicht den JSON-Export oder ein Backup: die sind zum Sichern und
-Wiederherstellen da und enthalten dafür auch Zugangsdaten wie den Solcast-Schlüssel.
+Für eine Analyse durch uns schick das Diagnose-Paket, nicht das Vollbackup: das ist zum Sichern und Wiederherstellen da und
+enthält dafür auch deine Kennwörter und Zugangsschlüssel.
 
 ### Wann sollte ich den Daten-Checker nutzen?
 
@@ -201,7 +201,7 @@ Einzelne Befunde haben über Releases hinweg ihre Stufe gewechselt. Beispiele:
 ### 3.1 Alle Befunde <a name="alle-befunde"></a>
 
 <!-- erzeugt: scripts/daten-checker-handbuch.py §3 Anfang — nicht von Hand ändern -->
-eedc prüft **46 Kategorien** mit **198 Befunden** (gezählt an `CheckKategorie` und am Katalog der Handgriffe). Jeder Befund trägt genau einen Handgriff: eine **Aktion** mit Vorschau, einen **Sprung** an die Stelle, wo du ihn behebst, oder die **Auskunft** «Was gilt»; bestandene Prüfungen stehen gefaltet im Kopf ihrer Kategorie.
+eedc prüft **46 Kategorien** mit **199 Befunden** (gezählt an `CheckKategorie` und am Katalog der Handgriffe). Jeder Befund trägt genau einen Handgriff: eine **Aktion** mit Vorschau, einen **Sprung** an die Stelle, wo du ihn behebst, oder die **Auskunft** «Was gilt»; bestandene Prüfungen stehen gefaltet im Kopf ihrer Kategorie.
 
 | Befund | Abschnitt | Klasse | Knopf |
 | --- | --- | --- | --- |
@@ -214,6 +214,7 @@ eedc prüft **46 Kategorien** mit **198 Befunden** (gezählt an `CheckKategorie`
 | [Heiz- und Kühlstrom werden aufgeteilt](#klima_modus_ok) `klima_modus_ok` | §4.14 | bestanden | — |
 | [Mehrere verschiedene Modus-Quellen an einem Gerät](#klima_modus_quellen_mehrdeutig) `klima_modus_quellen_mehrdeutig` | §4.14 | Sprung | Zuordnung prüfen |
 | [Betriebsmodus nicht zugeordnet — Heiz- und Kühlstrom bleiben zusammen](#klima_modus_nicht_zugeordnet) `klima_modus_nicht_zugeordnet` | §4.14 | Sprung | Sensor zuordnen |
+| [Betriebsart ohne gespeicherte Leistung — ihr Strom bleibt „nicht aufgeteilt“](#klima_modus_ohne_leistung) `klima_modus_ohne_leistung` | §4.14 | Sprung | Sensor zuordnen |
 | [Anlagenzähler und String-Zähler messen verschiedene Dinge](#messpunkt_anlagenzaehler_vs_strings) `messpunkt_anlagenzaehler_vs_strings` | §4.8d | Sprung | Zur Zuordnung |
 | [Der Anlagenzähler misst das Balkonkraftwerk offenbar nicht](#messpunkt_bkw_nicht_im_anlagenzaehler) `messpunkt_bkw_nicht_im_anlagenzaehler` | §4.8d | Sprung | Zur Zuordnung |
 | [Anlagenzähler zählt mehr als die Strings](#messpunkt_zaehler_mehr_als_strings) `messpunkt_zaehler_mehr_als_strings` | §4.8d | Sprung | Zur Zuordnung |
@@ -383,7 +384,7 @@ eedc prüft **46 Kategorien** mit **198 Befunden** (gezählt an `CheckKategorie`
 | [Jahresarbeitszahl der Wärmepumpe fehlt](#wp_jaz_fehlt) `wp_jaz_fehlt` | §4.3 | Sprung | Gerät bearbeiten |
 | [Jahresarbeitszahl der Wärmepumpe unplausibel](#wp_jaz_unplausibel) `wp_jaz_unplausibel` | §4.3 | Sprung | Gerät bearbeiten |
 | [SCOP- oder COP-Werte der Wärmepumpe fehlen](#wp_stammdatum_hinweis) `wp_stammdatum_hinweis` | §4.3 | Sprung | Gerät bearbeiten |
-| [Alter Energiepreis der Wärmepumpe fehlt](#wp_alter_energiepreis_fehlt) `wp_alter_energiepreis_fehlt` | §4.3 | Sprung | Gerät bearbeiten |
+| [Preis der Vergleichsheizung fehlt](#wp_alter_energiepreis_fehlt) `wp_alter_energiepreis_fehlt` | §4.3 | Sprung | Gerät bearbeiten |
 | [Heizwärmebedarf der Wärmepumpe fehlt](#wp_heizwaermebedarf_fehlt) `wp_heizwaermebedarf_fehlt` | §4.3 | Sprung | Gerät bearbeiten |
 | [Warmwasserbedarf der Wärmepumpe fehlt](#wp_warmwasserbedarf_fehlt) `wp_warmwasserbedarf_fehlt` | §4.3 | Sprung | Gerät bearbeiten |
 | [Anschaffungsdatum fehlt](#anschaffungsdatum_fehlt) `anschaffungsdatum_fehlt` | §4.3 | Sprung | Gerät bearbeiten |
@@ -1891,22 +1892,22 @@ Split-Klimaanlage umgekehrt „… Heizung fehlt“.
 Die Prognose der Jahres-Einsparung rechnet mit den Vorgaben SCOP 4,5 (Heizung) / 3,2 (Warmwasser) bzw. COP 3,9 / 3,0.
 Fehlt der Heizungs-Wert, bleibt die Heizwärme der Wärmepumpe ohne gemessene Wärme leer.
 
-#### Alter Energiepreis der Wärmepumpe fehlt <a name="wp_alter_energiepreis_fehlt"></a>
+#### Preis der Vergleichsheizung fehlt <a name="wp_alter_energiepreis_fehlt"></a>
 
 **Was eedc sieht**
-An der Wärmepumpe ist ein ersetzter Energieträger gepflegt (Gas, Öl oder Strom-Direktheizung), aber kein Preis dafür. Den
-braucht die Einsparungs-Rechnung gegenüber der ersetzten Heizung. Der Hinweis bleibt aus, wenn bei
-«Alter Energieträger» die Option «Nichts ersetzt (Neubau)» gewählt ist — bei jeder Wärmepumpe, auch einer Klimaanlage.
+An der Wärmepumpe ist ein Energieträger der Vergleichsheizung gepflegt (Gas, Öl oder Strom-Direktheizung), aber kein Preis
+dafür. Den braucht die Einsparungs-Rechnung gegenüber der Vergleichsheizung. Der Hinweis bleibt aus, wenn bei
+«Energieträger der Vergleichsheizung» die Option «Kein Vergleich» gewählt ist — bei jeder Wärmepumpe, auch einer Klimaanlage.
 
 **Lösungsweg**
 1. Am Befund **«Gerät bearbeiten»** klicken — das Formular der Wärmepumpe öffnet sich im Abschnitt
-   «Vergleich mit alter Heizung (ROI)» beim Feld «Alter Preis (ct/kWh)».
-2. Den aktuellen Gas- oder Ölpreis in ct/kWh eintragen und speichern. Hat die Wärmepumpe nichts ersetzt, stattdessen
-   «Nichts ersetzt (Neubau)» wählen.
+   «Vergleichsheizung (ROI)» beim Feld «Preis der Vergleichsheizung (ct/kWh)».
+2. Den aktuellen Gas- oder Ölpreis in ct/kWh eintragen und speichern. Gibt es keine Heizung, mit der
+   verglichen werden soll, stattdessen «Kein Vergleich» wählen.
 3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden.
 
 **Was ohne Handlung gilt**
-Die Einsparung gegenüber der alten Heizung rechnet mit einem Standardpreis statt mit deinem.
+Die Einsparung gegenüber der Vergleichsheizung rechnet mit einem Standardpreis statt mit deinem.
 
 #### Heizwärmebedarf der Wärmepumpe fehlt <a name="wp_heizwaermebedarf_fehlt"></a>
 
@@ -1915,13 +1916,13 @@ An der Wärmepumpe ist kein Jahres-Heizwärmebedarf eingetragen. Ist auch kein �
 rechnet die Jahres-Einsparungsschätzung gar nicht; die Zeile der Wirtschaftlichkeit trägt dann „Nicht bewertet“ samt
 Begründung. Mit gepflegtem Warmwasserbedarf rechnet sie allein aus diesem und fällt zu niedrig aus. Gefragt wird nur an
 Geräten mit Heiz-Achse — eine Split-Klimaanlage behält die Frage, weil viele mit ihr heizen. Der Hinweis bleibt aus,
-wenn bei «Alter Energieträger» «Nichts ersetzt (Neubau)» gewählt ist.
+wenn bei «Energieträger der Vergleichsheizung» «Kein Vergleich» gewählt ist.
 
 **Lösungsweg**
 1. Am Befund **«Gerät bearbeiten»** klicken — das Formular der Wärmepumpe öffnet sich beim Feld
    «Heizwärmebedarf (kWh/Jahr)».
 2. Den geschätzten Jahresbedarf eintragen (etwa aus dem Energieausweis) und speichern. Heizt du mit einer Klimaanlage
-   nicht, stattdessen «Nichts ersetzt (Neubau)» wählen.
+   nicht, stattdessen «Kein Vergleich» wählen.
 3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden.
 
 **Was ohne Handlung gilt**
@@ -2026,7 +2027,7 @@ am Wechselrichter wird gemeldet, weil er nirgends mitzählt.
 #### 4.3.7 Wärmepumpe
 
 An der Wärmepumpe prüft eedc die Angaben für Effizienz und Wirtschaftlichkeit (Jahresarbeitszahl bzw. SCOP/COP,
-Alternativkosten, alter Energiepreis, Wärmebedarf), die Zuordnung der Stromzähler und je Monat Strom und Wärme samt
+Alternativkosten, Preis der Vergleichsheizung, Wärmebedarf), die Zuordnung der Stromzähler und je Monat Strom und Wärme samt
 ihren Widersprüchen.
 
 **Gefragt wird nur nach Größen, die eedc an deinem Gerät erwartet.** Die Wärmepumpenart darf dabei vorschlagen: Bei
@@ -2036,10 +2037,10 @@ zurückgestuft: gefragt wird nach Warmwasser, nicht nach Heizwärme oder Heizstr
 Pflicht; Arbeitszahl und COP zeigen ohne Wärme „—“ mit Grund statt einer Scheinzahl. Eine Wärmepumpe ohne eingetragene
 Art gilt als klassische Wärmepumpe. Wer an seiner Klimaanlage doch einen Wärmemengenzähler hat, ordnet ihn weiter zu.
 
-**Die Hinweise zum Vergleich mit Gas/Öl hängen an der Pflege, nicht an der Bauart.** „Alter Energiepreis nicht gesetzt“ und
-„Heizwärmebedarf nicht gesetzt“ versorgen die Ersparnis gegenüber einer **ersetzten Heizung**; sie bleiben aus, sobald im Abschnitt
-«Vergleich mit alter Heizung (ROI)» bei «Alter Energieträger» die Option «Nichts ersetzt (Neubau)» gewählt ist — bei
-jeder Wärmepumpe. Heizt du mit einer Klimaanlage, wähle den ersetzten Energieträger; dann wird die Wirtschaftlichkeit wie
+**Die Hinweise zum Vergleich mit Gas/Öl hängen an der Pflege, nicht an der Bauart.** „Preis der Vergleichsheizung nicht gesetzt“ und
+„Heizwärmebedarf nicht gesetzt“ versorgen die Ersparnis gegenüber der **Vergleichsheizung**; sie bleiben aus, sobald im Abschnitt
+«Vergleichsheizung (ROI)» bei «Energieträger der Vergleichsheizung» die Option «Kein Vergleich» gewählt ist — bei
+jeder Wärmepumpe. Heizt du mit einer Klimaanlage, wähle den Energieträger der Vergleichsheizung; dann wird die Wirtschaftlichkeit wie
 bei jeder anderen Wärmepumpe gerechnet. Nach dem Heizwärmebedarf fragt eedc nur an Geräten mit Heiz-Achse; an einer
 Brauchwasser-Wärmepumpe tritt der Warmwasserbedarf an seine Stelle. Dieselbe Achsen-Regel gilt für die SCOP- und
 COP-Werte. Die **Alternativkosten** sind eine dritte Frage und gelten für jede Wärmepumpe: Was hättest du stattdessen
@@ -2302,7 +2303,8 @@ das Feld gemessen — typisch bei einem Balkonkraftwerk ohne Einspeisungs- oder 
    „Überschreiben“ genügt, solange der Monat so gemeldet ist.
 2. Sonst am Befund **«Monat öffnen»** klicken — der Monat öffnet sich zum Bearbeiten («Monatsdaten bearbeiten», für einen
    Monat ohne Monatsabschluss «Monatsdaten erfassen»). Den gemessenen Wert eintragen und speichern. Das Feld steht leer,
-   nicht mit 0 — ein leeres Feld ist keine 0; steht schon ein Vorschlag darin, ihn prüfen und speichern.
+   nicht mit 0 — ein leeres Feld ist keine 0; steht ein Messwert darin, ihn prüfen und speichern. Ein Vorschlag wie der
+   Vormonat steht nur grau im Feld; übernehmen lässt er sich unter „andere Quelle“.
 3. Für einen Monat ohne Monatsabschluss gibt es auch den Weg über die
    [Datenquellen-Zuordnung](eedc:/einstellungen/datenquellen): den Zähler zuordnen. Er zählt ab dann; frühere Tage bleiben
    ohne Wert.
@@ -2486,6 +2488,7 @@ Einspeisung) oder wenn ein Verbraucher dazugekommen ist — Wärmepumpe, E-Fahrz
 
 **Was ohne Handlung gilt**
 eedc rechnet mit dem erfassten Wert; ist er ein Eingabefehler, stehen der Monat und seine Vergleiche falsch.
+Stimmen beide Werte und hat der Anstieg einen Grund ohne neues Gerät — etwa ein Tarifwechsel, nach dem der Speicher aus dem Netz lädt, oder ein Zähler, der seither mehr erfasst —, bleibt die Warnung stehen. Zu tun ist nichts; eedc rechnet mit den erfassten Werten.
 
 #### Arbeitszahl höher, als eine Wärmepumpe leisten kann <a name="wp_arbeitszahl_zu_hoch"></a>
 
@@ -3682,6 +3685,21 @@ entscheidest du: der Dialog **«Zähler getauscht (gleiche Quelle)»** trägt au
 dann «Einen Sprung sieht eedc an dieser Zeit nicht.»
 Sendet der Publisher den Tageswert statt des fortlaufenden Stands, gilt [Zählerstand springt zwischendurch zurück](#zaehler_ruecksprung).
 
+**„Zählerstand fällt“** (Kilometerstand, Gas-, Wasser- oder Ölzähler in km, m³ oder Liter): ein solcher Stand steigt oder
+bleibt stehen, er fällt nie. Fällt er, ist einer der gemeldeten Stände falsch — etwa weil ein anderes Gerät auf demselben
+Topic gesendet hat oder ein Stand einen Ziffernfehler trug. eedc hat die Stände so gespeichert, wie sie gemeldet wurden, und
+berichtigt sie nicht; Tag und Monat können dort nicht stimmen. Diese Zeile hat keinen Knopf „Zähler getauscht“ — an einem
+fallenden Stand trägt der Dialog nichts ein (die Stunde zählte danach weniger als nichts).
+- Beim Kilometerstand im **Monatsabschluss** des Monats im Feld **„Gefahrene km“** den Wert vom Tacho bzw. aus dem
+  Fahrtenbuch eintragen. Der Vorschlag „Summe der von eedc gespeicherten Werte dieses Monats“ enthält den falschen Stand.
+  Bei einem Gas-, Wasser- oder Ölzähler im **Monatsabschluss** beim Zähler im Feld **„Zählerstand“** den abgelesenen Stand
+  eintragen.
+- Die Ursache beim Absender des Stands beheben (Publisher, Skript, zweites Gerät auf demselben Topic), damit es nicht wieder
+  vorkommt.
+
+Die Zeile bleibt stehen, solange die gespeicherten Stände den Fall zeigen — sie erinnert daran, dass Tag und Monat dort nicht
+stimmen.
+
 **Was ohne Handlung gilt**
 Die Stunde zählt den Unterschied der Zählerstände als Menge, und Tag, Monat und Jahr enthalten ihn. Nach dem Eintrag zählt die
 Stunde nur, was der alte Zähler bis zu seinem letzten und der neue ab seinem ersten Stand gezählt hat (aus den gespeicherten
@@ -3723,11 +3741,16 @@ sie sind.
    oder leeren (ein geleertes Feld löscht den gespeicherten Wert), oder den Monat mit **«Aus HA laden»** aus Home Assistant
    holen. Führt Home Assistant den neuen Sensor nur für einen Teil des
    Monats, schlägt «Aus HA laden» nur diesen Teil vor.
-3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile bleibt; sie sagt, was für dieses Feld gilt.
+3. Hast du vor der Änderung ein Vollbackup gezogen und willst die alten Werte zurück: unter
+   [«Backup»](eedc:/einstellungen/system?block=backup) **«Aus Vollbackup wiederherstellen»**, Datei wählen, **«Ganzes
+   zurückspielen»**. Dabei geht alles an der Anlage auf den Stand des Vollbackups zurück, nicht nur dieses Feld — die Vorschau
+   nennt, was verloren geht.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile bleibt; sie sagt, was für dieses Feld gilt.
 
 **Was ohne Handlung gilt**
-Die gelöschten Daten kommen nicht zurück. Was Home Assistant für den neuen Sensor führt, zeigt eedc wie Home Assistant; davor
-zeigt das Feld «—». eedc schätzt, verteilt und überbrückt nichts. Gespeicherte Monatswerte bleiben, wie sie sind.
+Die gelöschten Daten kommen nicht von selbst zurück — nur aus einem Vollbackup von vor der Änderung (Schritt 3). Was Home Assistant für den neuen Sensor führt, zeigt eedc wie Home Assistant; davor
+zeigt das Feld «—». eedc schätzt, verteilt und überbrückt nichts. Eingetragene Monatswerte bleiben, wie sie sind; was eedc aus den
+Tagen bildet (Überschuss, Defizit, Vollzyklen, Performance Ratio, Spitzen-Netzbezug), bildet es aus den neuen Tagen neu.
 
 ### 4.8m Zählerstände – Feld auf «Keine» mit gespeicherten Werten <a name="48m-zaehlerstaende--feld-auf-keine-mit-gespeicherten-werten"></a>
 
@@ -3762,7 +3785,7 @@ Zwei Wege — je nachdem, ob das Feld wieder eine Quelle haben soll: Weg 1 sind 
    Tage, die eedc danach neu bildet. Gelöscht wird nur, was allein dieses Feld schreibt: teilt es sich einen Tageswert mit
    einem anderen Feld desselben Geräts (etwa Netz- und PV-Ladung eines E-Autos), bleibt der Wert des anderen Felds stehen,
    und eedc bildet solche Tage danach neu, wenn sich dabei kein anderer Wert ändert.
-5. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen.
+5. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen — außer aus einem Vollbackup von vorher (**«Vorher Vollbackup herunterladen»** steht daneben).
 6. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — nach Weg 1 oder Weg 2 ist der Befund aus der Liste verschwunden.
 
 **Was ohne Handlung gilt**
@@ -3829,7 +3852,7 @@ Statistik des Sensors, vergleicht eedc diesen Monat nicht.
    und „Uhrzeit“ sind mit dem Zeitpunkt des Übergangs vorbelegt.
 4. **«Plan erstellen»** und die Vorschau lesen: sie nennt die Operation «Behaltene Werte löschen», was gelöscht wird und welche
    Monatswerte gespeichert sind.
-5. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen. Danach übernimmt eedc für das Feld die Statistik des
+5. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen — außer aus einem Vollbackup von vorher (**«Vorher Vollbackup herunterladen»** steht daneben). Danach übernimmt eedc für das Feld die Statistik des
    zugeordneten Sensors, soweit Home Assistant sie führt — auch die ältere; davor zeigt das Feld «—».
 6. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — nach Schritt 5 steht die Zeile «Quelle gewechselt» nicht mehr da.
 
@@ -3854,7 +3877,7 @@ bis 7.
    (*Einstellungen → Daten → Energieprofil-Pflege*).
 2. Die Operation **«Werte vor dem Sensorbeginn verwerfen»** wählen und unter „Feld“ das **erste** in der Meldung genannte Feld.
 3. **«Plan erstellen»** und die Vorschau lesen: sie nennt die Operation «Behaltene Werte löschen» und was gelöscht wird.
-4. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen. Weiter mit Schritt 8.
+4. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen — außer aus einem Vollbackup von vorher (**«Vorher Vollbackup herunterladen»** steht daneben). Weiter mit Schritt 8.
 5. **Weg 2, das erste Feld behält sie:** in Home Assistant unter *Einstellungen → Geräte & Dienste → Helfer* einen
    Template-Sensor anlegen, der erst ab dem in den Details genannten Ende zählt, und ihm eine Statistik geben
    (`state_class: total_increasing`).
@@ -3886,7 +3909,7 @@ und die Zahl der Tage, die Details bis zu 31 Tage und den Grund.
 3. Die Operation **«Werte vor dem Sensorbeginn verwerfen»** wählen und unter „Feld“ das genannte Feld.
 4. **«Plan erstellen»** und die Vorschau lesen: sie nennt die Operation «Behaltene Werte löschen», was gelöscht wird und die
    Tage, die eedc danach neu bildet.
-5. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen; die behaltenen Werte des Felds sind danach weg, für die Zeit
+5. **«Operation ausführen»**. Das lässt sich nicht rückgängig machen — außer aus einem Vollbackup von vorher (**«Vorher Vollbackup herunterladen»** steht daneben); die behaltenen Werte des Felds sind danach weg, für die Zeit
    davor zeigt das Feld, was Home Assistant für den zugeordneten Sensor führt, sonst «—».
 6. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden, sobald eedc die Tage neu gebildet hat.
 
@@ -4366,12 +4389,14 @@ Monate und im Amortisations-Fortschritt, aber nicht in der Prognose. Einmaliges 
 
 **Warum das zählt:** Deine Klimaanlage heizt im Winter und kühlt im Sommer — über **denselben** Stromzähler. eedc sieht deshalb nur eine Zahl „Stromverbrauch" und kann nicht sagen, welcher Teil davon ins Heizen ging und welcher ins Kühlen. Aus den vorhandenen Werten lässt sich das auch nicht nachrechnen: Es gibt kein Feld, aus dem die Aufteilung ableitbar wäre. Sie entsteht nur, wenn eedc **zur Messzeit mitschreibt**, in welchem Modus das Gerät gerade läuft — oder wenn eigene Zähler je Betriebsart messen.
 
-> **Es gibt zwei Wege zu dieser Aufteilung, und der gemessene gewinnt.**
+> **Es gibt zwei Wege zu dieser Aufteilung, und ein Zähler gewinnt für seine Betriebsart.**
 >
 > 1. **Gemessen** — du ordnest eigene Zähler je Betriebsart zu (*Strom Heizbetrieb*, *Kühlbetrieb*, *Lüftbetrieb*, *Entfeuchtung*), am Gerät oder je Innengerät. Wer sie in Home Assistant nicht direkt bekommt, baut sie sich mit einem **Utility Meter** je Betriebsart.
 > 2. **Abgeleitet** — du ordnest den **Betriebsmodus** zu (in Home Assistant die climate-Entität des Geräts), und eedc schreibt stündlich mit, was das Gerät gerade tat.
 >
-> Liegen **gemessene** Werte vor, rechnet eedc die abgeleitete Aufteilung für dieses Gerät gar nicht erst — ganz oder gar nicht, nie beides gemischt. Eine Zuordnung des Betriebsmodus wäre dann wirkungslos. Deshalb erscheint der Hinweis **nicht mehr**, sobald einer der beiden Wege eingerichtet ist (oder Werte auf einem von beiden angekommen sind).
+> Hat eine Betriebsart einen **Zähler**, zeigt eedc für sie den Zähler; die Betriebsarten **ohne** Zähler kommen weiter aus dem Betriebsmodus (dieselben Zahlen wie ohne den Zähler, zusammen höchstens der Strom des Geräts minus die Zähler). Deshalb erscheint der Hinweis **nicht mehr**, sobald der Betriebsmodus zugeordnet ist — oder sobald **jede** Betriebsart des Geräts einen Zähler hat (Heizen, Kühlen und, wenn das Gerät Warmwasser bereitet — ein Warmwasser-Wert ist zugeordnet oder eingetragen —, Warmwasser; als Zähler zählen auch *Strom Heizen* und *Strom Warmwasser* bei getrennter Strommessung neben einem Betriebsart-Zähler), eingerichtet oder mit angekommenen Werten. Ein einzelner Zähler, etwa nur *Strom Kühlbetrieb*, genügt dafür nicht: ohne Betriebsmodus blieben Heizen und Warmwasser *nicht aufgeteilt* — der Hinweis nennt dann, welche Betriebsart ohne Zähler bleibt. Hat das Gerät Betriebsmodus **und** einen Teil der Zähler, heißt die Prüfung «Heiz- und Kühlstrom werden getrennt»: die Betriebsarten mit eigenem Zähler liest eedc ab, die übrigen leitet es aus dem Betriebsmodus ab.
+>
+> ⚠ **Grenze:** Ob dein Gerät Warmwasser bereitet, erkennt eedc nur an einem Warmwasser-Wert (zugeordnet, eingetragen oder aus dem Betriebsmodus) — eine Angabe «bereitet Warmwasser» gibt es am Gerät nicht. Bereitet deine Wärmepumpe Warmwasser, ohne dass eedc einen solchen Wert kennt, und haben Heizen und Kühlen Zähler, erscheint der Hinweis nicht; der Warmwasser-Strom steht dann unter *nicht aufgeteilt*. Ordne in diesem Fall den Betriebsmodus trotzdem zu.
 
 > ⚠ **Die Aufteilung lässt sich nicht rückwirkend nachtragen — das ist der wichtigste Satz hier.** Home Assistant bewahrt Zustände wie „Heizen"/„Kühlen" nur wenige Tage auf (die Langzeit-Statistik gibt es nur für Zahlen-Sensoren). Wer den Sensor heute zuordnet, bekommt die Aufteilung **ab heute**; die Vergangenheit bleibt ungeteilt, und ein längerer eedc-Ausfall reißt eine Lücke, die bleibt. Deshalb lohnt sich die Zuordnung auch dann, wenn man die Auswertung noch nicht braucht.
 
@@ -4379,7 +4404,7 @@ Monate und im Amortisations-Fortschritt, aber nicht in der Prognose. Einmaliges 
 
 > **Der Betriebsmodus geht auch über MQTT — als Inbound, nicht über das Gateway.** Er ist ein Zustand, kein Messwert: eedc nimmt am Modus-Topic ein Wort oder einen Zahlencode (0–5) entgegen ([Wärme & Klima, „Ohne Home Assistant: der Modus über MQTT"](HANDBUCH_WAERME_KLIMA.md#ohne-home-assistant-der-modus-über-mqtt)). Das Gateway reicht nur Zahlen weiter und steht an diesem Feld nicht zur Wahl. Über MQTT beginnt die Aufteilung mit dem ersten empfangenen Wert — auch hier nicht rückwirkend.
 
-> **Was du nach der Zuordnung siehst:** In der Ansicht der Wärmepumpe unter Komponenten steht ein Block **„Aufteilung Heizen/Kühlen"** mit den beiden Strommengen, der Zeile *nicht aufgeteilt* und der Zahl der Stunden, in denen eedc mitlesen konnte. Dieselbe Aufteilung erscheint in der Monats- und Jahresansicht im Cockpit, dazu zwei Sensoren in Home Assistant. Die Aufteilung entsteht beim **Monatsabschluss**; für den laufenden Monat wird sie direkt aus den Tageswerten gelesen.
+> **Was du nach der Zuordnung siehst:** In der Ansicht der Wärmepumpe unter Komponenten steht ein Block **„Aufteilung Heizen/Kühlen"** mit den beiden Strommengen, der Zeile *nicht aufgeteilt* und der Zahl der Stunden, in denen eedc mitlesen konnte; stammen einzelne Betriebsarten aus Zählern, steht darunter je Betriebsart, was gemessen ist und was aus dem Betriebsmodus kommt. Dieselbe Aufteilung erscheint in der Monats- und Jahresansicht im Cockpit, dazu zwei Sensoren in Home Assistant. Die Aufteilung entsteht beim **Monatsabschluss**; für den laufenden Monat wird sie direkt aus den Tageswerten gelesen.
 
 **Verwandte Befunde:** Ist die Aufteilung eines Monats größer als der Gesamtverbrauch des Geräts — oder hat eedc sie deshalb beim Speichern gar nicht übernommen —, meldet das die Kategorie **Investitionen** (§4.3), weil es an den Monatswerten des Geräts hängt, nicht an der Sensor-Zuordnung. eedc biegt dort nichts zurecht: Statt die Aufteilung stillschweigend auf den Gesamtwert zu kürzen, bleibt der Widerspruch sichtbar, bis du entschieden hast, welche der beiden Angaben stimmt. ⚠ **Deine Energiebilanz ist davon nicht betroffen:** dort zählt immer der Gesamtwert.
 
@@ -4388,10 +4413,13 @@ Monate und im Amortisations-Fortschritt, aber nicht in der Prognose. Einmaliges 
 #### Kühlanteil wird geschätzt — Stromzähler für den Kühlbetrieb fehlt <a name="klima_kuehlanteil_geschaetzt"></a>
 
 **Was eedc sieht**
-Die Wärmepumpe misst Heizen und Warmwasser mit eigenen Zählern und teilt zusätzlich nach dem Betriebsmodus auf. Für den
-Kühlbetrieb gibt es aber keinen eigenen Stromzähler — eedc schätzt den Kühlanteil deshalb aus der Summe der beiden anderen.
-Verbrauch, Kosten und CO₂ rechnen weiter mit dem vollen Strom. Nur die Aufteilung nach Betriebsart ist eine Verteilung statt
-einer Messung, und deshalb kürzt sie die Arbeitszahl nicht.
+Die Wärmepumpe misst Heizen und Warmwasser mit eigenen Zählern, und eedc teilt ihren Strom zusätzlich nach dem Betriebsmodus
+auf. Für den Kühlbetrieb gibt es keinen eigenen Stromzähler — den Kühlanteil leitet eedc deshalb aus den Stunden im
+Kühlbetrieb ab; er ist eine Schätzung, keine Messung. Das gilt auch, wenn daneben ein Zähler für eine andere Betriebsart
+zugeordnet ist (etwa «Strom Lüftungsbetrieb»): er ersetzt nur seine eigene Betriebsart, Kühlen bleibt aus dem Betriebsmodus.
+Verbrauch, Kosten und CO₂ rechnen weiter mit dem vollen Strom. Rechnet die Arbeitszahl mit deinem Gesamtzähler
+«Stromverbrauch», zählt eedc den geschätzten Kühlanteil dabei nicht zum Strom; rechnet sie mit «Strom Heizen» und «Strom
+Warmwasser», zählt der ganze Strom dieser beiden Zähler.
 
 **Lösungsweg**
 1. Am Befund **«Sensor zuordnen»** klicken — die Datenquellen-Zuordnung öffnet sich beim Gerät am Feld
@@ -4409,14 +4437,16 @@ Die Zuordnung ist freiwillig — ohne sie bleibt alles wie bisher: Die Mengen st
 Jedes heizend-kühlende Gerät hat einen Weg zur Aufteilung seines Stroms. Der Titel nennt die Herkunft: «Betriebsart wird
 gemessen» (eigene Zähler je Betriebsart, eedc liest ab), «Betriebsmodus ist zugeordnet» (eedc schreibt stündlich mit, ob
 geheizt oder gekühlt wurde, und teilt danach auf) oder «Heiz- und Kühlstrom werden getrennt» (ein Teil der Geräte misst,
-beim Rest leitet eedc aus dem Betriebsmodus ab).
+beim Rest leitet eedc aus dem Betriebsmodus ab — oder ein Gerät hat Zähler für einen Teil seiner Betriebsarten und
+Betriebsmodus: die Betriebsarten mit eigenem Zähler liest eedc ab, die übrigen leitet es stündlich aus dem Betriebsmodus ab).
 
 **Lösungsweg**
 1. Nichts zu tun — die Prüfung ist bestanden.
 2. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Prüfung steht weiter als bestanden im Kopf ihrer Kategorie.
 
 **Was ohne Handlung gilt**
-Die Aufteilung steht im Block «Aufteilung Heizen/Kühlen» der Wärmepumpe und in der Monats- und Jahresansicht im Cockpit.
+Die Aufteilung steht im Block «Aufteilung Heizen/Kühlen» der Wärmepumpe und in der Monats- und Jahresansicht im Cockpit;
+unter dem Balken steht je Betriebsart, ob sie gemessen ist oder aus dem Betriebsmodus kommt.
 
 #### Mehrere verschiedene Modus-Quellen an einem Gerät <a name="klima_modus_quellen_mehrdeutig"></a>
 
@@ -4447,18 +4477,58 @@ Zähler je Betriebsart noch einen zugeordneten Betriebsmodus. eedc sieht deshalb
 Teil ins Heizen ging und welcher ins Kühlen. Den Hinweis bekommen Split-Klimaanlagen (Wärmepumpenart Luft/Luft) und jede
 Wärmepumpe, an der eine Kühl-Größe zugeordnet oder gepflegt ist (Kühl-Leistung, Kältemenge, Kühl-Betriebsart).
 
+Hat das Gerät schon Zähler für einen Teil seiner Betriebsarten (etwa «Strom Kühlbetrieb»), nennt der Hinweis, welche
+Betriebsart ohne Zähler unter „nicht aufgeteilt“ bleibt (etwa «Heizen bleibt „nicht aufgeteilt“») — die Betriebsarten mit
+Zähler liest eedc ab, nur die übrigen fehlen.
+
 **Lösungsweg**
 1. Am Befund **«Sensor zuordnen»** klicken — die Datenquellen-Zuordnung öffnet sich beim Gerät am Feld «Betriebsmodus».
 2. Dort die climate-Entität des Geräts zuordnen (in Home Assistant meist `climate.…`, sie zeigt Heizen/Kühlen/Aus). Ohne
    Home Assistant geht der Modus auch über MQTT mit der Quelle «Inbound» (Handbuch «Wärme & Klima»). Wer eigene Stromzähler
-   je Betriebsart hat, ordnet stattdessen diese zu — liegen gemessene Werte vor, gelten sie, und der Betriebsmodus wird für
-   dieses Gerät nicht gebraucht.
+   je Betriebsart hat, ordnet stattdessen diese zu — jeder Zähler ersetzt seine Betriebsart; der Betriebsmodus wird für
+   dieses Gerät erst nicht mehr gebraucht, wenn jede Betriebsart einen Zähler hat. Mit Betriebsmodus und einem Teil der
+   Zähler leitet eedc die Betriebsarten ohne Zähler aus dem Modus ab, die Zähler bleiben, wie sie sind.
 3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden, die Prüfung meldet die Aufteilung als
    eingerichtet.
 
 **Was ohne Handlung gilt**
 Die Zuordnung ist freiwillig: Der Stromverbrauch zählt vollständig und richtig, es fehlt nur die Aufteilung. Sie beginnt mit
 der Zuordnung und lässt sich nicht rückwirkend nachtragen — Home Assistant bewahrt Zustände wie „Heizen“ nur wenige Tage auf.
+
+#### Betriebsart ohne gespeicherte Leistung — ihr Strom bleibt „nicht aufgeteilt“ <a name="klima_modus_ohne_leistung"></a>
+
+**Was eedc sieht**
+Für dieses Gerät hat eedc an einigen Tagen Stunden mit einer Betriebsart (etwa Warmwasser), aber für diese Stunden keinen
+gespeicherten Wert der Leistung, die zu ihr passt: weder «Leistung gesamt» noch die Leistung genau dieser Betriebsart. Der
+Hinweis nennt das Gerät, die Betriebsarten und die Zahl der Tage. So entsteht die Lage etwa, wenn statt «Leistung gesamt»
+nur «Leistung Kühlen» zugeordnet ist — dann sagt die Leistung in einer Warmwasser-Stunde nichts über den Strom der
+Warmwasserbereitung —, oder wenn Home Assistant für einzelne Stunden keinen Leistungswert geliefert hat.
+Der Hinweis prüft die letzten 30 Tage; ältere Tage ohne passende Leistung stehen in den Ansichten weiter unter
+„nicht aufgeteilt“.
+
+Tage, für die eedc den Strom je Betriebsart selbst mitgeschrieben hat (aus Stromzähler und Betriebsmodus), nennt der Hinweis
+nicht — dort teilt eedc nach dieser Mitschrift auf und braucht keine Leistung.
+
+Für die übrigen Tage teilt eedc den Strom nur nach der Leistung auf, die es für die Stunden kennt. Der Strom der Stunden ohne passende
+Leistung steht unter „nicht aufgeteilt“; eedc rechnet ihn keiner Betriebsart zu und rechnet die übrigen Stunden nicht hoch.
+Der Strom des Geräts und seine Kosten bleiben richtig; was an den Teilmengen hängt (etwa die Arbeitszahl Kühlen), rechnet mit dem, was eedc aufteilen kann.
+
+**Lösungsweg**
+1. Am Befund **«Sensor zuordnen»** klicken — die Datenquellen-Zuordnung öffnet sich beim Gerät am Feld «Leistung gesamt».
+2. Dort den Sensor der elektrischen Leistungsaufnahme des ganzen Geräts zuordnen (in Home Assistant meist ein `sensor.…` in W).
+   Gibt es keinen für das ganze Gerät, ordne das Leistungsfeld der fehlenden Betriebsart zu («Leistung Heizen», «Leistung
+   Warmwasser» oder «Leistung Kühlen») — eine Leistung trägt nur die Stunden ihrer eigenen Betriebsart.
+3. Für die betroffenen Tage in der [Reparatur-Werkbank](eedc:/einstellungen/daten?block=energieprofil&karte=werkbank)
+   (*Einstellungen → Daten → Energieprofil-Pflege*) die Operation «Tag neu aggregieren» bzw. «Mehrere Tage neu aggregieren»
+   wählen. eedc holt die Leistung dann aus Home Assistant — das wirkt nur,
+   soweit Home Assistant den neu zugeordneten Sensor für diese Tage führt (Verlauf oder Langzeit-Statistik).
+   «Mehrere Tage neu aggregieren» holt so auch ältere Tage als die 30, die der Hinweis prüft.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile nennt nur noch die Tage, für die Home Assistant keine
+   Leistung hat.
+
+**Was ohne Handlung gilt**
+Der Strom dieser Stunden bleibt unter „nicht aufgeteilt“; Heizen, Warmwasser und Kühlen zeigen nur den Strom der Stunden, deren
+Leistung eedc kennt. Ein schon abgeschlossener Monat behält die Aufteilung, die beim Abschluss gespeichert wurde.
 
 ### 4.14a Betriebsmodus – unbekannter Wert <a name="414a-betriebsmodus--unbekannter-wert"></a>
 
@@ -5275,7 +5345,9 @@ gemischt ist — nur, dass es sich nicht mehr feststellen lässt; das ist der No
 2. Am Befund **«Wetterreihe nachziehen»** klicken, die Vorschau lesen und **«Anwenden»**. eedc holt Globalstrahlung,
    Sonnenstunden und Ø Temperatur aller abgeschlossenen Monate von dieser Quelle (die Ø Temperatur zuerst aus deinen
    Messwerten) und **ersetzt** dabei vorhandene Werte aller drei Felder, auch von Hand gesetzte — die Vorschau nennt
-   vorher, wie viele Monate betroffen sind. Der laufende Monat bleibt draußen.
+   vorher, wie viele Monate betroffen sind. Der laufende Monat bleibt draußen. Fehlen der Anlage die Koordinaten
+   (Breitengrad und Längengrad), fragt eedc keinen Wetterdienst und schreibt nichts — die Rückmeldung sagt es; die
+   Koordinaten trägst du über **«Anlage bearbeiten»** am Befund [Standort fehlt](#standort_fehlt) ein.
 3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden, sobald jeder abgeschlossene
    Monat Werte mit Quelle trägt; Monate, für die kein messendes Archiv deinen Ort erreicht, bleiben in der Zeile stehen.
 
@@ -5393,38 +5465,49 @@ Die Wallbox-Karte zeigt „Fahrzeug der Steuerung unbekannt“, statt den Ladevo
 
 ### 4.28 MQTT-Export – Sensoren gelöschter Anlagen <a name="428-mqtt-export--sensoren-geloeschter-anlagen"></a>
 
-**Was wird geprüft:** Stehen in Home Assistant noch MQTT-Sensoren von Anlagen, die es in eedc nicht mehr gibt? eedc fragt
+**Was wird geprüft:** Stehen in Home Assistant MQTT-Sensoren von eedc unter Anlagen-Nummern, zu denen es in dieser
+eedc-Installation keine Anlage gibt? Meist sind das gelöschte Anlagen; hängt eine zweite eedc-Installation am selben Broker,
+auch deren Anlagen – der Gerätename in der Zeile zeigt, welche. eedc fragt
 dafür einmal in der Nacht und einmal kurz nach dem Start den Broker; der Daten-Checker selbst liest nur das Ergebnis und wartet nie auf den Broker. Ohne
 eingerichteten MQTT-Export und bei nicht erreichbarem Broker gibt es keine Zeile.
 
-**Warum das zählt:** Solche Sensoren zeigen ihren letzten Wert, als gehörten sie noch zu einer Anlage, und lassen sich bei
-keiner Anlage mehr mit „Sensoren entfernen“ wegräumen.
+**Warum das zählt:** Sensoren einer gelöschten Anlage zeigen ihren letzten Wert, als gehörten sie noch zu einer Anlage, und
+lassen sich bei keiner Anlage mehr mit „Sensoren entfernen“ wegräumen. Sensoren einer anderen eedc-Installation dagegen
+gehören nicht zum Aufräumen.
 
 ---
 
 #### MQTT-Sensoren gelöschter Anlagen <a name="mqtt_export_reste"></a>
 
 **Was eedc sieht**
-In Home Assistant stehen noch MQTT-Sensoren von Anlagen, die es in eedc nicht mehr gibt. Das geschieht, wenn der Broker
-beim Löschen einer Anlage nicht erreichbar war, oder wenn die Anlage mit einer älteren Version von eedc gelöscht wurde,
-die ihre Sensoren noch nicht mitnahm. Die Sensoren zeigen ihren letzten Wert und gehören zu keiner Anlage mehr; der Knopf
-„Sensoren entfernen“ ist mit der Anlage verschwunden. eedc prüft das einmal in der Nacht und einmal kurz nach dem Start, wenn der
-MQTT-Export eingerichtet ist, und sofort nach einem Löschen, bei dem der Broker nicht erreichbar war. Die Zeile nennt die Nummern der
-gelöschten Anlagen, die Zahl ihrer Sensoren und den Stand der Prüfung. Sie steht bei jeder Anlage gleich, weil sie keiner
+In Home Assistant stehen MQTT-Sensoren von eedc unter Anlagen-Nummern, zu denen es in dieser eedc-Installation keine
+Anlage gibt. Meist gehören sie zu einer gelöschten Anlage: der Broker war beim Löschen nicht erreichbar, oder die Anlage
+wurde mit einer älteren Version von eedc gelöscht, die ihre Sensoren noch nicht mitnahm. Dann zeigen die Sensoren ihren
+letzten Wert, und der Knopf „Sensoren entfernen“ ist mit der Anlage verschwunden. Hängt eine zweite eedc-Installation am
+selben Broker, meldet eedc aber auch deren Anlagen-Nummern – deren Sensoren werden laufend aktualisiert und gehören dir
+nicht zum Aufräumen. eedc prüft das einmal in der Nacht und einmal kurz nach dem Start, wenn der
+MQTT-Export eingerichtet ist, und sofort nach einem Löschen, bei dem der Broker nicht erreichbar war. Die Zeile nennt je Nummer den Gerätenamen,
+unter dem Home Assistant die Sensoren führt (z. B. „Nummer 2 (eedc - Prüfstand Wärme/Klima)“), die Zahl der Sensoren und den
+Stand der Prüfung. Sie steht bei jeder Anlage gleich, weil sie keiner
 gehört.
 
 **Lösungsweg**
-1. Am Befund **«MQTT-Sensoren gelöschter Anlagen entfernen»** klicken, die Vorschau lesen (sie nennt die Nummern der
-   Anlagen und die Zahl der Sensoren) und **«Anwenden»**. eedc nimmt alle Sensoren und gespeicherten Nachrichten dieser
-   Nummern vom Broker; Home Assistant entfernt die Sensoren daraufhin. Sensoren anderer Integrationen und der bestehenden
-   Anlagen bleiben unberührt.
-2. Meldet eedc, dass der Broker nicht erreichbar war, prüfe in Home Assistant, ob der MQTT-Broker läuft, und klicke den
+1. Den Gerätenamen in der Zeile prüfen. Gehört er zu einer Anlage einer anderen eedc-Installation, die du weiter nutzt,
+   **nicht** anwenden: der Knopf entfernt dann deren Sensoren samt ihrem gespeicherten Monatsabschluss; die andere
+   Installation legt die Sensoren beim nächsten Senden wieder an, den Monatsabschluss erst mit ihrem nächsten Abschluss.
+   Die Zeile bleibt dann stehen – sie ist ein Hinweis, kein Fehler.
+2. Gehört er zu einer gelöschten Anlage: am Befund **«MQTT-Sensoren gelöschter Anlagen entfernen»** klicken, die Vorschau
+   lesen (sie nennt die Nummern mit Gerätenamen und die Zahl der Sensoren) und **«Anwenden»**. eedc nimmt alle Sensoren und
+   gespeicherten Nachrichten dieser Nummern vom Broker; Home Assistant entfernt die Sensoren daraufhin. Sensoren anderer
+   Integrationen und der Anlagen dieser eedc-Installation bleiben unberührt.
+3. Meldet eedc, dass der Broker nicht erreichbar war, prüfe in Home Assistant, ob der MQTT-Broker läuft, und klicke den
    Knopf noch einmal.
-3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden.
 
 **Was ohne Handlung gilt**
-Die Sensoren bleiben mit ihrem letzten Wert in Home Assistant stehen. Ihr Verlauf gehört zu keiner Anlage mehr, und eine
-neue Anlage gleichen Namens bekommt Sensoren mit der Endung „_2“. An den Zahlen in eedc ändert sich nichts.
+Sensoren einer gelöschten Anlage bleiben mit ihrem letzten Wert in Home Assistant stehen; ihr Verlauf gehört zu keiner
+Anlage dieser eedc-Installation mehr, und eine neue Anlage gleichen Namens bekommt Sensoren mit der Endung „_2“. Sensoren
+einer anderen eedc-Installation werden von dieser weiter aktualisiert. An den Zahlen in eedc ändert sich nichts.
 <!-- erzeugt: scripts/daten-checker-handbuch.py §4 Ende — nicht von Hand ändern -->
 
 ## 5. Behebungs-Workflows

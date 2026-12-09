@@ -38,6 +38,7 @@ from backend.models.anlage import Anlage
 from backend.models.investition import InvestitionMonatsdaten
 from backend.models.monatsdaten import Monatsdaten
 from backend.services.cloud_import.quellen import lade_quellen
+from backend.services.emob_heim_felder_angebot import lade_eautos_ohne_heim_felder, ohne_heim_felder
 from backend.services.ha_state_service import get_ha_state_service
 from backend.services.monats_fakten import NETZFELDER, netzfeld_ist_erfasst
 from backend.services.mqtt_inbound_service import get_mqtt_inbound_service
@@ -46,6 +47,7 @@ from backend.services.provenance import (
     ABGELEITET_KWP_ANTEIL,
 )
 from backend.services.vorschlag_service import Vorschlag, VorschlagQuelle, VorschlagService
+from backend.services.vorschlag_vorgabe import RECHNUNG_KRAFTSTOFF_REIHE, RECHNUNG_STROMPREIS_STUNDEN
 from backend.services.zaehlerstaende import lade_zaehlerstaende
 from backend.core.berechnungen.preis_reihe import ist_dynamisch
 
@@ -258,6 +260,9 @@ class MonatsabschlussKontext:
     #: N-770/N-771 (F1): Verwendungen mit eigenem Tarif im Monat — das Feld «Netzbezug zum WP-/Wallbox-Tarif» steht
     #: ohne eigenen Tarif nur mit Beleg im Formular (R1).
     eigene_tarife: frozenset[str] = frozenset()
+    #: A2 Punkt 1 (Entscheid Gernot 5.12.2026): E-Autos, denen «Heim: gesamt/PV/Netz» nicht mehr angeboten werden
+    #: (``services/emob_heim_felder_angebot.py`` — dieselbe Antwort wie die CSV-Vorlage).
+    eautos_ohne_heim_felder: frozenset[int] = frozenset()
 
 
 async def lade_anlage_mit_investitionen(db: AsyncSession, anlage_id: int) -> Anlage:
@@ -745,6 +750,7 @@ async def baue_kontext(
         eigene_tarife=tarif_verwendungen_der_flaeche(
             await lade_tarife_fuer_anlage(db, anlage_id, target_date=date(jahr, monat, 1))
         ),
+        eautos_ohne_heim_felder=await lade_eautos_ohne_heim_felder(db, anlage, anlage.investitionen),
     )
 
 
@@ -795,6 +801,7 @@ async def _bedingte_basis_vorschlaege(
                     f"Verbrauchsgewichteter Ø aus {aggr.abgedeckte_stunden} "
                     f"Stundenpreisen ({abdeckung_pct} % Abdeckung)"
                 ),
+                rechnung=RECHNUNG_STROMPREIS_STUNDEN,
             ))
         # 2. HA-Sensor-Vorschlag als Fallback (Momentanwert, weniger genau)
         if strategie == "sensor" and sensor_id:
@@ -819,6 +826,7 @@ async def _bedingte_basis_vorschlaege(
                 quelle=VorschlagQuelle.BERECHNUNG,
                 konfidenz=85,
                 beschreibung="Monatsdurchschnitt aus EU Weekly Oil Bulletin",
+                rechnung=RECHNUNG_KRAFTSTOFF_REIHE,
             ))
 
 
@@ -1108,7 +1116,11 @@ async def _gespeicherte_summe(ctx: MonatsabschlussKontext, key: str, vorschlaege
     für ein Feld, das ohne Zeile auf «Keine» steht. Vormonat, Vorjahr und Durchschnitt bleiben in der Liste.
     Abschnitt 2n: auch für ein Stand-Feld, dessen Monatswert eine Zählerdifferenz ist (Kilometer, Ladevorgänge —
     ``feld_leser.kanal_monatszeitraeume``, M4); beginnen die gespeicherten Werte erst im Monat, nennt die Beschreibung den
-    ersten Tag (M7 (b))."""
+    ersten Tag (M7 (b)).
+    N-847 (Entscheid Gernot 8.12.2026, ersetzt an dieser Stelle P6 a und H57 = A vom 25./26.11.): der Vorschlag ist der Wert,
+    den die Sicht für den Monat zeigt — auch wenn der Zähler im Monat zurückspringt (Fehler der Datenbasis nennt der
+    Daten-Checker, «Zähler läuft rückwärts»); nur ein negatives Ergebnis ergibt keinen Vorschlag (``_gespeicherter_wert``),
+    0 ist ein gültiger Messwert."""
     from backend.services.kanal.feld_leser import kanal_monatszeitraeume
 
     if any(v.quelle in _SENSOR_QUELLEN for v in vorschlaege):
@@ -1117,8 +1129,9 @@ async def _gespeicherte_summe(ctx: MonatsabschlussKontext, key: str, vorschlaege
         return
     von = datetime(ctx.jahr, ctx.monat, 1)
     bis = datetime(ctx.jahr + (ctx.monat == 12), ctx.monat % 12 + 1, 1)
-    z = (await kanal_monatszeitraeume(ctx.db, ctx.anlage_id, [key], von, bis, ohne_ruecksprung=True)).get(key)
-    if z is None:                           # Abschnitt 2p (P6 a): auch bei Rücksprung im Monat oder negativem Ergebnis
+    z = (await kanal_monatszeitraeume(ctx.db, ctx.anlage_id, [key], von, bis)).get(key)
+    wert = _gespeicherter_wert(z)
+    if wert is None:
         return
     beschreibung = "Summe der von eedc gespeicherten Werte dieses Monats"
     teil = z.gedeckt_von is not None and z.gedeckt_von > z.von
@@ -1126,9 +1139,20 @@ async def _gespeicherte_summe(ctx: MonatsabschlussKontext, key: str, vorschlaege
         beschreibung += f", ab {datetime.fromtimestamp(z.gedeckt_von):%d.%m.}"
     konfidenz = KONFIDENZ_GESPEICHERT_TEIL if teil else KONFIDENZ_GESPEICHERT
     stelle = next((i for i, v in enumerate(vorschlaege) if v.konfidenz < konfidenz), len(vorschlaege))
-    vorschlaege.insert(stelle, Vorschlag(wert=round(z.delta, 1),
+    vorschlaege.insert(stelle, Vorschlag(wert=wert,
                                          quelle=VorschlagQuelle.GESPEICHERT_TEIL if teil else VorschlagQuelle.GESPEICHERT,
                                          konfidenz=konfidenz, beschreibung=beschreibung))
+
+
+def _gespeicherter_wert(z) -> Optional[float]:
+    """N-847: der Wert des Vorschlags «gespeichert» (auf eine Nachkommastelle) — ``None`` ohne Monatswert oder bei einem
+    negativen Ergebnis (der Wertebereich eines Mengenfelds; dieselbe Grenze wie der Befund ``md_feld_negativ``). Gleitkomma-
+    Rauschen unter ``ha_rueckgang.TOLERANZ_KWH`` ist kein negatives Ergebnis, sondern 0."""
+    from backend.services.daten_checker.datenquelle.ha_rueckgang import TOLERANZ_KWH
+
+    if z is None or z.delta is None or z.delta < -TOLERANZ_KWH:
+        return None
+    return max(0.0, round(z.delta, 1))
 
 
 #: Nachtrag N9 (P2): Wortlaut der Warnung an einem Vorschlag aus einer Quelle, die erst im Monat beginnt.
@@ -1275,6 +1299,7 @@ async def baue_investition_status(
         jahr=ctx.jahr, monat=ctx.monat,
         eigene_tarife=set(ctx.eigene_tarife),
     )
+    felder_config = ohne_heim_felder(felder_config, inv, ctx.eautos_ohne_heim_felder)
     if not felder_config:
         return None
 

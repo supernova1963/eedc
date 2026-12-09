@@ -382,7 +382,7 @@ def _migrate_pvgis_eine_aktive_prognose(connection) -> None:
     """Invariante „genau eine aktive PVGIS-Prognose je Anlage" herstellen (P5/A17).
 
     **Warum überhaupt Bestandsdaten betroffen sind:** der JSON-Backup-Import
-    (`import_export/json_operations.py`) setzte `ist_aktiv` je importierter
+    (`import_export/json_operations.py`, mit 4.3.7 entfernt) setzte `ist_aktiv` je importierter
     Prognose auf `pvgis_data.get("ist_aktiv", True)` — bei einem Backup, in dem
     das Feld fehlt, wurden damit ALLE Prognosen der Anlage aktiv. Ein solcher
     Zustand ließ danach den Daten-Checker und die Social-Karte mit HTTP 500
@@ -1574,6 +1574,11 @@ async def _run_data_migrations() -> None:
         from backend.services.kanal.umgelegte_tage import NAME as _UN, migriere as umgelegte_tage_neu
         await _apply_once(_UN, umgelegte_tage_neu)
 
+        # N-835: die gespeicherten eedc-Mittagsstände (alte Regel «IST + Rest ab der Uhr», zu niedrig) einmalig leeren —
+        # «nicht erhoben» wie ein Tag ohne Mittagslauf; die übrigen Mittag-Spalten bleiben. Lokal, kein HTTP.
+        from backend.services.migrations.migrate_n835_eedc_mittag import NAME as _N835, migriere as eedc_mittag_leeren
+        await _apply_once(_N835, eedc_mittag_leeren)
+
         # N-545: Die Sensor-Definitionen eines NEUEN Pakets starten bei einer
         # BESTANDSinstallation abgewaehlt (Entscheid Gernot 22.09.2026). Kein
         # `_apply_once` — der Name einer Migration gilt einmal je Installation,
@@ -1622,6 +1627,10 @@ async def init_db():
     from backend.models import kanal  # noqa: F401
     # Sensorwechsel mit Grund (B-1): `zuordnung_wechsel` — neue Tabelle, gleiche Mechanik.
     from backend.models import zuordnung_wechsel  # noqa: F401
+
+    # Vollbackup (B-1): ein bestätigtes Zurückspielen vor dem Schema-Lauf übernehmen; ohne Auftrag ohne Wirkung.
+    from backend.services.vollbackup.auftrag import beim_start as _vollbackup_beim_start
+    await _vollbackup_beim_start()
 
     async with engine.begin() as conn:
         # Migrationen ausführen

@@ -98,7 +98,7 @@ async def test_loeschen_junger_sensor_zahlen_der_tabelle(db, monkeypatch, stehen
     assert "Home Assistant führt den neuen Sensor seit dem 04.11.2026 08:00 Uhr" in details
     assert "Der 04.11.2026 ist für dieses Feld deshalb nicht vollständig: eedc zählt ihn, wie Home Assistant, erst ab 08:00 Uhr." \
         in details
-    assert "Für 10/2026 ist ein Monatswert gespeichert. Er bleibt, wie er ist." in details
+    assert "Für 10/2026 ist ein Monatswert gespeichert. Was dort eingetragen ist, bleibt, wie es ist; was eedc aus den Tagen bildet (Überschuss, Defizit, Vollzyklen, Performance Ratio, Spitzen-Netzbezug), bildet es neu." in details
 
 
 async def test_f2_nur_dieses_feld_bewusst_leere_tage_ohne_befund(db, monkeypatch, stehende_uhr):
@@ -234,6 +234,13 @@ async def test_dialog_zwei_antworten_und_kein_verwerfen(db, monkeypatch, stehend
         await w.db.rollback()
         assert e.value.status_code == status, (body, e.value.detail)
         assert satz is None or satz in str(e.value.detail), (body, e.value.detail)
+    # Vollbackup S6 (Frage 7): der letzte Satz zu «löschen» nennt den Rückweg aus einem Vollbackup von vorher.
+    from backend.services import feld_loeschen
+
+    angaben = await feld_loeschen.angaben(w.db, w.a.id, {"art": "ha"}, None, START + timedelta(days=1))
+    await w.db.rollback()
+    assert angaben["saetze"][-1] == ("Das lässt sich nicht rückgängig machen — außer aus einem Vollbackup, das vor der Änderung "
+                                     "entstanden ist."), angaben["saetze"]
 
 
 def test_put_monatsdaten_leerer_netzbezug_ist_422_nicht_typeerror():

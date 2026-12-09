@@ -77,6 +77,26 @@ def test_ersetzung_im_produktmodul_aendert_den_abdruck(monkeypatch):
     assert len({vorher, mit, anders}) == 3 and G.patch_abdruck() == vorher
 
 
+def test_ersetzung_im_welt_modul_aendert_den_abdruck(monkeypatch):
+    """Ein ersetztes ``lauf_05`` der Welt — auch in einem ``monkeypatch.context()``, den die Fixture nicht kennt — ändert den
+    Abdruck, und zwar mit seiner Hülle (Zählerstart 500 gegen 5 000, Messung 5.12.2026 ``g3-*``)."""
+    echt = P.lauf_05
+
+    def mach(start: float):
+        async def _lauf(w, h):
+            assert start > 0          # die Hülle trägt den Zählerstart wie ``_mqtt_laeufe`` in test_ein_sensor_je_feld_n10.py
+            await echt(w, h)
+        return _lauf
+
+    vorher = G.patch_abdruck()
+    with monkeypatch.context() as m:
+        m.setattr(P, "lauf_05", mach(500.0))
+        mit_500 = G.patch_abdruck()
+        m.setattr(P, "lauf_05", mach(5000.0))
+        mit_5000 = G.patch_abdruck()
+    assert len({vorher, mit_500, mit_5000}) == 3 and G.patch_abdruck() == vorher
+
+
 async def test_endzustand_aus_dem_gedaechtnis_gleich_dem_gerechneten(db, monkeypatch, stehende_uhr):  # noqa: F811
     """Zwei gleiche Welten: die erste rechnet (und legt ab), die zweite trifft; Endzustand Spalte für Spalte gleich, abweichen
     dürfen nur Schreibzeit-Spalten. Eine dritte Welt im Prüfmodus rechnet und vergleicht selbst."""
@@ -144,6 +164,20 @@ def test_pfad_unter_tmp_path_steht_ohne_den_ordner_im_abdruck():
     assert a == b
     assert G._TMP_ORTE == {"/tmp/pytest-of-x/pytest-7/popen-gw1/test_a0", "/tmp/pytest-of-x/pytest-7/test_b3"}
     assert G._fp(PosixPath("/data/sicherung")) != G._fp(PosixPath("/data/andere"))
+
+
+def test_lauf_kennung_im_sicherungsnamen_zaehlt_im_vergleich_nicht():
+    """Nachtlauf 6.12.2026: der Name der Sicherung trägt ``uuid4().hex[:12]`` des Laufs; nur dieser Namensteil fällt aus dem
+    Vergleich — ein anderer Unterschied in derselben Zelle bleibt eine Abweichung (Gegenprobe)."""
+    def zeile(name: str, rest: str = "fertig") -> list:
+        wert = f'{{"sicherung": "//tmp/eedc-tests-x/sicherung-sensoruebernahme/{name}.zip", "status": "{rest}"}}'
+        return [("settings", ["value"], [(wert,)])]
+
+    gleich = G.ohne_lauf_kennung(zeile("1-inv_2_ladung_kwh-e131df7365ef"))
+    assert G._abweichungen(gleich, G.ohne_lauf_kennung(zeile("1-inv_2_ladung_kwh-9012c5fdf025")), "eedc") == []
+    for anders in (zeile("2-inv_2_ladung_kwh-9012c5fdf025"), zeile("1-inv_3_ladung_kwh-9012c5fdf025"),
+                   zeile("1-inv_2_ladung_kwh-9012c5fdf025", "laeuft"), zeile("1-inv_2_ladung_kwh-20261101-110500")):
+        assert G._abweichungen(gleich, G.ohne_lauf_kennung(anders), "eedc") == ["eedc.settings.value"]
 
 
 def test_inhalt_der_tmp_ordner_gehoert_in_den_schluessel(tmp_path):

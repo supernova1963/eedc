@@ -77,6 +77,7 @@ from backend.api.routes import (
     daten_checker,
     diagnostics,
     aktueller_monat,
+    monat_teilen,
     live_dashboard,
     live_mqtt_inbound,
     live_wetter,
@@ -99,6 +100,7 @@ from backend.core.laufzeit import merke_start
 from backend.core.schwere_abrufe import SchwereAbrufeNacheinander
 from backend.core.vorhalten import Vorhalten, anmelden as _vorhalten_anmelden, automatischer_kontext
 from backend.services.diagnose_paket.ablage import raeume_beim_start as raeume_diagnose_ablage
+from backend.services.vollbackup.ablage import raeume_beim_start as raeume_vollbackup_ablage
 from backend.models.anlage import Anlage
 from backend.models.monatsdaten import Monatsdaten
 from backend.core.berechnungen import PV_ERZEUGER_TYPEN
@@ -548,6 +550,7 @@ async def lifespan(app: FastAPI):
     setup_log_buffer()
     merke_start()
     raeume_diagnose_ablage()
+    raeume_vollbackup_ablage()     # auch ohne Schalter: Reste eines Laufs mit Schalter (Vollbackup, Nachmessung S1 Nr. 4)
     await init_db()
     print("Datenbank initialisiert.")
 
@@ -619,13 +622,15 @@ app.add_middleware(CORSMiddleware, **CORS_EINSTELLUNG)
 # Port 8099 ist lesend und damit ohnehin unberührt.
 SPERRE_METHODEN = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 SPERRE_AUSNAHMEN = frozenset({"/api/sperre/entsperren", "/api/sperre/sperren"})
+# Lesend gesperrt nur, was eine Datei mit Zugangsdaten herausgibt (Vollbackup) — die Liste steht in ``core/sperre.py``.
+from backend.core.sperre import LESEND_GESPERRT as SPERRE_LESEND  # noqa: E402
 
 
 @app.middleware("http")
 async def einstellungs_sperre(request: Request, call_next):
     """Weist schreibende Aufrufe ab, solange die Sitzung nicht entsperrt ist."""
     if (
-        request.method not in SPERRE_METHODEN
+        (request.method not in SPERRE_METHODEN and request.url.path not in SPERRE_LESEND)
         or not request.url.path.startswith("/api/")
         or request.url.path in SPERRE_AUSNAHMEN
     ):
@@ -720,6 +725,7 @@ app.include_router(diagnostics.router, prefix="/api/diagnostics", tags=["Diagnos
 app.include_router(
     aktueller_monat.router, prefix="/api/aktueller-monat", tags=["Aktueller Monat"]
 )
+app.include_router(monat_teilen.router, prefix="/api/monat-teilen", tags=["Monat teilen"])
 app.include_router(live_mqtt_inbound.router, prefix="/api/live", tags=["MQTT Inbound"])
 app.include_router(live_wetter.router, prefix="/api/live", tags=["Live Wetter"])
 app.include_router(live_dashboard.router, prefix="/api/live", tags=["Live Dashboard"])
@@ -752,6 +758,9 @@ app.include_router(repair.router, prefix="/api/repair", tags=["Reparatur-Werkban
 app.include_router(
     zaehlerstaende.router, prefix="/api/zaehlerstaende", tags=["Zählerstände"]
 )
+# Vollbackup (Bauplan 7.12.2026; seit S6 mit Oberfläche immer eingehängt — der Schalter B-8 ist entfallen).
+from backend.api.routes import vollbackup as _vollbackup  # noqa: E402
+app.include_router(_vollbackup.router, prefix="/api/vollbackup", tags=["Vollbackup"])
 
 # =============================================================================
 # API Routes - MQTT-Export (IMMER — auch Standalone)

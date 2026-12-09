@@ -2,19 +2,26 @@
 
 **Anlass.** ``betrieb_bis`` der Welt in ``welt_stundenlauf.py`` spielt den Betrieb Stunde für Stunde nach
 (Stundenlauf, Tagesabschluss, Self-Healing). 538 Tests rufen ihn, 340 davon beginnen mit demselben Abschnitt 27.10. 00:00 → 1.11.
-10:00 (≈ 34 s); gemessen am 30.11./1.12.2026 (Sonde ``~/.claude/plans/test-index/welt_vorgeschichte_sonde.py``) wurde der gemeinsame
+10:00 (≈ 34 s); gemessen am 30.11./1.12.2026 (Sonde ``~/claude/eedc-werkzeug-daten/test-index/welt_vorgeschichte_sonde.py``) wurde der gemeinsame
 Anfang 11 352 s doppelt gerechnet.
 
 **Regel.** Gleicher Ausgangszustand + gleiche Argumente ⇒ gleicher Endzustand. Vor jedem ``betrieb_bis`` bildet ``schluessel`` einen
 Abdruck aus: beiden SQLite-Datenbanken (eedc und HA-Attrappe, alle Tabellen und Spalten außer den Schreibzeiten unten), den
 Reihen der Welt über genau die Stunden, die ``ha_bis`` schreiben wird, ``w.summe``, ``w.naechste``, ``w.mids``, den übrigen
 Attributen der Welt (auch ersetzte Methoden wie ``w.ha_bis``), der Uhr, den Argumenten, dazu einem Abdruck aller Ersetzungen in
-den Produktmodulen (``monkeypatch`` mit Test-Funktionen, geänderte Modul-Konstanten, ``time.time``) und der Umgebung. Liegt der
+den Produktmodulen (``monkeypatch`` mit Test-Funktionen, geänderte Modul-Konstanten, ``time.time``), im Modul der Welt
+(``WELT_MODUL``, etwa ein ersetztes ``lauf_05``) und der Umgebung. Liegt der
 Schlüssel in der Ablage, werden beide Datenbanken, ``w.summe``, ``w.naechste`` und die Uhr aus ihr gesetzt, statt zu rechnen.
 
 **Schreibzeiten.** ``activity_log.timestamp``, ``kanal_nachfuellung.abgeschlossen_ts``, ``settings.key`` (zufällige Lauf-Kennung)
 und die Spalten ``created_at``, ``updated_at``, ``written_at``, ``eingetragen_ts``, ``abgerufen_am`` tragen die echte Uhr bzw. eine
 Zufallskennung — sie gehören nicht in den Schlüssel; beim Wiederherstellen tragen sie, was die erste Rechnung geschrieben hat.
+
+**Lauf-Kennung im Namen der Sicherung (Nachtlauf 6.12.2026).** Die Sensor-Übernahme sichert nach
+``…/sicherung-sensoruebernahme/<anlage>-<feld>-<lauf>.zip``; ``<lauf>`` ist ``uuid4().hex[:12]`` (``zuordnung_wechsel/einzug.py``,
+``lauf_anlegen``), und der Pfad steht im Ergebnis des Laufs (``settings.value``). Der Prüfmodus vergleicht deshalb Text-Zellen mit
+``<lauf>`` an dieser einen Stelle des Namens (``ohne_lauf_kennung``) — nur im Vergleich, nicht im Schlüssel; der Rest der Zelle
+zählt weiter.
 
 **Pfad des Tests (Test-Index Stufe 3, Teil 0, 1.12.2026).** Ein ``tmp_path`` ist je Test eindeutig; eine Ersetzung wie
 ``einzug.sicherungs_ordner = lambda: tmp_path / …`` trug ihn in den Abdruck und trennte gemessen fast alle ersten Aufrufe
@@ -73,6 +80,8 @@ SCHALTER = "EEDC_WELT_GEDAECHTNIS"
 #: Schreibzeiten der echten Uhr und zufällige Lauf-Kennung (Vergleichslauf 30.11.2026) — nicht im Schlüssel.
 OHNE_PAARE = frozenset({("activity_log", "timestamp"), ("kanal_nachfuellung", "abgeschlossen_ts"), ("settings", "key")})
 OHNE_SPALTEN = frozenset({"created_at", "updated_at", "written_at", "eingetragen_ts", "abgerufen_am"})
+#: Lauf-Kennung im Dateinamen der Sicherung einer Sensor-Übernahme (``einzug.sichern``, Name ``<anlage>-<feld>-<lauf>.zip``).
+LAUF_IM_SICHERUNGSNAMEN = re.compile(r"(sicherung-sensoruebernahme[/\\]+\d+-[^/\\\"']+?-)[0-9a-f]{12}(\.zip)")
 STUNDE = 3600
 
 _SKALARE = (type(None), bool, int, float, complex, str, bytes, _dtm.date, _dtm.time, _dtm.timedelta, _dtm.tzinfo,
@@ -224,6 +233,38 @@ def _produktmodule():
             yield name, mod
 
 
+#: Das Modul der Welt selbst. Tests ersetzen dort Teile des Stundenlaufs (``monkeypatch.setattr(P, "lauf_05", …)``), auch in
+#: einem ``monkeypatch.context()``, den ``monkeypatch_teile`` nicht sieht — und ``_produktmodule`` lässt Testmodule aus. Gemessen
+#: 5.12.2026 (``messung-2026-12-05/mqtt/g3-*``): ``test_mqtt_wallbox_grosser_erster_stand_zaehlt_nicht`` (MQTT-Zähler ab 5 000)
+#: teilte so den Schlüssel mit ``test_mqtt_wallbox_deckt_erst_ab_ihrem_ersten_stand`` (ab 500).
+WELT_MODUL = "backend.tests.welt_stundenlauf"
+
+
+def _eigen_im_welt_modul(v) -> bool:
+    """Steht ``v`` so im Welt-Modul, wie das Modul es selbst definiert (Funktion, Klasse, Objekt einer eigenen Klasse)?"""
+    if isinstance(v, types.MethodType):
+        v = v.__func__
+    if isinstance(v, functools.partial):
+        v = v.func
+    modul = v.__module__ if isinstance(v, (type, types.FunctionType)) else getattr(type(v), "__module__", "")
+    return modul == WELT_MODUL
+
+
+def _welt_modul_teile(welt) -> list:
+    """Ersetzungen im Welt-Modul: ein Name, dessen Wert aus einem anderen Testmodul kommt (Funktion, Klasse, Lambda, Mock),
+    und die Skalar-Konstanten des Moduls (eine ersetzte Konstante ändert so den Abdruck, eine unveränderte nie)."""
+    mod = sys.modules.get(WELT_MODUL)
+    if mod is None:
+        return []
+    teile = []
+    for k, v in sorted(vars(mod).items()):
+        if k.startswith("__") or isinstance(v, types.ModuleType):
+            continue
+        if isinstance(v, _SKALARE) or (_aus_test(v) and not _eigen_im_welt_modul(v)):
+            teile.append((WELT_MODUL, k, _fp(v, welt)))
+    return teile
+
+
 def _ziel(obj, welt) -> object:
     """Name des Ziels einer Ersetzung: Modul/Klasse über den Namen, Welt und HA-Attrappe über ihre Rolle, sonst die Identität."""
     if isinstance(obj, (types.ModuleType, type)):
@@ -268,6 +309,7 @@ def patch_teile(mp=None, welt=None) -> list:
         for k, v in list(vars(cls).items()):
             if _aus_test(v):
                 teile.append((cls.__module__, cls.__qualname__, k, _fp(v, welt)))
+    teile += _welt_modul_teile(welt)
     teile.append(("monkeypatch", monkeypatch_teile(mp, welt)))
     teile.append(("time.time", _fp(time.time)))
     teile.append(("env", tuple(sorted((k, v) for k, v in os.environ.items() if not _ohne_env(k)))))
@@ -572,6 +614,14 @@ def _abweichungen(gerechnet: list, abgelegt: list, ort: str) -> list[str]:
     return out
 
 
+def ohne_lauf_kennung(tabellen_zeilen: list) -> list:
+    """Text-Zellen mit ``<lauf>`` statt der Lauf-Kennung im Namen der Sicherung; alle anderen Werte unverändert."""
+    def zelle(v):
+        return LAUF_IM_SICHERUNGSNAMEN.sub(r"\1<lauf>\2", v) if isinstance(v, str) else v
+
+    return [(t, s, [tuple(zelle(v) for v in r) for r in z]) for t, s, z in tabellen_zeilen]
+
+
 def _lies_datei(pfad: str) -> list:
     conn = sqlite3.connect(pfad)
     try:
@@ -583,7 +633,7 @@ def _lies_datei(pfad: str) -> list:
 async def vergleichen(w, key: str, uhr_ts) -> list[str]:
     """Abweichungen des gerechneten Endzustands von der Ablage (ohne die Schreibzeit-Spalten); leer = gleich."""
     f_eedc, f_ha, f_json = _dateien(key)
-    out = _abweichungen(await lies_eedc(w), _lies_datei(f_eedc), "eedc")
+    out = _abweichungen(ohne_lauf_kennung(await lies_eedc(w)), ohne_lauf_kennung(_lies_datei(f_eedc)), "eedc")
     out += _abweichungen(lies_ha(w), _lies_datei(f_ha), "ha")
     with open(f_json, encoding="utf-8") as ein:
         z = json.load(ein)

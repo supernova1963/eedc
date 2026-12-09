@@ -338,14 +338,13 @@ Die **Sicht** (Spalte „Wo in v4") folgt der Achsen-Navigation (Cockpit = Zeit-
 | [Cockpit → Aussicht](HANDBUCH_BEDIENUNG.md#25-aussicht) | `GET /api/aussichten/trend/{id}` | Degradation, Jahresvergleich |
 | [Auswertungen → Finanzen](HANDBUCH_BEDIENUNG.md#41-finanzen) | `GET /api/aussichten/finanzen/{id}` | Amortisations-Fortschritt, Prognose |
 
-**Anzeige-Ableitungen im Client (benannte Grenzen, Stand Päckchen BB 9.11.2026).** Der Client rechnet nichts (ADR-001) —
-bis auf zwei Kennwerte der Werte-Tabelle, die er im Monat aus zwei Feldern der Antwort von `GET /api/monatsdaten/aggregiert`
-bildet (`pages/auswertung/types.ts::createMonatsZeitreihe`); der Tag kommt bei beiden fertig aus `services/energie_profil/tage_werte.py`.
-Eine Backend-Größe des Monats gibt es für sie nicht, eine neue braucht Regel-Abschnitt und Entscheid:
+**Anzeige-Ableitungen im Client (benannte Grenzen, Stand Päckchen Auswertungen 6.12.2026).** Der Client rechnet nichts (ADR-001) —
+bis auf einen Kennwert der Werte-Tabelle, den er im Monat aus zwei Feldern der Antwort von `GET /api/monatsdaten/aggregiert`
+bildet (`pages/auswertung/types.ts::createMonatsZeitreihe`, eine Summe); der Tag kommt fertig aus `services/energie_profil/tage_werte.py`.
+Eine Backend-Größe des Monats gibt es für ihn nicht, eine neue braucht Regel-Abschnitt und Entscheid:
 
 | Kennwert | Client-Bildung im Monat | Warum (noch) kein Backend-Feld |
 | --- | --- | --- |
-| `spezErtrag` (M2) | `pv_erzeugung_kwh ÷ anlagen_kwp` (`lib/calculations.ts::calcSpezifischerErtrag`) | Der Sensor `spezifischer_ertrag_kwh_kwp` ist **aufs Jahr normiert** (§3.1, `core/berechnungen/spez_ertrag.py`) — eine andere Größe; der Tageswert steht in `tage_werte.py` ohne Layer-Funktion. |
 | `ev_ersparnis` (M2) | `ev_ersparnis_euro + bkw_ersparnis_euro` | Das Finanz-Aggregat weist beide Posten getrennt aus (§3.2); eine Summe beider gibt es im Backend nicht. |
 
 Seit Päckchen Y nicht mehr darunter: die **CO₂-Äquivalente** (§3.8 «Äquivalente», Layer `co2_aequivalente`) und die
@@ -356,7 +355,11 @@ ungerundet — die Tabelle rundet und mittelt, §3.4 «PV-Anteil der Heimladung�
 «Speicher-Bilanz») und die **SOLL-Erreichung des Tages** (`tag-detail.soll_erreichung_prozent`, §3.5d «Die Tageszahlen von *Cockpit → Tag*»);
 im Nachlauf von Päckchen BB der **PV-Anteil (Heim) der E-Mobilität** (`emob_pv_anteil_prozent` an Monat/Jahr und am Tagesdetail,
 Layer `pv_anteil_prozent`; am Tag samt der Ladung selbst, «Ladung des Tages» bei *Fahrt heute*) und der **spezifische Ertrag der
-PV-Strings** (Jahr: `pv-strings.spezifischer_ertrag_kwh_kwp`, «alle Jahre»: die Laufzeit-Route, §3.9 «Alle Jahre»).
+PV-Strings** (Jahr: `pv-strings.spezifischer_ertrag_kwh_kwp`, «alle Jahre»: die Laufzeit-Route, §3.9 «Alle Jahre»); seit Päckchen
+Auswertungen (6.12.2026) der **spezifische Ertrag des Monats** der Werte-Tabelle (`spezifischer_ertrag_kwh_kwp` der Zeile, Layer
+`kennzahlen.spezifischer_ertrag_kwh_kwp` auf `pv_erzeugung_kwh` und dem Nenner `anlagen_kwp` mit Rückfall `Anlage.leistung_kwp` —
+derselbe Nenner wie `GET /monatsdaten/{id}`; ungerundet, **nicht** aufs Jahr normiert, anders als der Sensor
+`spezifischer_ertrag_kwh_kwp` §3.1). Ein Monat ohne PV-Wert zeigt dort und in «PV-Erzeugung» «—» statt 0.
 
 **Die übrigen Rechenstellen der Sichten** stehen in der Baseline des Wächters (`frontend/rechenstellen-baseline.txt`, Stand
 Päckchen BB: 23) und haben einen dieser Gründe:
@@ -434,6 +437,7 @@ Felder, Einheiten und Quellen je Typ stehen in der [Übersicht der Größen §1]
 - **Leistung (kWp)** für den spezifischen Ertrag: Σ der am Monatsende aktiven Erzeuger, Module **und** Balkonkraftwerke (ein an
   Modul-Kinder abgetretenes Balkonkraftwerk zählt über seine Kinder, N-266); `Anlage.leistung_kwp` nur, wenn diese Summe 0 ist
   (`core/berechnungen/anlagen_kwp.py::anlagen_kwp`, `mit_bkw=True`). Zähler und Nenner dieselbe Grundgesamtheit (F-58, N-386).
+  Die Monats-Antwort führt diese Leistung als `spez_ertrag_nenner_kwp`; Monatstext und Monatskarte nennen sie im Kopf.
 
 #### Formeln
 
@@ -481,7 +485,7 @@ CO2-Einsparung (kg)      = Eigenverbrauch_ohne_Wandlungsverluste * 0.38   (berec
 > (Tag: `core/berechnungen/tagesbilanz.py`) — die Formel des HA-Energie-Dashboards (`used_solar` + `used_battery`). Mit dem
 > Tages-Eigenverbrauch rechnen EV-Quote, CO₂ (PV) und Eigenverbrauchs-Ersparnis des Tages (die Tagesfinanz bekommt Ladung und
 > Entladung mit); der Tag zieht die Abgabe an Dritte als gemessene Tagesmenge ab. **V2H am Tag** (#110, Konzept
-> `KONZEPT-110-RESTPUNKTE.md` §2): die V2H-Rückspeisung ist eine Tagesgröße aus dem Zählerpfad (Snapshot/MQTT und
+> `archive/KONZEPT-110-RESTPUNKTE.md` §2): die V2H-Rückspeisung ist eine Tagesgröße aus dem Zählerpfad (Snapshot/MQTT und
 > HA-Langzeitstatistik über die Beitragsschicht, Tagesschlüssel `komponenten_kwh["v2h_<id>"]`); Stunden tragen sie nicht, einen
 > Kanal hat sie nicht. Sie geht als eigener Summand in Eigenverbrauch und Gesamtverbrauch (`tagesbilanz.mit_v2h_entladung` →
 > `gesamtverbrauch_ha_formel_kwh`, `berechne_verbrauchs_kennzahlen(v2h_entladung_kwh=…)`), an einem Kanal-Tag nach dem Mischen —
@@ -686,7 +690,9 @@ CO2-Einsparung (kg)      = Eigenverbrauch_ohne_Wandlungsverluste * 0.38   (berec
 > der Monatswert eine Teilmenge ⇒ der Monat gilt als **nicht gemessen** (Monat und Tage ohne Anteil;
 > `monats_fakten/laden.py::_zuordnungsmonate_nicht_gemessen`). ⚑ Benannte Grenze: ein **von Hand** eingetragener
 > Monatswert im Zuordnungsmonat gilt nicht — der Monatsabschluss stempelt jedes gesendete Feld `manual:form`, den
-> getippten Wert und den übernommenen HA-Vorschlag gleich; die Herkunft unterscheidet sie nicht.
+> getippten Wert und den übernommenen HA-Vorschlag gleich; die Herkunft unterscheidet sie nicht. Ein nicht gemessener
+> Vorschlag (Vormonat, Vorjahr, Durchschnitt, Schätzung) kommt seit 4.3.7 nicht mehr von selbst ins leere Feld, nur durch
+> Auswählen (N-843, `services/vorschlag_vorgabe.py::VORGABE_IM_FELD`).
 > **Benannte Grenze (F9):** ein Netzbezug zum WP-/Wallbox-Tarif, der nur als **Monatswert** vorliegt (Hand, CSV, Monate
 > ohne Kanal), teilt den Tag nicht — der Monat rechnet mit ihm (E2), die Tage tragen den ganzen Netzbezug zum
 > Haushaltspreis, Σ Tage ≠ Monat.
@@ -2397,9 +2403,9 @@ CO2-Einsparung        = CO2_alt - CO2_WP
 >
 > **Strom-Direktheizung:** η = 1,0. Eine Widerstandsheizung (Nachtspeicher, Infrarot) setzt Strom verlustfrei in Wärme um; ihr einen Kesselverlust anzurechnen, würde die WP-Ersparnis überhöhen.
 
-> **Diese Rechnung braucht zwei gepflegte Angaben — sonst läuft sie nicht.** Die Bauart entscheidet das nicht: auch eine Luft-Luft-Wärmepumpe kann eine Gasheizung ersetzen; ausgeschlossen wird allein eine **erfundene Eingabe**. (1) Ist beim **ersetzten Energieträger** „Nichts ersetzt (Neubau)" gewählt, wird **weder Ersparnis noch CO₂-Ersparnis** konstruiert — für **jede** Wärmepumpenart (N-88). (2) Ist **kein Wärmebedarf gepflegt**, gibt es keinen Default; die ROI-Zeile trägt „—" und `nicht_bewertet` samt Begründung. Eine halb gepflegte Angabe zählt entsprechend halb (nur Warmwasser gepflegt ⇒ Heizwärme 0). (3) **Bestandsschutz ohne Migration:** Steht an einer Luft-Luft-WP noch **exakt** die alte Vorbelegung 12.000/3.000, zählt sie als offene Frage statt als Antwort — sie war im Formular unsichtbar und damit nicht korrigierbar. Bei klassischen Wärmepumpen bleibt sie eine Schätzung und wird gerechnet. Die **gemessenen** Pfade (`services/wp_wirtschaftlichkeit.py`, `co2_wp_ersparnis_kg`, Aussichten, JAZ/COP) haben zusätzlich ihren `wp_waerme_kwh <= 0`-Wächter. (4) **Eine Achse, die es am Gerät nicht gibt, geht mit 0 ein** (WK-15c): Eine **Brauchwasser**-Wärmepumpe gibt keine Heizwärme ab, eine **Split-Klimaanlage** hat keinen Warmwasserkreis (N-304) — der jeweils andere Bedarf wird vor der Formel auf 0 gesetzt, auch wenn eine Zahl im Feld steht. Steht auf den geltenden Achsen **nur** die Vorbelegung, greift (3); steht dort gar nichts, greift (2). SoT der Unterscheidung: `core/berechnungen/alternativkosten.py::ersetzt_keine_heizung` für (1) und `field_definitions/bedingungen.py::feld_urteil` für (3) und (4) — **die Registry entscheidet je Achse, nicht die Bauart** (ADR-002/P13). Die Layer-Formel `berechne_waermepumpe_einsparung` bleibt davon unberührt: Sie rechnet, was der Aufrufer ihr gibt.
+> **Diese Rechnung braucht zwei gepflegte Angaben — sonst läuft sie nicht.** Die Bauart entscheidet das nicht: auch eine Luft-Luft-Wärmepumpe kann eine Gasheizung ersetzen; ausgeschlossen wird allein eine **erfundene Eingabe**. (1) Ist beim **Energieträger der Vergleichsheizung** „Kein Vergleich" gewählt, wird **weder Ersparnis noch CO₂-Ersparnis** konstruiert — für **jede** Wärmepumpenart (N-88). (2) Ist **kein Wärmebedarf gepflegt**, gibt es keinen Default; die ROI-Zeile trägt „—" und `nicht_bewertet` samt Begründung. Eine halb gepflegte Angabe zählt entsprechend halb (nur Warmwasser gepflegt ⇒ Heizwärme 0). (3) **Bestandsschutz ohne Migration:** Steht an einer Luft-Luft-WP noch **exakt** die alte Vorbelegung 12.000/3.000, zählt sie als offene Frage statt als Antwort — sie war im Formular unsichtbar und damit nicht korrigierbar. Bei klassischen Wärmepumpen bleibt sie eine Schätzung und wird gerechnet. Die **gemessenen** Pfade (`services/wp_wirtschaftlichkeit.py`, `co2_wp_ersparnis_kg`, Aussichten, JAZ/COP) haben zusätzlich ihren `wp_waerme_kwh <= 0`-Wächter. (4) **Eine Achse, die es am Gerät nicht gibt, geht mit 0 ein** (WK-15c): Eine **Brauchwasser**-Wärmepumpe gibt keine Heizwärme ab, eine **Split-Klimaanlage** hat keinen Warmwasserkreis (N-304) — der jeweils andere Bedarf wird vor der Formel auf 0 gesetzt, auch wenn eine Zahl im Feld steht. Steht auf den geltenden Achsen **nur** die Vorbelegung, greift (3); steht dort gar nichts, greift (2). SoT der Unterscheidung: `core/berechnungen/alternativkosten.py::ersetzt_keine_heizung` für (1) und `field_definitions/bedingungen.py::feld_urteil` für (3) und (4) — **die Registry entscheidet je Achse, nicht die Bauart** (ADR-002/P13). Die Layer-Formel `berechne_waermepumpe_einsparung` bleibt davon unberührt: Sie rechnet, was der Aufrufer ihr gibt.
 
-> **Punkt (1) gilt auch in den anlagenweiten Sichten** — CO₂-Ersparnis im Jahresbericht und Alternativkosten-Ersparnis der Jahresprognose unter *Auswertungen → Aussichten*: Der fossile Vergleich rechnet auf beiden Seiten mit **den Geräten, die etwas ersetzt haben** — dieselbe Grundmenge im Zähler wie im Abzug. Eine Split-Klimaanlage mit „Nichts ersetzt (Neubau)" neben einer Wärmepumpe, die eine Gasheizung ersetzt hat, bekommt keine vermiedene Gas-Wärme gutgeschrieben, und ihr Strom mindert die Ersparnis der anderen nicht. Die Mengen der Anlage (Stromverbrauch, gelieferte Wärme) bleiben davon unberührt; kleiner wird allein die **Grundmenge des Vergleichs**. SoT sind die Teilmengen `WpFakten.waerme_mit_ersatz_kwh` / `strom_mit_ersatz_kwh` aus der Monats-Fakten-Schicht (ADR-002/P10).
+> **Punkt (1) gilt auch in den anlagenweiten Sichten** — CO₂-Ersparnis im Jahresbericht und Alternativkosten-Ersparnis der Jahresprognose unter *Auswertungen → Aussichten*: Der fossile Vergleich rechnet auf beiden Seiten mit **den Geräten, die etwas ersetzt haben** — dieselbe Grundmenge im Zähler wie im Abzug. Eine Split-Klimaanlage mit „Kein Vergleich" neben einer Wärmepumpe, die eine Gasheizung ersetzt hat, bekommt keine vermiedene Gas-Wärme gutgeschrieben, und ihr Strom mindert die Ersparnis der anderen nicht. Die Mengen der Anlage (Stromverbrauch, gelieferte Wärme) bleiben davon unberührt; kleiner wird allein die **Grundmenge des Vergleichs**. SoT sind die Teilmengen `WpFakten.waerme_mit_ersatz_kwh` / `strom_mit_ersatz_kwh` aus der Monats-Fakten-Schicht (ADR-002/P10).
 >
 > **Faltung der Teilmengen** (`monats_fakten/roh.py::_RohMonat._falte_wp`, N-256): je WP-Zeile gehen Strom und Wärme
 > zusätzlich in die `*_mit_ersatz`-Summen, wenn das Gerät eine Heizung ersetzt hat (`not ersetzt_keine_heizung(ersetzter
@@ -2429,8 +2435,8 @@ ihre Monatsregeln stehen oben. Diese Planungsrechnung liest die Investitions-Par
 | Heizwärmebedarf | `heizwaermebedarf_kwh` | **kein Default mehr** in der ROI-Rechnung; im Formular Vorbelegung 12000 — **nicht** vorbelegt, wo dem Gerät eine der beiden Wärme-Achsen fehlt (`luft_luft`, `brauchwasser`). Zählt nur auf einer Achse, die es am Gerät gibt, s. (4) oben |
 | Warmwasserbedarf | `warmwasserbedarf_kwh` | **kein Default mehr** in der ROI-Rechnung; im Formular Vorbelegung 3000 — **nicht** vorbelegt, wo dem Gerät eine der beiden Wärme-Achsen fehlt (`luft_luft`, `brauchwasser`). Zählt nur auf einer Achse, die es am Gerät gibt, s. (4) oben |
 | PV-Anteil | `pv_anteil_prozent` | 30, wenn nie eingetragen — im Formular **nicht vorbelegt** (N-572); ein geleertes Feld bleibt leer und nimmt das Gerät aus dem Prognose-Mittel (s. „`WP_PV_Anteil`" in §4.4) |
-| Alter Energieträger | `alter_energietraeger` | `gas` |
-| Alter Preis | `alter_preis_cent_kwh` | 12 (Fallback wenn `Monatsdaten.gaspreis_cent_kwh` leer) |
+| Energieträger der Vergleichsheizung | `alter_energietraeger` | `gas` |
+| Preis der Vergleichsheizung | `alter_preis_cent_kwh` | 12 (Fallback wenn `Monatsdaten.gaspreis_cent_kwh` leer) |
 | Alternativ-Zusatzkosten | `alternativ_zusatzkosten_jahr` | 0 (€/Jahr) |
 | WP-Strompreis | Spezialtarif `waermepumpe` | Fallback: allgemein |
 
@@ -2450,15 +2456,32 @@ mitschreibt (`TagesEnergieProfil.betriebsmodus_je_wp`, seit S2).
 
 ```text
 je Tag d, je Gerät i:
-  roh_h       = |komponenten["waermepumpe_<i>"]|          # Leistungspfad, NEGATIV gespeichert
-  faktor_d    = zaehler_kwh_d / Σ_h roh_h                 # nur wenn Zählersumme vorhanden
-  kwh[modus] += roh_h × faktor_d                          # Stunden OHNE Modus: nur in den Nenner
+  roh_h       = Σ |komponenten["waermepumpe_<i>…"]|        # Leistungspfad, NEGATIV gespeichert; Gesamt- und Funktions-Schlüssel
+  getragen_h  = Stunde mit Modus m UND gespeichertem Wert von «Leistung gesamt» (waermepumpe_<i>)
+                oder der Leistung genau dieser Betriebsart (waermepumpe_<i>_<m>); 0,0 ist eine Messung     # N-846, E1
+  N_d         = Σ roh_h über getragene Stunden + Stunden OHNE Modus                                     # E2, U1
+  voll_d      = jede Stunde mit Modus ist getragen
+  faktor_d    = zaehler_kwh_d / N_d,  wenn voll_d;  sonst min(1; zaehler_kwh_d / N_d)                  # E3, nur mit Zählersumme
+  kwh[modus] += roh_h × faktor_d      nur über getragene Stunden                                       # E2
+  bezug_d     = zaehler_kwh_d (sonst N_d)                                                               # E4, U6
+  keine getragene Stunde ⇒ keine Teilmenge, Abdeckung 0, der Tag zeigt keine Aufteilung;
+                im Monat zählt bezug_d zu „nicht aufgeteilt“, wenn der Monat eine getragene Stunde hat    # E5, U5
+                — ein Monat ganz ohne getragene Stunde zeigt keine Aufteilung und zählt im Jahr wie ein Monat
+                ohne Betriebsmodus-Spur (sein Strom fehlt im Bezug der Aufteilung, nicht unter „nicht aufgeteilt“)
+
+je Stunde h (Stundenverteilung, tages_stapel.verteile_tages_stapel_auf_stunden):                       # E4, NM-3
+  Form je Betriebsart = getragene Stunden dieser Betriebsart; Rest-Form = getragene Stunden ohne aufgeteilte
+  Betriebsart und Stunden ohne Modus
+  voll_d:      Segment und Rest ganz nach ihrer Form verteilt (wie bis 4.3.6)
+  sonst:       je Stunde höchstens roh_h × faktor_d (≤ 1); was keine Stunde trägt → ohne_stundenform_kwh
+               («Strom ohne Stundenzuordnung»); dasselbe für den Rest von Zweig 1, wenn seine Gesamt-Form aus dem
+               Leistungspfad kommt
 
 je Monat (ein Gerät):
   modus_strom_heizen_kwh     = Σ_d kwh[heizen]
   modus_strom_warmwasser_kwh = Σ_d kwh[warmwasser]                 # N-336
   modus_strom_kuehlen_kwh    = Σ_d kwh[kuehlen]
-  modus_abdeckung_h          = Σ_d Stunden mit Modus-Signal
+  modus_abdeckung_h          = Σ_d getragene Stunden mit Modus-Signal
   modus_nicht_aufgeteilt_kwh = max(0; modus_strom_bezug_kwh − heizen − warmwasser − kuehlen
                                       − lueften − entfeuchten)     # Property, NIE gespeichert
 
@@ -2470,12 +2493,51 @@ anlagenweit (mehrere Geräte, gleicher Zeitraum):
 SoT: `core/berechnungen/modus_split.py` (rein) · `services/energie_profil/modus_split_monat.py`
 (Lader) · `…/modus_split_schreiben.py` (Schreiber, Schritt 4 des Monatsabschlusses).
 
-**Die Teilmengen der Monatszeile** liest `core/berechnungen/betriebsart_gemessen.py::modus_strom_zeile` — *gemessen schlägt
-abgeleitet*, ganz oder gar nicht je Zeile (F-56). **Abgeleitet** (der Modus-Split oben bzw. der Kanal E4d unten) trägt die
-Zeile Heizen, Warmwasser (N-336) und Kühlen (`MODUS_STROM_FELD`). **Gemessen** — sobald ein Betriebsart-Strom-Zähler einen Wert
-trägt — gelten die Betriebsart-Zähler Heizen, Kühlen, Lüften und Entfeuchten (Gerätefeld vor Σ Innengeräte); Warmwasser kommt
-dort aus dem Summanden `strom_warmwasser_kwh` und Heizen ohne eigenen Zähler aus `strom_heizen_kwh`, beides nur mit dem
-Kennzeichen *Getrennte Strommessung* (N-766). Lüften und Entfeuchten gibt es deshalb nur im gemessenen Zweig.
+**Die Teilmengen der Monatszeile** liest `core/berechnungen/betriebsart_gemessen.py::modus_strom_zeile` — **der Zähler ersetzt
+seine Betriebsart, die Ableitung bleibt** (N-845, 7.12.2026; bis 4.3.6 «gemessen schlägt abgeleitet, ganz oder gar nicht je
+Zeile», F-56). Je Gerät und Zeile (Tag, Monat ohne Abschluss, gespeicherte Monatszeile):
+
+```text
+Zähler Z_m   = Betriebsart-Zähler je Betriebsart m (Heizen · Kühlen · Lüften · Entfeuchten; Gerätefeld vor Σ Innengeräte;
+               is not None — 0,0 ist eine Messung); mit Kennzeichen «Getrennte Strommessung» UND mindestens einem
+               Betriebsart-Zählerwert zusätzlich Heizen = strom_heizen_kwh (ohne Heizen-Zähler), Warmwasser = strom_warmwasser_kwh (N-766)
+abgeleitet A_m = modus_strom_<m>_kwh der Zeile für m ∈ {Heizen, Warmwasser, Kühlen} ohne Z_m (Lüften/Entfeuchten nie abgeleitet)
+S            = Strom der Zeile (Tag: Tagesstrom des Geräts; Monat: K3-Menge, wp_strom_aufteilung)
+frei         = max(0; S − Σ Z)
+A'_m         = A_m · min(1; frei / Σ A)                                 # Deckel: anteilig kürzen, nie die Zähler
+Teilmenge_m  = Z_m, sonst A'_m
+nicht aufgeteilt = S − Σ Z − Σ A'
+Sonderfall:  Σ Z > S ⇒ frei = 0 ⇒ A' = 0, die Zeile trägt nur die Zähler (ein eigener Zweig «Σ Z > S + 0,5 kWh»
+             war wirkungslos und ist seit N-845 Schnitt 2 entfernt, bitgleich an 100 000 Zeilen); am Tag fällt der Beitrag mit Zähler bei Σ > Tagesstrom + 0,5 kWh
+             ganz weg (tages_stapel._beitrag_mit_zaehler) und der Tag zeigt den abgeleiteten Split — wie bis 4.3.6
+ohne jeden Z: unverändert der abgeleitete Zweig (A_m, gemessen = False)
+```
+
+`ModusStromZeile.gemessen` heißt weiter «mindestens ein Betriebsart-Zähler» (Tore, K3-Stufe unverändert); welche Betriebsart
+gemessen ist, nennt `gemessene_modi`. **Herkunft je Betriebsart** (N-845 Schnitt 2, `betriebsart_gemessen.herkunft_je_betriebsart`):
+`gemessen` für jede Betriebsart mit Zählerwert (auch 0,0), `abgeleitet` für jede aus dem Betriebsmodus mit Menge > 0; Faltung
+über Geräte, Monate, Jahr mit `waerme_verteilung.falte_herkunft` — gleich bleibt gleich, verschieden wird `beides`. Sie reist als
+`wp_modus_herkunft` (Cockpit Tag/Monat/Jahr, Wärme-Verlauf) bzw. `modus_herkunft` (Komponenten-Hub), als Satz im Monatsbericht
+(`herkunft_satz`, nur bei gemischter Herkunft) und als HA-Attribut `herkunft` der drei Betriebsart-Sensoren (`HERKUNFT_KLARTEXT`).
+Eine gemischte Aufteilung heißt nirgends «gemessen». **Menge und feine Summe** (`wp_strom_aufteilung`) lesen nur die Zähler
+(`gemessene_teile`, W7) — eine abgeleitete Betriebsart daneben ist eine Verteilung, keine Menge. Rechenbeispiel (Fall des
+Melders, Luft-Wasser, ein Stromzähler): S 1000, Modus Heizen 700 / Warmwasser 200 / Kühlen 5, Kühl-Zähler 4 ⇒ Heizen 700,
+Warmwasser 200, Kühlen 4, nicht aufgeteilt 96 (bis 4.3.6: 0 / 0 / 4 / 996). Deckel: S 1000, Heizen 800 / Warmwasser 150,
+Kühl-Zähler 100 ⇒ Heizen 757,9, Warmwasser 142,1. **Benannte Grenzen:** in einer Stunde, in der Modus und Zähler verschiedene
+Betriebsarten melden (Abtauung als Kühlen gebucht), steht die Energie in beiden, solange der Tag Rest hat (der Tag übersteigt S
+nie); greift der Deckel nur an einzelnen Tagen, kann der Monat um die gekürzte Menge über Σ Tage liegen; im Monat des
+Zähler-Beginns (oder -Endes mit «Bisherige Werte bleiben») zeigt der Monat für diese Betriebsart nur den Zähler; fehlt einem Innengerät der Zähler einer Betriebsart, fehlt
+sein Anteil dort. **Ab wann ein Zähler zählt:** ab dem ersten Tag, den er ganz deckt (N10 Regel 4 als Tagesregel des Lesers);
+ein Zähler, der den ganzen Zeitraum nach seiner Grenze «Keine» mit «Bisherige Werte bleiben» steht, gehört dort nicht in die
+Zeile (`kanal/wp_leser._betriebsart_in_regel_null`) — seine gedachte 0 der Regel-Null verdrängt nichts. **Abgeschlossene Monate**
+(G1): eine Zeile nur mit Zählern trägt keine gespeicherte Aufteilung (`aufteilung_gespeichert`); eedc trägt ihr den Split beim
+Lesen nach wie jeder Zeile ohne Zähler, nach derselben Regel (`ableitung_neben_zaehlern` → `modus_split_monat.
+nachtrag_neben_zaehlern`, Monats-Fakten und HA-Export); gespeicherte Werte ändern sich nicht. Dasselbe gilt seit N-846 (B4)
+für einen vergangenen Monat ohne Abschluss, dessen Kanal-Zeile nur Zähler trägt (`laden._falte_wp_kanal`, *Cockpit → Monat*
+über `modus_split_monat.zeilen_mit_split_der_stundenzeilen`) — der Monat zeigt wie seine Tage. Der Abschluss schreibt den Split
+auch neben Zählern (auf dem ganzen Strom), im gedeckten Monat für ein Gerät ohne abgeleiteten Kanal den Split seiner
+Stundenzeilen (`modus_split_schreiben._mit_stundenzeilen_ohne_kanal`, N-846 — er speichert, was der Monat vorher zeigte);
+die abgeleitete Heizwärme entsteht nur ohne Heizen-Zähler (`abgeleiteter_heizstrom_kwh`). Lüften und Entfeuchten gibt es nur mit Zähler.
 `WpFakten.modus_strom_warmwasser_kwh`, `.modus_strom_lueften_kwh` und `.modus_strom_entfeuchten_kwh` sind wie Heizen und Kühlen
 die Summe je Zeile über die Geräte (`imd_typ_beitrag` → `roh.py::_RohMonat._falte_wp`). Altmonate ohne das Warmwasser-Feld
 behalten den Anteil im Rest — eedc rechnet die Historie nicht nach.
@@ -2488,7 +2550,8 @@ behalten den Anteil im Rest — eedc rechnet die Historie nicht nach.
 > (Leistungspfad, `seite: "senke"` ⇒ `-abs(...)`), `TagesZusammenfassung.komponenten_kwh`
 > **positiv** (Zählerpfad). `waermepumpe_kwh_je_investition` liefert für beide Beträge — und ist
 > zugleich die Stelle, die `waermepumpe_1` von `waermepumpe_12` unterscheidet (die ID ist **kein**
-> Präfix) und Suffix-Keys (`…_heizen`) demselben Gerät zuschlägt.
+> Präfix) und Suffix-Keys (`…_heizen`) demselben Gerät zuschlägt. Ob die Leistung eine Stunde **trägt**, sagt die Art des
+> Schlüssels (`modus_split.leistung_traegt_stunde`, N-846) — der Helfer verwirft den Suffix und kann es nicht.
 >
 > **Eine Schreibweise je Schlüssel über die Tage (Fund-Päckchen F, F3, 23.11.2026).** Ein Tag ohne Zähler kann in
 > `TagesZusammenfassung.komponenten_kwh` den Wert der Live-Σ tragen (`aggregate_day`: «Live-Σ bleibt nur für Keys, die weder
@@ -2504,10 +2567,26 @@ behalten den Anteil im Rest — eedc rechnet die Historie nicht nach.
 > nur Leser, die je Tag den Betrag nehmen (`waermepumpe_kwh_je_investition`, «Ladung heute») oder keine Verbraucher-Schlüssel
 > summieren (`monats_aus_tagen`: PV/BKW), dazu die Invarianten des Schreibers (je Tag, Stunde gegen Tag).
 
-> **Normierung ist opportunistisch, die Invariante ist der Schutz.** Wo der Zählerpfad eine
-> Tagesmenge kennt, wird die Stundenform darauf normiert (Präzedenz v3.45.5). Er kennt sie nicht
-> immer — dann gilt die Roh-Summe. Was `Σ Teilmengen ≤ Gesamt` hält, ist die Regel im Schreibpfad:
-> **größer ⇒ gar nicht schreiben**, vorhandene Werte entfernen, Daten-Checker meldet die Monate.
+> **Die Leistung teilt nur auf, was sie trägt (N-846, Entscheide der Fachverantwortung Wärme/Klima 8.12.2026).** Wo der
+> Zählerpfad eine Tagesmenge kennt, ist sie der Bezug des Tages. Hochgezogen auf sie wird die Stundenform nur an einem Tag,
+> an dem die gespeicherte Leistung **jede** Stunde mit Betriebsart trägt (Präzedenz v3.45.5) — dort verteilt die Normierung
+> die gemessene Tagesmenge nach der gemessenen Form. Fehlt eine Stunde (kein Wert, oder nur die Leistung einer anderen
+> Betriebsart — «Leistung Kühlen» sagt nichts über eine Warmwasser-Stunde), wird nach unten normiert, nie nach oben; der
+> Strom, den die Teilmengen nicht erreichen, steht unter „nicht aufgeteilt“. Betriebsarten ohne eigenes Leistungsfeld (Aus,
+> Unbestimmt, Lüften, Entfeuchten) trägt nur «Leistung gesamt». Kennt der Zählerpfad keine Tagesmenge, gilt die Summe der
+> gezählten Stunden. **Zusicherung (HA-Nachvollziehbarkeit, E8):** jede Teilmenge ist an einem voll getragenen Tag
+> «Tagesstrom des Zählers, verteilt nach der gespeicherten Leistung je Stunde und Betriebsart», an jedem anderen Tag höchstens
+> «gespeicherte Leistung der Stunden dieser Betriebsart». Bis 4.3.6 normierte eedc jeden Tag auf die Tagesmenge — eine
+> einzige Warmwasser-Stunde mit 0,012 kWh trug dann den ganzen Tag (Melder 5.12.2026: 31,40 statt 3,39 kWh Warmwasser).
+> Stunden mit Betriebsart ohne gespeicherte Leistung nennt der Daten-Checker (`klima_modus_ohne_leistung`, «Sensor
+> zuordnen») — in den letzten 30 Tagen (`PRUEF_TAGE`) und nur an Tagen, deren Aufteilung die Sichten aus den Stundenzeilen nehmen: an einem WP-Kanal-Tag mit Zeilen im
+> abgeleiteten Kanal «Strom je Betriebsart» trägt der Kanal die Aufteilung (`kanal_stunden.wp_modus_der_kanal_tage`, dieselbe
+> Auswahl wie *Cockpit → Tag*, V-1), dort zählt die Leistung nicht. **U2-Folge:** ein Gerät mit getrennten Leistungen je
+> Betriebsart ohne «Leistung gesamt» zeigt den Strom der Stunden ohne Betrieb (Aus, Unbestimmt) unter „nicht aufgeteilt“, und
+> Heizen/Warmwasser werden an solchen Tagen nicht mehr hochgezogen (Beispiel: 12 h Aus, Zähler 14,0 ⇒ Heizen 11,67 → 10,00,
+> Warmwasser 2,33 → 2,00, nicht aufgeteilt 0 → 2,00) — kein Befund. Der Abschluss schreibt ohne Aufteilung nichts; eine
+> gespeicherte bleibt (E6). Was `Σ Teilmengen ≤ Gesamt` am Monat hält, ist die Regel im Schreibpfad: **größer ⇒ gar nicht schreiben**,
+> vorhandene Werte entfernen, Daten-Checker meldet die Monate.
 
 > **Der Bezug von „nicht aufgeteilt" ist nicht der Gesamtstrom.** Anlagenweit trägt `strom_kwh`
 > auch Wärmepumpen **ohne** Modus-Sensor; ihr Verbrauch erschiene sonst als unbeobachtete Zeit der
@@ -2726,12 +2805,15 @@ je Gerät, welche **Familie** gilt; addiert wird erst danach, Kap. 7/E1):
 Summanden-Familie (getrennte Strommessung, mindestens eine gepflegte Achse):
     heizen      = strom_heizen_kwh                     (gemessen)
     warmwasser  = strom_warmwasser_kwh                 (gemessen)
-    kuehlen/lueften/entfeuchten = die Betriebsart-Zähler, NUR wenn gemessen  (K4/W-16)
+    kuehlen/lueften/entfeuchten = die Betriebsart-Zähler, NUR wenn gemessen  (K4/W-16; je Betriebsart, N-845 —
+                                  eine abgeleitete Betriebsart daneben bleibt im Rest system)
     system      = wp_strom_aufteilung(...).nicht_aufgeteilt_kwh              (K5)
   ⇒ Σ Segmente = Menge des Geräts
 
 Teilmengen-Familie (sonst, wenn eine Betriebsart-Aufteilung vorliegt):
-    heizen … entfeuchten = modus_strom_zeile(...)      (gemessen ODER abgeleitet)
+    heizen … entfeuchten = modus_strom_zeile(...)      (je Betriebsart Zähler, sonst abgeleitet — N-845;
+                                                        Marke je Segment aus herkunft_je_betriebsart, Schnitt 2;
+                                                        über Perioden gefaltet: verschieden ⇒ beides)
     ohne_modus  = max(0; modus_bezug − Σ Teilmengen)                          (K5)
   ⇒ Σ Segmente = Bezugsmenge der Aufteilung
 
@@ -2829,8 +2911,12 @@ sieben Formeln).
 > | --- | --- | --- |
 > | **ohne** getrennte Strommessung | ja — `stromverbrauch_kwh` ist der Zählerstand des ganzen Geräts | ganz (**W-14**) |
 > | F5, ein **Gesamtzähler** ist zugeordnet bzw. gepflegt | ja — der Nenner **ist** der Gesamtzähler (K1), und der trägt den Kühlstrom wie in Zeile 1 | **ganz** |
-> | F5 ohne Gesamtzähler, **mit gemessenem** Betriebsart-Zähler | ja — die Menge addiert ihn zu den Achsen (**W-16**) | ganz (**W-16b**) |
+> | F5 ohne Gesamtzähler, **mit gemessenem** Betriebsart-Zähler | ja — die Menge addiert ihn zu den Achsen (**W-16**) | der **gemessene** Teil (**W-16b**) |
 > | F5 ohne Gesamtzähler, **abgeleiteter** Modus-Split | **nein** — der Split *verteilt* `strom_heizen_kwh + strom_warmwasser_kwh` | **0** |
+>
+> ⭐ **N-845 (F9):** in der Stufe «fein» wird nur der **gemessene** Teil von Kühlen · Lüften · Entfeuchten abgezogen
+> (`ModusStromZeile.funktionsfremd_gemessen_kwh`), sonst die ganze funktionsfremde Menge. Ohne Zähler ist das 0, mit lauter
+> Zählern die ganze Menge — für Geräte, die nur eins von beiden tragen, ändern sich Arbeitszahl und Community-Werte nicht.
 >
 > ⭐ **Es entscheidet, ob es einen Gesamtzähler gibt, nicht die Vollständigkeit der Achse** (WK-16d) — er ist dann die Menge
 > (K1), auch neben zwei gepflegten Achsen.
@@ -3979,9 +4065,19 @@ Monatsabschluss, Nachsende-Lauf).
 > `eedc_prognose_day_plus_1_kwh`. *(Ausgenommen: die Spalte „OpenMeteo" im Prognosen-Vergleich — sie ist der Rohwert.)*
 > Fehlt eine Korrektur, bleibt der Wetterdienst-Wert stehen und die Kopfzeile sagt es („Quelle: Open-Meteo (ohne Korrektur)").
 >
-> **Heute nachgeführt** (`KanonPrognose.heute_rollend_kwh`, Sensor `eedc_prognose_heute_rollend_kwh`) = **bereits erzeugt**
-> + **Rest heute**. Bereits erzeugt ist gemessen: Σ der PV-Stunden von heute über `kanal_stunden.stunden_der_tage` (an einem
-> Kanal-Tag die Mischzeilen, wie *Prognosen → Vergleich*) — es hängt an keiner Prognose und bleibt auch stehen, wenn der
+> **Heute nachgeführt** (`KanonPrognose.heute_rollend_kwh`, Sensor `eedc_prognose_heute_rollend_kwh`) = **bereits erzeugt
+> bis zur Messgrenze** + **f × Σ der Prognose-Slots nach der Messgrenze** (N-835, Entscheid Gernot 5.12.2026; Formel
+> `core/berechnungen/prognose_nachfuehrung.heute_nachgefuehrt_kwh`, Grenze `messgrenze_slot`):
+>
+>     heute (nachgeführt) = IST bis ist_bisher_bis_slot + f × Σ Slots[ist_bisher_bis_slot + 1 …]
+>
+> Die Grenze, nicht die Uhr: Home Assistant schreibt die Langzeitstunde erst nach ihrem Ende, eedc übernimmt sie im
+> Stundenlauf — die gemessene Summe reicht deshalb tagsüber eine bis zwei Stunden hinter die Uhr zurück. **Die Stunde(n)
+> zwischen Messgrenze und Uhr tragen die nachgeführte Prognose, nicht einen Messwert.** Bis v4.3.6 stand hier «bereits
+> erzeugt + Rest heute» (Rest ab der Uhr) — diese Stunden fielen heraus, und die Zahl lag tagsüber um ein bis zwei Stunden
+> Erzeugung zu niedrig (gemessen an einer Produktiv-Kopie 24.11. 13:00: 27,1 statt 43,6 kWh). Ohne Messung (noch keine
+> Stunde, `ist_bisher_bis_slot = None`) zählen alle Slots. Bereits erzeugt ist gemessen: Σ der PV-Stunden von heute über `kanal_stunden.stunden_der_tage` (an einem
+> Kanal-Tag die Mischzeilen, wie «Verbleibend» in *Auswertungen → Prognose*) — es hängt an keiner Prognose und bleibt auch stehen, wenn der
 > Wetterabruf ausfällt. **Raster (N-784):** `prognose_adapter.ist_profil` legt jede Zeile auf ihren **Backward-Slot**
 > (`slot_konvention.backward_slot_der_zeile`): eine Mischzeile (Beginn-Raster, Zeile h = [h, h+1)) auf Slot h + 1, ihre
 > Stunde 23 auf Slot 0 des Folgetags (aus dem Profil, im Tageswert); eine Bestandszeile bleibt. Damit ist die IST-Grenze
@@ -3990,7 +4086,7 @@ Monatsabschluss, Nachsende-Lauf).
 > Verbrauchsprofil-Bauer (`verbrauch_prognose_service`, `live_verbrauchsprofil_service._profil_from_db`) und das
 > Korrekturprofil (`lade_ist_wetter_stunden`).
 >
-> **Rest heute** = der **Modell-Rest** — Σ der korrigierten Slots nach der laufenden Stunde plus die laufende Stunde anteilig
+> **Rest heute** (bleibt an der Uhr) = der **Modell-Rest** — Σ der korrigierten Slots nach der laufenden Stunde plus die laufende Stunde anteilig
 > nach den verstrichenen Minuten (`prognose_kanon.rest_aus_slots`, #339, Backward-Slots; `KanonPrognose.rest_modell_kwh`) —
 > **× Nachführ-Faktor** aus dem gemessenen Vormittag (Phase `prognose_kanon._nachfuehrung`, Formeln in
 > `core/berechnungen/prognose_nachfuehrung.py`):
@@ -4013,7 +4109,11 @@ Monatsabschluss, Nachsende-Lauf).
 > (`eedc_abregelung_heute_kwh.rest_heute_kwh` — die Kappung `max(0, P − Grenze)` skaliert nicht linear mit einem Faktor), die
 > Abweichungs-Ampel (sie ist der Eingang, keine Ausgabe der Nachführung). Ohne Stundenprofil des Tages gibt es keinen Rest und keinen nachgeführten Wert
 > (`None`, auch bei teilweise ausgefallenem Fan-out). Der Tageswert `…_heute_kwh` folgt OpenMeteo, der nachgeführte dem
-> IST; *bereits erzeugt + Rest = nachgeführt* (#401).
+> IST. Seit N-835 gilt *bereits erzeugt + Rest = nachgeführt* (#401) nur, wenn die Messgrenze die Uhr erreicht hat;
+> dazwischen liegt die nachgeführte Prognose der noch nicht gemessenen Stunden. Dieselbe Grenze gilt für «heute
+> (nachgeführt)» der Live-Sicht mit Solcast/SFML als gewählter Quelle (`live_wetter_antwort._rest_der_quelle`, ohne Faktor)
+> und für «Verbleibend» in *Auswertungen → Prognose* (`routes/prognosen._tagesprojektion`: IST bis zur Grenze + Slots der
+> Quelle danach, ohne Faktor).
 >
 > **Fällt der Kanon aus** (kein OpenMeteo-Ergebnis, keine kWp, Zieltag jenseits des Abruf-Horizonts),
 > springt ein Ersatz-Weg ein — er **fächert ebenfalls je Orientierungsgruppe auf** (ADR-002/P1: kein
@@ -4134,7 +4234,7 @@ PrognosenVergleichResponse — gefüllt nur, wenn SFML die gewählte Quelle ist:
 #### Abweichungsberechnung (Prognose-Vergleich)
 
 SFML wird angezeigt, aber **nicht eingewertet**: keine Δ-Spalte neben dem Wert und kein Platz im Genauigkeits-Ranking
-(MAPE/MBE kennen OM, eedc, Solcast); im 7-Tage-Vergleich stehen heute und morgen, nichts Vergangenes (Probe
+(MAPE und Bias (MPE) kennen OM, eedc, Solcast); im 7-Tage-Vergleich stehen heute und morgen, nichts Vergangenes (Probe
 `PrognoseVergleichTeile.stundenvergleich.test.tsx`). Die Δ der übrigen Quellen: Absatz *Abweichung und Σ-Zeile* unten.
 
 ### 4.1c Prognose-Vergleich (Auswertungen → Prognose)
@@ -4187,7 +4287,7 @@ Die Tabelle „Stundenvergleich heute" annotiert jeden Prognosewert mit seiner A
 - **Die Σ-Zeile summiert über ein gemeinsames Fenster.** Obergrenze ist die letzte Stunde mit IST, höchstens `aktuelle_stunde` (Slot `aktuelle_stunde + 1` läuft noch, s. Backward-Konvention). Stunden **ohne** IST bleiben in allen vier Spalten außen vor — die vier Summen meinen damit paarweise dieselben Stunden.
 - **Ohne jedes IST** (Zukunftstag) zeigt die Σ-Zeile die volle Prognosesumme und **kein** Δ — ADR-002/P4: kein 0-%-Ergebnis auf einer nicht vorhandenen Referenz. Sind alle 24 Stunden gemessen, entfällt die `bis HH:00`-Kennzeichnung.
 
-Nicht zu verwechseln mit der **Tagesprognose** derselben Spalte (`openmeteo_heute_kwh` etc.) in der Kennzahl-Matrix — die bleibt der ganze Tag, ebenso `verbleibend_*` (= IST bisher + Σ Prognose-Slots der Reststunden).
+Nicht zu verwechseln mit der **Tagesprognose** derselben Spalte (`openmeteo_heute_kwh` etc.) in der Kennzahl-Matrix — die bleibt der ganze Tag, ebenso `verbleibend_*` (= IST bis zur Messgrenze + Σ Prognose-Slots danach, N-835).
 
 #### Lernfaktor (saisonale MOS-Kaskade, ab v3.16.15)
 
@@ -4275,7 +4375,7 @@ OpenMeteo roh»). Sichtbar: Live-Antwort `korrektur_status`, Genauigkeits-Antwor
 *Auswertungen → Prognose*, Block ④, nur wenn ausgesetzt), HA-Attribute `korrektur_ausgesetzt`,
 `korrektur_mae_30_prozent`, `roh_mae_30_prozent` am Sensor `eedc_prognose_heute_kwh`.
 
-#### Genauigkeits-Tracking: MAPE + MBE getrennt (v3.22.0, #151)
+#### Genauigkeits-Tracking: MAPE + Bias (MPE) getrennt (v3.22.0, #151)
 
 Über alle Tage mit gleichzeitig verfügbarer Prognose und IST werden zwei Kennzahlen pro Quelle (OM, eedc, Solcast) berechnet, auf **vorzeichenbehafteten relativen Fehlern**:
 
@@ -4283,13 +4383,13 @@ OpenMeteo roh»). Sichtbar: Live-Antwort `korrektur_status`, Genauigkeits-Antwor
 err_rel(tag) = (Prognose_kWh - IST_kWh) / IST_kWh
 
 MAPE = Ø |err_rel|    # Mean Absolute Percentage Error — Streuung
-MBE = Ø  err_rel      # Mean Bias Error — systematischer Bias
+MPE = Ø  err_rel      # Mean Percentage Error — systematischer Versatz (Bias)
 ```
 
 | Kennzahl | Aussage |
 |---|---|
 | **MAPE** | Wie weit liegen Prognose und IST im Schnitt auseinander, **unabhängig von der Richtung**? Maß für Streuung/Schwankungsbreite. |
-| **MBE** | Liegt die Quelle im Mittel **über** (positiv) oder **unter** (negativ) dem IST? Bias ist neutral gefärbt — Vorzeichen ist Information, keine Wertung. |
+| **Bias (MPE)** | Liegt die Quelle im Mittel **über** (positiv) oder **unter** (negativ) dem IST? Bias ist neutral gefärbt — Vorzeichen ist Information, keine Wertung. |
 
 **Welcher Prognosewert (N-782, 9.11.2026; «Mittag» seit Päckchen CC).** `Prognose_kWh` ist je Quelle der Stand eines
 festen **Zeitpunkts** (Query `zeitpunkt`, Standard `day_ahead`; Auswahl in
@@ -4297,7 +4397,7 @@ festen **Zeitpunkts** (Query `zeitpunkt`, Standard `day_ahead`; Auswahl in
 
 | Quelle | Day-Ahead (Σ des first-write-Stundenprofils) | Mittag (first-write 12:00–13:59) | Abend (eingefrorener Tageswert) |
 | --- | --- | --- | --- |
-| eedc | `pv_prognose_stundenprofil` — die angezeigte Kanon-Reihe | `pv_prognose_eedc_mittag_kwh` = `heute_rollend_kwh` (IST bisher + nachgeführter Rest) | `pv_prognose_eedc_final_kwh` (ab N-782, älter NULL) |
+| eedc | `pv_prognose_stundenprofil` — die angezeigte Kanon-Reihe | `pv_prognose_eedc_mittag_kwh` = `heute_rollend_kwh` (IST bis zur Messgrenze + nachgeführte Slots danach, N-835) | `pv_prognose_eedc_final_kwh` (ab N-782, älter NULL) |
 | OpenMeteo | `lern_soll_stundenprofil_kwh` — roh, **gekappt** | `pv_prognose_om_mittag_kwh` = `KanonTag.om_kwh` des Laufs — roh, **gekappt** | `pv_prognose_final_kwh`, Fallback `pv_prognose_kwh` — roh, **ungekappt** |
 | Solcast | `solcast_prognose_stundenprofil` | `solcast_mittag_kwh` (per Satellit nachgeführt) | `solcast_prognose_kwh` (letzter Schreiber, per Satellit nachgeführt) |
 | SFML (nur Wert, keine Kennzahl) | `sfml_prognose_stundenprofil` | `sfml_mittag_kwh` (nur die Live-Sicht schreibt) | `sfml_prognose_kwh` |
@@ -4306,13 +4406,16 @@ festen **Zeitpunkts** (Query `zeitpunkt`, Standard `day_ahead`; Auswahl in
 `MITTAG_AB_STUNDE`/`MITTAG_BIS_STUNDE`, je Spalte first-write): der Prefetch läuft alle 45 Minuten und schreibt also bis
 12:45, die Live-Sicht schreibt, wenn sie vorher geöffnet wird. Ein erster Lauf ab 14:00 (Ausfall über Mittag) schreibt nicht —
 der Tag bleibt «nicht erhoben» (N-800). Ein eedc-Stand ≤ 0 gilt wie beim Abendstand als nicht erhoben: er wird nicht
-geschrieben, und ein gespeicherter Wert ≤ 0 liest sich als `None` (`heute_rollend_kwh` ist ohne IST-Stunden nach
-Sonnenuntergang 0,0). Er
-vergleicht, was die Quellen um die Tagesmitte wissen — eedc das gemessene IST des Vormittags plus den nachgeführten Rest, Solcast
-seine Satelliten-Nachführung, OpenMeteo den Modelllauf. Rückwärts leer («nicht erhoben»).
+geschrieben, und ein gespeicherter Wert ≤ 0 liest sich als `None` (bis v4.3.6 war `heute_rollend_kwh` ohne IST-Stunden
+nach Sonnenuntergang 0,0; seit N-835 ist es ohne Messung die ganze Tagesprognose). Er
+vergleicht, was die Quellen um die Tagesmitte wissen — eedc das gemessene IST des Vormittags bis zur Messgrenze plus die
+nachgeführte Prognose der Stunden danach, Solcast
+seine Satelliten-Nachführung, OpenMeteo den Modelllauf. Rückwärts leer («nicht erhoben»). Die bis v4.3.6 gespeicherten
+eedc-Mittagsstände (alte Regel «IST + Rest ab der Uhr», zu niedrig) leert das Update einmalig (Daten-Migration
+`n835_eedc_mittag_zuruecksetzen`, `services/migrations/migrate_n835_eedc_mittag.py`); die übrigen Mittag-Spalten bleiben.
 
 Ohne aufgezeichneten Stand `None` („nicht erhoben"), kein Rückfall auf den anderen Zeitpunkt; ein Profil mit Σ ≤ 0 gilt
-als nicht erhoben (Nullreihe = keine Daten). Ausreißer-Markierung (#296) und MAPE/MBE/Asymmetrie rechnen mit den Werten
+als nicht erhoben (Nullreihe = keine Daten). Ausreißer-Markierung (#296) und MAPE/Bias/Asymmetrie rechnen mit den Werten
 des gewählten Zeitpunkts. Bis N-782 war eedc hier `OM-Endwert × heutiger Skalar-Lernfaktor`, rückwirkend für alle
 Tage. Die HA-Abweichungs-Ampel (`eedc_mae_prozent`) nimmt den eedc-Day-Ahead-Stand; ohne Day-Ahead-Profile keine Reihe
 und keine Schwelle (P4). Benannte Grenze: OpenMeteo wechselt mit dem Zeitpunkt zwischen gekappter und ungekappter
@@ -4333,7 +4436,7 @@ Prognose-Slot), und die Ampel verglich das IST mit dem SOLL bis eine Stunde vorh
 
 #### Asymmetrie-Diagnostik (v3.23.3, #151 Variante B)
 
-MAPE/MBE bleiben blind für Asymmetrie: eine Quelle, die in 50 % der Tage 30 % zu hoch und in 50 % der Tage 30 % zu niedrig liegt, hat MAPE = 30 % und MBE ≈ 0 % — sie sieht „im Mittel ausgewogen" aus, ist aber nicht mit einem einzigen Lernfaktor korrigierbar. Im Diagnostisch-Modus splittet das Backend die signed errors an 0:
+MAPE und Bias (MPE) bleiben blind für Asymmetrie: eine Quelle, die in 50 % der Tage 30 % zu hoch und in 50 % der Tage 30 % zu niedrig liegt, hat MAPE = 30 % und Bias ≈ 0 % — sie sieht „im Mittel ausgewogen" aus, ist aber nicht mit einem einzigen Lernfaktor korrigierbar. Im Diagnostisch-Modus splittet das Backend die signed errors an 0:
 
 ```
 darüber: nur Tage mit err_rel > 0
@@ -4433,7 +4536,7 @@ Bisherige_Erträge = Σ(Einspeisung * Vergütung / 100)         (PV)
 ```
 Je Wärmepumpe, die eine Heizung ersetzt (N-88: Energieträger „keiner" bringt nichts ein), je Monat:
     Wärme         = waerme_gesamt_kwh(waerme_kwh, Heizwärme, Warmwasser)      # D1, §3.5 (N-391/N-398/N-379)
-    Strom         = WP-Strom − Kühlstrom (modus_strom_zeile, gemessen vor abgeleitet)   # Kühlen ersetzt keine Heizung
+    Strom         = WP-Strom − Kühlstrom (modus_strom_zeile: Kühl-Zähler, sonst abgeleitet)   # Kühlen ersetzt keine Heizung
     Wärme ≤ 0             ⇒  der Monat zählt nicht — weder Stromkosten noch Zwölftel (N-670: Standby;
                              N-806: Strom und Wärme 0 bzw. nicht erfasst, wie die Gerätezeile 0 €)
     Strom ≤ 0 (vor dem Kühl-Abzug) ⇒  der Monat zählt nicht — Wärme ohne gemessenen Strom: keine Gerätezeile (H-2),
@@ -4461,7 +4564,7 @@ Je Wärmepumpe, die eine Heizung ersetzt (N-88: Energieträger „keiner" bringt
 >
 > **Rechenweg neben der Zahl:** Der Tooltip im Cockpit-Detailblock und im T-Konto zeigt den Rechenweg aus demselben Layer-Ergebnis — mit den anteiligen Zusatzkosten und dem herausgehaltenen Kühlstrom, wenn es sie gibt.
 >
-> **Kühlstrom (Entscheid E-B; B5/X-5):** Der Strom des Kühlbetriebs (`modus_strom_zeile`, gemessen vor abgeleitet) bleibt aus dem Vergleich — Kühlen ersetzt keine Heizung. Dieselbe Regel gilt in der Monatsformel (`berechne_wp_ersparnis`) und in dieser Jahresformel (Aussichten, ROI, HA-Jahresersparnis, Vorjahresvergleich im Cockpit).
+> **Kühlstrom (Entscheid E-B; B5/X-5):** Der Strom des Kühlbetriebs (`modus_strom_zeile`: Kühl-Zähler, sonst abgeleitet) bleibt aus dem Vergleich — Kühlen ersetzt keine Heizung. Dieselbe Regel gilt in der Monatsformel (`berechne_wp_ersparnis`) und in dieser Jahresformel (Aussichten, ROI, HA-Jahresersparnis, Vorjahresvergleich im Cockpit).
 
 #### E-Auto-Ersparnis (historisch, in Finanzen)
 
@@ -5124,7 +5227,7 @@ nach denselben Regeln wie die Tagessummen:
   | R-7 Tagesreset-Zähler | Kanal ja (Tag, Monat, Jahr); Live, Monatsabschluss-Vorschlag und Geräte-Tageswerte vor dem Kanal nein (benannte Grenze, S5-E4: Live ist nicht Teil der Bauform) — der Daten-Checker sagt es |
   | R-8 Komposition als Konfiguration | Weg 2 (W2-R1…R5) für Kanal-Zeiträume plus Checker-Hinweis „PV gesamt neben Balkonkraftwerk" (#428), seit S1/S2 |
   | R-10 Herkunft am Kanal | `kanal_quelle(familie, gueltig_ab, verworfen_ts)` seit S1, `teilung` seit 4.3.3 (Vermerk einer Teilung durch die Werkbank, Anfangsstand am Zeitpunkt); `source_provenance` je Zelle bleibt an der Stundenzeile |
-  | R-11 jeder Zeitraum gleich billig und gleich vollständig | *Cockpit → Monat*: ein vergangener Monat ohne Abschluss und ohne HA-Antwort nimmt die fünfte Quelle, wenn die Bilanz-Kanäle ihn voll decken (`kanal_monate`, dieselbe Wahl wie die Monats-Fakten; `aktueller_monat._summen_der_tagesebene`) — erledigt mit N-758; ohne volle Deckung bleibt er bis zum Abschluss leer (N-472), außer behaltene Werte eines Felds reichen in ihn (N5: dann die Tagesebene) oder seine Tage beginnen am Monatsersten (N6: dann die Summe der Tage für die Felder, die sie tragen) |
+  | R-11 jeder Zeitraum gleich billig und gleich vollständig | *Cockpit → Monat*: ein vergangener Monat ohne Abschluss und ohne HA-Antwort nimmt die fünfte Quelle, wenn die Bilanz-Kanäle ihn voll decken (`kanal_monate`, dieselbe Wahl wie die Monats-Fakten; `aktueller_monat._summen_der_tagesebene`) — erledigt mit N-758; ohne volle Deckung bleibt er bis zum Abschluss leer (N-472), außer behaltene Werte eines Felds reichen in ihn (N5: dann die Tagesebene) oder seine Tage beginnen am Monatsersten (N6: dann die Summe der Tage für die Felder, die sie tragen). ⚠ Leer bleibt dort nur der Strom: die **Aufteilung nach Betriebsart** einer Wärmepumpe trägt die Schicht aus den Stundenzeilen nach (`monats_fakten/laden._ergaenze_modus_split_ohne_abschluss`, F-52) — ein solcher Monat zeigt Heizen/Warmwasser neben einem Strom «—» (gemessen am Nachbau des Melders, November 2026, ohne HA-Antwort; mit HA-Antwort holt die Route den Strom aus der Langzeitstatistik — nicht gemessen) |
   | S5a (Teil 1, E-S5-1) eine Mengenquelle je Tag für die Stundenleser | gebaut: jede Kennzahl, die Stundenmengen braucht (Speicher-Potenzial, -Sizing, effektiver Ladepreis, Ladeblöcke, Verbrauchsprognose, Verbrauchs- und Korrekturprofil, Preis-Aggregator, Grundlast, Prognose-IST, Tagesvergleich), liest die Stunden über `kanal_stunden.stunden_der_tage` — an einem Kanal-Tag die Mischzeilen wie *Cockpit → Tag*, an einem Bestandstag die Stundenzeile; Tagesmengen der Tageszeile (PV-IST, Komponenten, Regelmarke) an Kanal-Tagen aus `kanal_tage`. Daten-Checker, HA-Export-Steuerung (S5a Teil 2) siehe nächste Zeile, der Schreiber (S5b) die übernächste. Laufzeit (E-S5-1c): abgeschlossene Kanal-Tage (Adapter-Zeilen und Tageswahl der Bilanz; auch die Tageswerte der Geräte-Gruppen Wärmepumpe, E-Mobilität und Sonstiges je Tag und Gruppe, Speicher `GERAETE`, E-S5-4) merkt eedc je Prozess (`services/kanal/merken.py`, invalidiert beim Schreiben der Kanäle und bei jeder Änderung an Anlage, Investition, Kanal oder Quelle) — Sichten über die ganze Historie (Speicher-Sizing, -Potenzial, -Dashboard, aktueller Monat, HA-Export) brauchen ab dem zweiten Aufruf je Prozess wieder etwa so lange wie vor S5a. Benannte Grenze: der **erste** Aufruf je Prozess (nach einem Neustart oder nach einem Schreiben, das die Tage verwirft) rechnet die Kanal-Tage neu; der Speicher hält je Prozess höchstens 3 000 Tage (im Vollzustand ≈ 92 MB); fragt eine Sicht mehr Tage ab, als der Speicher hält, verdrängt sie sich selbst und rechnet jeden Aufruf neu |
   | S5a (Teil 2, E-S5-2) Daten-Checker, HA-Export-Steuerung, Wärme-Sichten, Vormerkungen | gebaut: die Checker-Regeln auf Mengen (PV-Doppelerfassung, Σ PV-Tageswerte des Monats, Drift zu HA, Batterie-Vorzeichen, leere Tage trotz Zähler, E-Mob-Doppelzählung, Einspeisung über Erzeugung, Spitzen) lesen die Lesestelle (`pv_ist_je_tag`, `komponenten_der_tage`, `verworfen_der_tage`, `stunden_der_tage`) — an einem Kanal-Tag ist die eedc-Seite des Vergleichs der Spiegel selbst; «Nachtrag nach eingefrorenem Zähler» nimmt Kanal-Tage aus; neu INFO «n Tage ohne Kanal-Deckung» (Lesart 1 sichtbar, S5-E2 b). HA-Export E1/E2/E5 aus `stunden_der_tage`, Überschuss heute an Kanal-Tagen Σ der Mischzeilen (`tagesbilanz.bilanz_aus_stundenrows`), Zeitangaben am Raster der Zeile. Wärme-Verlauf Modus-Split/Betriebsart aus dem Kanal (W-3), Spannen-Stunden leer statt 0,0 (S5-R5). Wächter S5-R6 `test_tep_mengen_leser_waechter.py` (Empfänger-Regel). Benannt: die E-Mob-Schlüssel (`wallbox_<id>`/`eauto_<id>`) bleiben an jedem Tag die der Tageszeile (seit E-S5-3 aus dem Kanal) |
   | S5b (Teil 1, E-S5-3) der Schreiber lässt Mengen an Kanal-Tagen weg | gebaut: `aggregate_day` gibt die fertig gebauten Zeilen durch die **Mengen-Weiche** (`services/energie_profil/mengen_weiche.py`, EIN Kanal-Stundentag, Uhr der Lese-Schicht): an einem **Kanal-Tag** (Bilanz-Gruppe mit Wahl `kanal`) bleiben je Gruppe mit Wahl `kanal` die TEP-Mengen (`pv_kw` … `defizit_kw` der Bilanz, `waermepumpe_kw`, `wallbox_kw`), ihre `spannen`-Achsen, TZ `ueberschuss/defizit_kwh`, ihre `komponenten_kwh`-Schlüssel (Bilanz wie `mische_komponenten`, Wärmepumpe/Sonstiges die Ziel-Schlüssel ihrer Zähler, E-Mobilität der ganze Präfix `wallbox_*`/`eauto_*`) und ihre `verworfen`/`nachtrag`-Achsen leer (`None`; die Regelmarke `{}` bleibt). Bahnen und Kennzahlen bleiben; PR, §51-Menge und Heimladungs-Anteil an Kanal-Tagen aus den Kanal-Stunden (`kanal_stunden.performance_ratio_des_kanal_tags`, `einspeisung_neg_preis_der_kanal_stunden`, `ladeanteil_der_kanal_stunden`; der Archiv-Nachzug ruft die PR-Stelle). Herkunft `TZ_QUELLE_KANAL` (`auto:kanal_tag`, Gruppen im Eintrag), `tageszeile_ist_rueckwaerts` ⇒ `False`. Richtung beidseitig (die Wahl zum Schreibzeitpunkt). Lesestelle vervollständigt: `komponenten_der_tage` mischt an Kanal-Tagen alle Gruppen (Tagesliste, `tage-werte`, *Energieprofil → Monat*, Modus-Split-Bezug), `ueberschuss_defizit_der_tage` (Tagesliste, Monats-Rollup, HA-Export). Werkbank-Vorschau und -Rückmeldung nennen die leeren Gruppen. **Lesart-1-Monate mit Kanal-Tagen** (Rand der Kanal-Deckung, laufender Monat mit Wahl `bestand`): `monats_aus_tagen.lade_monats_summen_aus_tagen` faltet die Bestandstage aus den Zeilen und die Kanal-Tage aus der Lesestelle (`KanalTag`: Bilanz, PV/BKW-Schlüssel, Marken; Heimladungs-Anteile aus der Tageszeile) — Monat = Σ Tage wie *Cockpit → Tag* (Entscheid Master H-1 → B). In der einen Mischung `komponenten_der_tage` schlägt die Bilanz-Komposition die Sonstiges-Gruppe für jeden Schlüssel, den sie trägt (Sonstiges-Erzeuger hinter dem Anlagenzähler; Entscheid Gernot 19.10. H-2 → B). Benannt: ein vor 4.1.8 gespeicherter Monatsabschluss (Bestand) kann von Σ der Kanal-Tage abweichen (Naht S4-R-3c-Klasse); die Alt/Neu-Tabelle der Reaggregat-Vorschau nennt seit E-S5-4 an einem Kanal-Tag nur die Achsen der Bestandsgruppen |
@@ -5669,8 +5772,7 @@ am Tag des Beginns stundenweise gemischt. Ladezustand und Temperatur haben keine
    übernommen, wenn der Anwender die behaltenen Werte löscht (die Auskunft nennt es).
 6. Führt Home Assistant einen Teil der Statistik nicht mehr, behält eedc die gespeicherten Stunden (Auskunft ohne Knopf).
 7. Wechsel A → B → A: die Statistik von A gilt ab ihrem Beginn durchgehend und ersetzt die Zeit von B.
-8. Ein JSON-Export trägt die Zeile «Quelle gewechselt» nicht; nach einem Import gilt der zugeordnete Sensor für alle Zeit.
-9. Gelernte Prognose-Größen können sich an neu gebildeten Tagen ändern, auch vor einem Wechsel (Tage mit 0 gehen ins Lernen ein).
+8. Gelernte Prognose-Größen können sich an neu gebildeten Tagen ändern, auch vor einem Wechsel (Tage mit 0 gehen ins Lernen ein).
 
 **Beim Update** (`zuordnung_wechsel/einzug_update.py`, Start-Migration in `core/database.py`, ohne Home Assistant angelegt):
 ein Lauf je Feld, dessen wirksame Quelle ein Sensor aus Home Assistant ist und dessen Kanal eine andere Quelle trägt (anderer
@@ -5768,10 +5870,12 @@ Wer die Auswahl je Tag merkt (`kanal/stunden_leser`), merkt die Menge mit (`feld
   (`snapshot/aggregator.get_wp_strom_stufe_je_investition(…, tag=…)`, `get_wp_strom_stufe_je_tag`; Klasse N-462). Prüfwelt
   Gesamtzähler (1,0 kWh/h) ab 31.10. 04:00 neben Heizen 0,5 + Warmwasser 0,3: 30.10. 19,2 · 31.10. 19,2 · 01.11. 24,0 (bis 4.3.2:
   «—» · 20,0 · 24,0); *Cockpit → Tag* und die Tagesliste der API (`/energie-profil/{id}/tage`) zeigen vor dem Beginn dieselbe Zahl.
-- **Betriebsart-Zähler** (`kanal/modus_strom.betriebsart_leer_bis`): der abgeleitete Strom je Betriebsart wird geschrieben und
-  gelesen bis zum Ende des letzten Tags, an dem die gemessenen Betriebsart-Zähler leer sind; an einem solchen Tag misst der
-  Zähler nicht (`snapshot/aggregator.get_betriebsart_strom_tageswerte`). Prüfwelt (Mitschrift «Heizen», Strom 0,8 kWh/h, Zähler
-  ab 01.11. 04:00): 29.–31.10. und 01.11. je 19,2 (bis 4.3.2: «—» und 16,0).
+- **Betriebsart-Zähler:** seit N-845 (7.12.2026) schreibt eedc den abgeleiteten Strom je Betriebsart für jedes Gerät mit
+  Mitschrift und Stromzähler, auch neben Betriebsart-Zählern (`kanal/modus_strom.abzuleitende_geraete`; bis 4.3.6 nur bis zum
+  Ende des letzten Tags, an dem die gemessenen Zähler leer waren, `betriebsart_leer_bis`, entfallen). Die Tagesregel bleibt beim
+  Leser: am Tag des Beginns misst der Zähler nicht (`snapshot/aggregator.get_betriebsart_strom_tageswerte`), dort zeigt die
+  Betriebsart die Ableitung. Prüfwelt (Mitschrift «Heizen», Strom 0,8 kWh/h, Zähler ab 01.11. 04:00): 29.–31.10. und 01.11. je
+  19,2 (bis 4.3.2: «—» und 16,0).
 - **Leistungspfad** (Regel 6, Nachtrag N11/N12; `live_sensor_config.emob_auto_verdraengt` über `verdraengte_autos`, dieselbe
   Stelle für *Live → Tagesverlauf*, die Langzeitstatistik (`lts_tagesverlauf._emob_quelle_mit_werten`) und die Tag-Ansicht
   (`energie_profil/tag._emob_ladung_leistung`)): entschieden wird an den Werten der Leistungsreihen des Tags, nicht am Beginn eines
@@ -6828,7 +6932,7 @@ zwei Stellen, 0 ⇒ leer; sonst die Tageszeile).
 | Autarkie zu hoch/niedrig | Falsche Einspeisung/Netzbezug-Werte | `Monatsdaten` prüfen - sind die Zählerwerte plausibel? |
 | EV-Quote > 100% | Speicher-Entladung > PV-Erzeugung | `InvestitionMonatsdaten` für Speicher prüfen |
 | Netto-Ertrag = 0 | Kein Tarif angelegt | `Strompreis`-Tabelle prüfen |
-| WP-Ersparnis fehlt oder 0 | Monat mit Strom, aber ohne Wärme (Standby-Zeile 0 €, N-670) · alter Energieträger „keiner" (N-88) · Gaspreis | Wärme- und Stromwerte der WP prüfen; Gaspreis = Monatswert `Monatsdaten.gaspreis_cent_kwh` vor `alter_preis_cent_kwh` der WP vor Vorgabe `GASPREIS_DEFAULT_CENT` (12 ct), §4.4 |
+| WP-Ersparnis fehlt oder 0 | Monat mit Strom, aber ohne Wärme (Standby-Zeile 0 €, N-670) · Energieträger der Vergleichsheizung „Kein Vergleich" (N-88) · Gaspreis | Wärme- und Stromwerte der WP prüfen; Gaspreis = Monatswert `Monatsdaten.gaspreis_cent_kwh` vor `alter_preis_cent_kwh` der WP vor Vorgabe `GASPREIS_DEFAULT_CENT` (12 ct), §4.4 |
 | ROI weicht ab (Cockpit vs. Auswertungen → ROI) | Verschiedene Kennzahlen | Rendite (`/cockpit/uebersicht`, Jahresbericht-PDF) = kumulierte Ersparnis ÷ relevante Kosten; ROI p.a. (Auswertungen → ROI) = Jahres-Einsparung ÷ relevante Kosten (Tabelle §3.6) |
 | SOLL überhöht | Teil-Jahr ohne faire Vergleichsbasis | `months_with_data` prüfen (PV-Strings: SOLL nur über Monate mit IST) |
 | PV-Erzeugung = 0 | Legacy-Feld statt InvestitionMonatsdaten | Prüfen ob PV-Module als Investitionen angelegt sind |

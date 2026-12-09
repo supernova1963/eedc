@@ -138,6 +138,8 @@ from backend.api.routes.aktueller_monat.quellen_leser import (  # RF-12 (`_colle
     _wp_aus_kanaelen,
     _wp_gemessene_null_aus_fakt,
     _wp_sicht,
+    _GRUND_FELDER,
+    zugeordnete_grundfelder,
 )
 
 # =============================================================================
@@ -907,6 +909,7 @@ async def _berechne_monat(
     wp_modus_bezug = _out["wp_modus_bezug"]
     wp_modus_entfeuchten = _out["wp_modus_entfeuchten"]
     wp_modus_gemessen = _out["wp_modus_gemessen"]
+    wp_modus_herkunft = _out["wp_modus_herkunft"]
     wp_modus_heizen = _out["wp_modus_heizen"]
     wp_modus_kuehlen = _out["wp_modus_kuehlen"]
     wp_modus_lueften = _out["wp_modus_lueften"]
@@ -969,7 +972,8 @@ async def _berechne_monat(
     _out = _uebersicht_des_monats(
         saved=saved, connector=connector, mqtt_energy=mqtt_energy, ha_stats=ha_stats, tagesebene=tagesebene,
         ist_aktueller_monat=ist_aktueller_monat, resolved=resolved, get_val=get_val, investitionen=investitionen,
-        jahr=jahr, monat=monat,
+        jahr=jahr, monat=monat,  # N-838: die Zuordnung je Feld nur, wo ein Grund-Feld leer ist (eine Abfrage)
+        zugeordnet=await zugeordnete_grundfelder(db, anlage) if any(get_val(f) is None for f in _GRUND_FELDER) else frozenset(),
     )
     quellen = _out["quellen"]
     datenlage_gruende = _out["datenlage_gruende"]
@@ -991,6 +995,7 @@ async def _berechne_monat(
     emob_ersparnis_berechnung = _out.get("emob_ersparnis_berechnung")
     emob_ersparnis = _out["emob_ersparnis"]
     spez_ertrag = _out["spez_ertrag"]
+    spez_ertrag_nenner_kwp = _out["spez_ertrag_nenner_kwp"]
     # ── Ergebnis-Leiter (Paket „Ergebnisgrößen", 03.10.2026): Netto-Ertrag, Ergebnis, Herleitung aus dem Layer ──
     # HA-Bauform E4e (N-633): ohne Monats-Fakt die dienstlichen Ladekosten wie die Fakten — Mengen der Entscheidung oben,
     # Tarif und Bewertung der Schicht.
@@ -1038,6 +1043,7 @@ async def _berechne_monat(
         autarkie_prozent=autarkie,
         eigenverbrauch_quote_prozent=ev_quote,
         spez_ertrag=round(spez_ertrag, 1) if spez_ertrag is not None else None,
+        spez_ertrag_nenner_kwp=round(spez_ertrag_nenner_kwp, 3) if spez_ertrag_nenner_kwp > 0 else None,
         # Komponenten — Speicher
         speicher_ladung_kwh=speicher_ladung,
         speicher_entladung_kwh=speicher_entladung,
@@ -1116,6 +1122,7 @@ async def _berechne_monat(
         wp_modus_abdeckung_h=wp_modus_abdeckung,
         wp_modus_strom_bezug_kwh=wp_modus_bezug,
         wp_modus_gemessen=wp_modus_gemessen,
+        wp_modus_herkunft=wp_modus_herkunft,
         wp_starts_max_tag=wp_starts_max_tag,
         wp_starts_summe_monat=wp_starts_summe_monat,
         wp_betriebsstunden_max_tag=wp_betriebsstunden_max_tag,
@@ -1457,7 +1464,7 @@ async def _quellen_des_monats(
 
 def _uebersicht_des_monats(
     *, saved, connector, mqtt_energy, ha_stats, tagesebene, ist_aktueller_monat: bool, resolved, get_val,
-    investitionen: list[Investition], jahr: int, monat: int,
+    investitionen: list[Investition], jahr: int, monat: int, zugeordnet: frozenset = frozenset(),
 ) -> dict:
     """RF-12 — die Begleitangaben der Antwort: welche Quelle geliefert hat, der Grund statt Leere (N-472), die Herkunft
     je Feld und die aktiven Geräte je Typ. Rechnet keine Größe."""
@@ -1476,17 +1483,13 @@ def _uebersicht_des_monats(
 
     # ── Grund statt Leere (N-472) ──
     # Die Regel und der Wortlaut stehen in `core/monatswert_grund.py`; hier wird
-    # nur die eine Frage beantwortet, die diese Route beantworten kann: Hat für
-    # diesen Monat überhaupt irgendeine Quelle irgendetwas geliefert?
-    _grund = monatswert_grund_text(monatswert_grund(bool(resolved)))
-    datenlage_gruende: dict[str, str] = (
-        {
-            feld: _grund
-            for feld in ("pv_erzeugung_kwh", "einspeisung_kwh", "netzbezug_kwh")
-            if get_val(feld) is None
-        }
-        if _grund else {}
-    )
+    # nur die Fragen beantwortet, die diese Route beantworten kann: Hat für
+    # diesen Monat überhaupt irgendeine Quelle irgendetwas geliefert — und (N-838)
+    # ist dem Zähler dieses Felds eine Quelle zugeordnet (``zugeordnet``)?
+    datenlage_gruende: dict[str, str] = {
+        feld: g for feld in _GRUND_FELDER if get_val(feld) is None
+        and (g := monatswert_grund_text(monatswert_grund(bool(resolved), feld in zugeordnet, ist_aktueller_monat)))
+    }
 
     # ── Feld-Quellen extrahieren ──
     feld_quellen = {
