@@ -82,11 +82,13 @@ class _PrognoseZahlen:
     #: N-835: die Messgrenze des Kanons (``ist_bisher_bis_slot``) — ab ihr, nicht ab der Uhr, rechnet «heute
     #: (nachgeführt)» einer fremden Quelle die Slots.
     ist_bis_slot: Optional[int] = None
+    #: «App: Prognose-Seiten» C3 (K3-5): der Kanon-Tag von morgen — sein Modell-Tageswert ist ``V`` der Spanne für morgen.
+    kanon_morgen: object = None
 
 
 @dataclass
 class _QuellenStand:
-    """Was SFML und Solcast geliefert haben — **in place** gefüllt.
+    """Was SFML, Solcast und NoxCast geliefert haben — **in place** gefüllt.
 
     Die Phasen schreiben Feld für Feld hinein, wie vorher die lokalen
     Variablen; bricht ein Abruf mittendrin ab, bleibt stehen, was bis dahin
@@ -111,6 +113,18 @@ class _QuellenStand:
     # Folgetage auf eedc zurück, weil Solcast hier nur HEUTE stündlich
     # liefert. Gleiche Klasse wie `sfml_uebermorgen` oben.
     solcast_tage_voraus: Optional[list] = None
+    # NoxCast (C3 K3-1), nur bei Wahl: die Werte seiner Sensoren, nichts nachgerechnet — Tagesprognose heute («Prognose
+    # heute», um 06:00 festgeschrieben), nachgeführter Wert («Erwartung heute»), Rest heute, morgen, übermorgen.
+    noxcast_kwh: Optional[float] = None
+    noxcast_erwartung: Optional[float] = None
+    noxcast_rest: Optional[float] = None
+    noxcast_morgen: Optional[float] = None
+    noxcast_uebermorgen: Optional[float] = None
+    #: C3 K3-5: die Spanne, wie NoxCast sie nennt (``p10``/``p90`` an «Erwartung heute» und «Prognose morgen», K3-1).
+    noxcast_p10_heute: Optional[float] = None
+    noxcast_p90_heute: Optional[float] = None
+    noxcast_p10_morgen: Optional[float] = None
+    noxcast_p90_morgen: Optional[float] = None
 
 
 @dataclass
@@ -290,6 +304,7 @@ async def _kanon_zahlen(db, anlage, profil: list[dict], pv_prognose: Optional[fl
         rest_modell=getattr(kanon, "rest_modell_kwh", None) if kanon is not None else None,
         soll_bisher=getattr(kanon, "soll_bisher_kwh", None) if kanon is not None else None,
         ist_bis_slot=getattr(kanon, "ist_bisher_bis_slot", None) if kanon is not None else None,
+        kanon_morgen=kanon.tage[1] if (kanon and len(kanon.tage) > 1) else None,
     )
 
 
@@ -422,27 +437,63 @@ async def _sfml_quelle(pq, profil: list[dict], stand: _QuellenStand) -> None:  #
 
 
 def _sfml_stundenprofile(sfml_disc, stand: _QuellenStand) -> None:
-    from backend.services.prognose_adapter import (
-        sfml_stundenprofil_aus_hours,
-        sfml_stundenprofile_aus_forecast,
-    )
+    from backend.services.prognose_adapter import sfml_profil_heute
     # Echtes SFML-Stundenprofil bevorzugen (evcc `forecast`,
     # 3 Tage stündlich, Wh). Fallback: `prognose_heute.hours`
     # (24 h, kWh). KEINE GTI-Schmier mehr, solange ein echtes
     # Stundenprofil vorliegt — Einzelquellen-Treue (#110 „A").
-    heute_d = date.today()
-    forecast_attr = sfml_disc.attribut("stundenprofil")
-    if forecast_attr:
-        tage = sfml_stundenprofile_aus_forecast(forecast_attr, heute_d)
-        if tage and any(v for v in tage[0]):
-            stand.sfml_stundenprofil_heute = tage[0]
+    # Die Folge steht EINMAL im Adapter (C2 K2-3 Nr. 7; die Mitschrift ruft sie mit ihrem Stand-Tag).
+    profil, tage = sfml_profil_heute(
+        sfml_disc.attribut("stundenprofil"), sfml_disc.attribut("heute_kwh"), date.today(),
+    )
+    if profil is not None:
+        stand.sfml_stundenprofil_heute = profil
+    if tage is not None:
+        stand.quelle_tagesprofile = tage
+
+
+# ── Gewählte Quelle: NoxCast (C3 K3-1) ───────────────────────────────────────
+
+
+async def _noxcast_quelle(pq, stand: _QuellenStand) -> None:
+    """NoxCast-Werte nach ``stand`` — nur bei NoxCast als Quelle, wie SFML über die Erkennung (C2 K2-3).
+
+    Erkennt eedc NoxCast nicht (fehlt, mehrere Systeme, ``schema_version`` ≠ 1 …), bleibt ``stand`` leer und
+    ``_pq_nach_abruf`` fällt mit Hinweis auf eedc zurück. Die Tagesprofile (``quelle_tagesprofile``) kommen aus dem
+    Attribut ``hourly`` der Tages-Sensoren (``prognose_adapter.noxcast_tagesprofile``)."""
+    if not pq.ist_noxcast:
+        return
+    try:
+        from backend.services.prognose_adapter import noxcast_tagesprofile
+        from backend.services.prognose_discovery import discover_prognose_sensoren
+        disc = await discover_prognose_sensoren("noxcast")
+        if not disc.gefunden:
+            return
+        stand.noxcast_kwh = disc.wert("heute_kwh")
+        stand.noxcast_erwartung = disc.wert("heute_erwartung_kwh")
+        stand.noxcast_rest = disc.wert("heute_rest_kwh")
+        stand.noxcast_morgen = disc.wert("morgen_kwh")
+        stand.noxcast_uebermorgen = disc.wert("uebermorgen_kwh")
+        stand.noxcast_p10_heute, stand.noxcast_p90_heute = _noxcast_p10_p90(disc, "heute_erwartung_kwh")
+        stand.noxcast_p10_morgen, stand.noxcast_p90_morgen = _noxcast_p10_p90(disc, "morgen_kwh")
+        tage = noxcast_tagesprofile(disc, date.today())
+        if tage is not None:
             stand.quelle_tagesprofile = tage
-    if stand.sfml_stundenprofil_heute is None:
-        hours_attr = sfml_disc.attribut("heute_kwh")
-        if hours_attr:
-            kandidat = sfml_stundenprofil_aus_hours(hours_attr)
-            if any(v for v in kandidat):
-                stand.sfml_stundenprofil_heute = kandidat
+    except Exception as e:
+        logger.debug(f"NoxCast-Discovery fehlgeschlagen: {e}")
+
+
+def _noxcast_p10_p90(disc, rolle: str) -> tuple[Optional[float], Optional[float]]:
+    """Die Attribute ``p10``/``p90`` (kWh des Tages) eines NoxCast-Sensors — gelesen, nicht gerechnet; unlesbar ⇒ ``None``."""
+    sensor = disc.sensoren.get(rolle)
+    attrs = (getattr(sensor, "attribute", None) or {}) if sensor is not None else {}
+    werte = []
+    for name in ("p10", "p90"):
+        try:
+            werte.append(float(attrs[name]) if attrs.get(name) is not None else None)
+        except (TypeError, ValueError):
+            werte.append(None)
+    return werte[0], werte[1]
 
 
 def _quelle_ins_profil(profil: list[dict], pq, stand: _QuellenStand) -> None:
@@ -458,7 +509,7 @@ def _quelle_ins_profil(profil: list[dict], pq, stand: _QuellenStand) -> None:
         return
     if pq.ist_sfml:
         heute = stand.sfml_stundenprofil_heute
-    elif pq.ist_solcast and stand.quelle_tagesprofile:
+    elif (pq.ist_solcast or pq.ist_noxcast) and stand.quelle_tagesprofile:
         heute = stand.quelle_tagesprofile[0]
     else:
         return
@@ -490,9 +541,9 @@ def _sfml_gti_schmier(profil: list[dict], stand: _QuellenStand) -> None:
 
 
 def _pq_nach_abruf(pq, stand: _QuellenStand):
-    """Die effektive Quelle nach den Abrufen von SFML und Solcast.
+    """Die effektive Quelle nach den Abrufen von SFML, Solcast und NoxCast.
 
-    Eine Regel für beide Fremdquellen (HANDBUCH_PROGNOSEN §2.3/§2.5, Konzept
+    Eine Regel für alle Fremdquellen (HANDBUCH_PROGNOSEN §2.3/§2.5, Konzept
     Prognosequellen-Wahl „Fallback bei Sensor-unavailable"): liefert die
     gewählte Quelle für heute keinen Tageswert, gilt die eedc-Prognose — mit
     Hinweis, und die Überschrift folgt ihr. N-696: bis 11.10.2026 gab es den
@@ -503,6 +554,8 @@ def _pq_nach_abruf(pq, stand: _QuellenStand):
         name = "SFML"
     elif pq.ist_solcast and stand.solcast_kwh is None:
         name = "Solcast"
+    elif pq.ist_noxcast and stand.noxcast_kwh is None:
+        name = "NoxCast"
     else:
         return pq
     from backend.services.prognose_router import PrognoseQuelleResult
@@ -557,6 +610,8 @@ def _pv_prognose_aktiv(pq, pv_prognose: Optional[float], stand: _QuellenStand) -
         pv_prognose_aktiv = stand.solcast_kwh
     elif pq.ist_sfml and stand.sfml_kwh is not None:
         pv_prognose_aktiv = stand.sfml_kwh
+    elif pq.ist_noxcast and stand.noxcast_kwh is not None:
+        pv_prognose_aktiv = stand.noxcast_kwh
     return pv_prognose_aktiv
 
 
@@ -584,6 +639,15 @@ def _rest_der_quelle(pq, stand: _QuellenStand, zahlen: _PrognoseZahlen, now) -> 
     # mit SEINER Formel (`rest_aus_slots`, #339) auf FREMDEN Slots.
     quelle_tagesprofile = stand.quelle_tagesprofile
     quelle_hat_profil = bool(quelle_tagesprofile and quelle_tagesprofile[0])
+    if not pq.ist_eedc and stand.noxcast_kwh is not None:
+        # C3 K3-1: NoxCast führt Rest und nachgeführten Wert selbst («Erwartung Rest heute», «Erwartung heute») — gelesen,
+        # nicht aus seinen Slots nachgerechnet; gerundet wie die übrigen Quellen in diesen Feldern. Die Marke sagt nur,
+        # ob die Kurve seiner Reihe folgt. Der Stand trägt NoxCast-Werte nur bei gewählter Quelle (``_noxcast_quelle``);
+        # ohne Tageswert ist die Quelle nach ``_pq_nach_abruf`` eedc — die Bedingung ist also «NoxCast ist die Quelle».
+        zahlen.nachfuehr_faktor = zahlen.rest_modell = zahlen.soll_bisher = None
+        zahlen.rest = _gerundet(stand.noxcast_rest)
+        zahlen.rollend = _gerundet(stand.noxcast_erwartung)
+        return quelle_hat_profil
     if not pq.ist_eedc:
         # Päckchen CC: die Nachführung gilt dem eedc-Rest — folgt der Rest einer anderen Quelle, steht kein Faktor da.
         zahlen.nachfuehr_faktor = zahlen.rest_modell = zahlen.soll_bisher = None
@@ -606,12 +670,18 @@ def _rest_der_quelle(pq, stand: _QuellenStand, zahlen: _PrognoseZahlen, now) -> 
     return quelle_hat_profil and not pq.ist_eedc
 
 
+def _gerundet(kwh: Optional[float]) -> Optional[float]:
+    return round(kwh, 1) if kwh is not None else None
+
+
 def _quelle_tageswert(
     i: int, tag_datum: date, pq, pv_prognose_aktiv: Optional[float],
     sfml_tomorrow: Optional[float], sfml_uebermorgen: Optional[float],
-    solcast_tage_voraus: Optional[list],
+    solcast_tage_voraus: Optional[list], noxcast_folgetage: tuple = (None, None),
 ) -> Optional[float]:
-    """Der Tageswert der gewählten Quelle für Tag ``i`` — ``None``, wenn sie keinen liefert."""
+    """Der Tageswert der gewählten Quelle für Tag ``i`` — ``None``, wenn sie keinen liefert.
+
+    ``noxcast_folgetage``: «Prognose morgen», «Prognose übermorgen» (C3 K3-1)."""
     kwh = None
     if i == 0:
         kwh = pv_prognose_aktiv
@@ -627,6 +697,8 @@ def _quelle_tageswert(
              if t.get("datum") == tag_str),
             None,
         )
+    elif pq.ist_noxcast:
+        kwh = noxcast_folgetage[i - 1]
     return kwh
 
 
@@ -648,6 +720,7 @@ def _prognose_quelle_tage(
             kwh = _quelle_tageswert(
                 i, tag_datum, pq, pv_prognose_aktiv,
                 stand.sfml_tomorrow, stand.sfml_uebermorgen, stand.solcast_tage_voraus,
+                noxcast_folgetage=(stand.noxcast_morgen, stand.noxcast_uebermorgen),
             )
             if kwh is None and slots:
                 kwh = round(sum(slots), 1)
@@ -755,6 +828,42 @@ def _mittag_werte(kanon_heute, kanon_rollend: Optional[float], stand: _QuellenSt
         "solcast_mittag_kwh": stand.solcast_kwh,
         "sfml_mittag_kwh": stand.sfml_kwh,
     }
+
+
+# ── Spanne und Lage-Satz («App: Prognose-Seiten» C3, K3-5/K3-7) ─────────────
+
+
+def _spanne_fremd(pq, stand: _QuellenStand, morgen: date) -> tuple[Optional[dict], Optional[dict]]:
+    """Die Spanne der fremden Seiten-Quelle für heute und morgen, wie sie sie liefert (``services/prognose_spanne_lage.py``)."""
+    from backend.services.prognose_spanne_lage import spanne_der_quelle
+
+    if pq.ist_solcast:
+        m = next((t for t in (stand.solcast_tage_voraus or []) if str(t.get("datum")) == morgen.isoformat()), {})
+        return (spanne_der_quelle("solcast", stand.solcast_p10, stand.solcast_p90),
+                spanne_der_quelle("solcast", m.get("p10"), m.get("p90")))
+    if pq.ist_noxcast:
+        return (spanne_der_quelle("noxcast", stand.noxcast_p10_heute, stand.noxcast_p90_heute),
+                spanne_der_quelle("noxcast", stand.noxcast_p10_morgen, stand.noxcast_p90_morgen))
+    return None, None    # SFML liefert keine Spanne
+
+
+async def _spanne_und_lage(db, anlage, pq, zahlen: _PrognoseZahlen, stand: _QuellenStand) -> dict:
+    """Die neuen Felder ``spanne_heute``, ``spanne_morgen`` und ``lage_satz`` der Seiten-Quelle (nach dem Rückfall) — sie
+    stehen neben den alten Feldern und ändern keines; ein Fehler kostet nur sie."""
+    from backend.services.prognose_spanne_lage import eedc_spanne_heute, eedc_spanne_morgen, lage_heute
+
+    heute = date.today()
+    try:
+        if pq.ist_eedc:
+            sp_heute = await eedc_spanne_heute(db, anlage.id, heute, zahlen.kanon_heute)
+            sp_morgen = await eedc_spanne_morgen(db, anlage.id, heute, zahlen.kanon_morgen)
+        else:
+            sp_heute, sp_morgen = _spanne_fremd(pq, stand, heute + timedelta(days=1))
+        lage = await lage_heute(db, anlage.id, pq.quelle, heute, zahlen.ist_bisher, zahlen.ist_bis_slot)
+    except Exception as e:  # die Live-Sicht darf an den neuen Feldern nicht sterben
+        logger.warning(f"Spanne/Lage-Satz fehlgeschlagen (Anlage {anlage.id}): {type(e).__name__}: {e}")
+        return {"spanne_heute": None, "spanne_morgen": None, "lage_satz": None}
+    return {"spanne_heute": sp_heute, "spanne_morgen": sp_morgen, "lage_satz": lage}
 
 
 # ── Antwort ──────────────────────────────────────────────────────────────────

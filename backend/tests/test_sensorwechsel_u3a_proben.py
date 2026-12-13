@@ -1,8 +1,8 @@
 """Sensorwechsel U3 Lauf a «Auskunft» (Rechenweg ``opus-berichte/SENSORWECHSEL-U3-RECHENWEG-2026-11-19.md`` G2, G3; Bauplan
 Nr. 150) — Proben mit Sprengsatz.
 
-* **G2** ``monatswert_ueberholt``: nur an berührten Monaten, gespeichert, voller Wert aus dem Kanal, Abweichung ≥ 1 kWh, nicht
-  bei «gespeicherten behalten».
+* **G2** ``monatswert_ueberholt``: nur an berührten Monaten, gespeichert, voller Wert aus dem Kanal, Abweichung ≥ 1 kWh; seit
+  11.12.2026 auch bei «gespeicherten behalten» (Entscheid Gernot «Bereinigen»).
 * **G3** ``SATZ_TAG_FEST`` nur mit Tag und Wert, wenn die Tageszeile den Schlüssel trägt.
 
 Die Proben zu G1 (``zaehler_zeit_verworfen``), G8 (Rest fremder Stände, Lage «Rest» am Versatz-Befund) und zum Anlass «Korrektur»
@@ -140,12 +140,53 @@ async def test_g2_rundung_unter_einer_kwh_ist_keine_zeile(db, monkeypatch, spren
     assert len(erg) == (1 if sprengsatz else 0)
 
 
-@pytest.mark.parametrize("fall", ["ohne_grund", "behalten", "nicht_voll"])
+@pytest.mark.parametrize("fall", ["ohne_grund", "nicht_voll"])
 async def test_g2_keine_zeile(db, fall):
-    """Ein Wechsel ohne Grund berührt nichts; «gespeicherten behalten» mit genau diesem Wert; ohne volle Deckung des Monats."""
-    kw = {"ohne_grund": {"grund": None}, "behalten": {"behalten": {"sensor": 360.0, "wert": 365.0}},
-          "nicht_voll": {"bis_tage": 20}}[fall]
+    """Ein Wechsel ohne Grund berührt nichts; ohne volle Deckung des Monats."""
+    kw = {"ohne_grund": {"grund": None}, "nicht_voll": {"bis_tage": 20}}[fall]
     assert await _ueberholt(db, await _g2_saat(db, gespeichert=365.0, **kw)) == []
+
+
+async def test_g2_behalten_laesst_die_warnung_stehen(db):
+    """Entscheid Gernot 11.12.2026 «Bereinigen»: «gespeicherten behalten» im Formular (``geprueft_gegen`` mit genau diesem Wert)
+    wirkt im Daten-Checker nicht — der Monat steht weiter als Warnung; Meldung, Details, Knopf, Ziel und Werte wörtlich wie
+    ohne Bestätigung (Hinweise des Daten-Checkers sind nicht quittierbar). Gegenprobe im selben Test auf derselben Saat: die
+    Bestätigung entfernt, dieselbe Zeile. Bis zum 11.12.2026 nannte eedc den bestätigten Monat nicht (am alten Baum rot)."""
+    from backend.models.monatsdaten import Monatsdaten
+
+    a = await _g2_saat(db, gespeichert=365.0, behalten={"sensor": 360.0, "wert": 365.0})
+    (e,) = await _ueberholt(db, a)
+    assert (e.code, e.schwere, e.knopf, e.werte["abweichung_kwh"]) == ("monatswert_ueberholt", "warning", "Monat öffnen", -5.0)
+    md = (await db.execute(select(Monatsdaten).where(Monatsdaten.anlage_id == a.id))).scalar_one()
+    assert md.geprueft_gegen == {"netzbezug_kwh": {"sensor": 360.0, "wert": 365.0}}
+    md.geprueft_gegen = {}
+    await db.commit()
+    (u,) = await _ueberholt(db, a)
+    assert (e.schwere, e.meldung, e.details, e.knopf, e.ziel.params, e.werte) == (
+        u.schwere, u.meldung, u.details, u.knopf, u.ziel.params, u.werte)
+
+
+async def test_n865_nachholen_nennt_den_gespeicherten_monat(db):
+    """N-865 (Entscheid Gernot 10.12.2026 «Ja, Befund gehört zum Bau»): holt der Abgleich Zeilen, die Home Assistant inzwischen
+    vor dem bisherigen Beginn führt, bleibt ein gespeicherter Monatswert; die Spur des Nachholens in der Marke
+    (``konsistenz.NACHGEHOLT``) berührt die Monate ab dem neuen Beginn bis zum Monat des Nachholens wie eine Zeile — der Befund
+    nennt den Juni mit dem Anlass «Nachholen». Gegenprobe im selben Test: ohne Spur (der Wechsel ohne Grund berührt nichts)
+    keine Zeile — so stand es vor dem Bau auch mit Spur (gemessen in der Probe 10.12.2026)."""
+    from backend.models.kanal import Kanal, KanalNachfuellung
+    from backend.services.kanal.konsistenz import NACHGEHOLT
+
+    a = await _g2_saat(db, gespeichert=365.0, grund=None)
+    assert await _ueberholt(db, a) == []
+    k = (await db.execute(select(Kanal).where(Kanal.anlage_id == a.id, Kanal.key == NETZ))).scalar_one()
+    db.add(KanalNachfuellung(kanal_id=k.id, statistic_id="sensor.netz", abgeschlossen_ts=0, ergebnis={"zeilen": 4, NACHGEHOLT: {
+        "ab": int(JUNI.timestamp()) - 2 * 3600, "bis": int(datetime(2026, 6, 20).timestamp()), "zeilen": 460,
+        "eingetragen": "2026-07-02T02:45"}}))
+    await db.commit()
+    (e,) = await _ueberholt(db, a)
+    assert (e.code, e.knopf, e.werte["anlass"], e.werte["monat"]) == ("monatswert_ueberholt", "Monat öffnen", "nachgeholt", 6)
+    assert e.details == ("Gespeichert sind 365,0 kWh. Seit dem Nachholen früherer Werte aus Home Assistant am 02.07.2026 ergibt "
+                         "die Quelle für diesen Monat 360,0 kWh. Alles, was eedc für diesen Monat zeigt, rechnet mit dem "
+                         "gespeicherten Wert; er bleibt, bis du ihn änderst.")
 
 
 # ═══ G3 — SATZ_TAG_FEST nur mit Tag und Wert ═════════════════════════════════════════════════════════════════════════

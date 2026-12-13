@@ -457,3 +457,275 @@ async def test_solcast_vorfilter_haelt_wenn_nur_das_muster_traegt(monkeypatch):
     aufgeloest = await solc._resolve_solcast_entities()
 
     assert aufgeloest["heute"] == "sensor.solcast_pv_forecast_prognose_heute"
+
+
+# ── NoxCast (C2 K2-3): nur die Stufe «Kennung», Flächen und Systeme getrennt ──
+# Form aus `noxcast-form-2026-12-09/form.json` (Gernots HA, 9.12.2026): `<ULID>_<kern>`; System-Sensoren ohne
+# `config_subentry_id`, Dach-Sensoren mit (eigene ULID, NICHT gleich der Subentry-Kennung). Kein NoxCast-Quelltext gelesen.
+
+_NOX_SYS = "01JNOXSYSTEMAAAAAAAAAAAAAA"
+_NOX_SYS2 = "01JNOXSYSTEMBBBBBBBBBBBBBB"
+_ECHTE_UNIQUE_IDS = aufl.entity_registry_unique_ids   # vor jedem Patch: liest die Einträge (zweite Lesestelle)
+
+
+def _nox(eid, kern, state, *, ulid=_NOX_SYS, sub=None, entry=_NOX_SYS, attrs=None):
+    a = {"schema_version": 1}
+    a.update(attrs or {})
+    return _sensor(eid, state=state, attrs=a), eid, {"unique_id": f"{ulid}_{kern}", "config_entry_id": entry,
+                                                      "config_subentry_id": sub}
+
+
+def _nox_welt(*, zusatz=()):
+    """Zwei Dach-Sensoren «Prognose heute» VOR den System-Sensoren (Werte verschieden), dazu die fünf System-Kerne und
+    zwei Kerne, die eedc nicht liest. Returns ``(states, menge, eintraege)``."""
+    hourly = {f"2026-12-09T{h:02d}:00:00+01:00": (0.5 if 8 <= h <= 15 else 0) for h in range(24)}
+    teile = [
+        _nox("sensor.noxcast_ost_prognose_heute", "energy_today", "3.100", ulid="01JDACHOSTXXXXXXXXXXXXXXXX", sub="sub-ost"),
+        _nox("sensor.noxcast_west_prognose_heute", "energy_today", "4.200", ulid="01JDACHWESTXXXXXXXXXXXXXXX", sub="sub-west"),
+        _nox("sensor.system_noxcast_prognose_heute", "energy_today", "7.300", attrs={"hourly": hourly, "hours": {"08:00": 1}}),
+        _nox("sensor.system_noxcast_erwartung_heute", "energy_expected_today", "6.900"),
+        _nox("sensor.system_noxcast_erwartung_rest_heute", "energy_expected_remaining_today", "2.100"),
+        _nox("sensor.system_noxcast_prognose_morgen", "energy_tomorrow", "11.400"),
+        _nox("sensor.system_noxcast_prognose_ubermorgen", "energy_day_after", "9.000"),
+        _nox("sensor.system_noxcast_fehler", "forecast_error", "0.4"),
+        _nox("sensor.system_noxcast_ueberschuss_heute", "surplus_today", "1.0"),
+        *zusatz,
+    ]
+    states = [t[0] for t in teile]
+    return states, {t[1] for t in teile}, {t[1]: t[2] for t in teile}
+
+
+def _stelle_nox(monkeypatch, states, *, menge, eintraege, sfml=False):
+    """Wie ``_stelle_ha``, aber die Registry über die Einträge (``entity_registry_eintraege``); ``entity_registry_unique_ids``
+    ist die echte und liest dieselben Einträge. ``sfml`` legt Gernots SFML-Instanz daneben (Menge je Domäne)."""
+    alle = list(states) + (list(_GERNOT_STATES) if sfml else [])
+    mengen = {"noxcast": menge, "solar_forecast_ml": _GERNOT_MENGE if sfml else set()}
+    _stelle_ha(monkeypatch, alle)
+
+    async def _menge(domain):
+        return mengen.get(domain, set())
+
+    async def _eintraege():
+        return eintraege
+
+    monkeypatch.setattr(aufl, "integration_entity_ids", _menge)
+    monkeypatch.setattr(aufl, "entity_registry_eintraege", _eintraege)
+    monkeypatch.setattr(aufl, "entity_registry_unique_ids", _ECHTE_UNIQUE_IDS)
+    disc.invalidate_cache()
+
+
+async def test_noxcast_ueber_die_kennung_ohne_flaechen(monkeypatch):
+    """Fünf Kerne ⇒ fünf Rollen, alle aus den System-Sensoren; die Attribute ``hourly``/``schema_version`` je Integration,
+    die SFML-Regel ``hours`` greift an NoxCast nicht. Gegenprobe im selben Test: ohne die Prüfung von
+    ``config_subentry_id`` (derselbe Auflöser über alle States) trägt der Dach-Sensor «Ost» die Rolle ``heute_kwh``."""
+    states, menge, eintraege = _nox_welt()
+    # Ein fremder Sensor mit passendem Kern gehört nicht zur Integration.
+    states.insert(0, _sensor("sensor.anderes_energy_today", state="99"))
+    eintraege["sensor.anderes_energy_today"] = {"unique_id": "x_energy_today", "config_entry_id": "fremd",
+                                                "config_subentry_id": None}
+    _stelle_nox(monkeypatch, states, menge=menge, eintraege=eintraege)
+
+    res = await disc.discover_prognose_sensoren("noxcast")
+
+    assert res.gefunden and res.grund is None and res.fehler is None
+    assert {r: s.entity_id for r, s in res.sensoren.items()} == {
+        "heute_kwh": "sensor.system_noxcast_prognose_heute",
+        "heute_erwartung_kwh": "sensor.system_noxcast_erwartung_heute",
+        "heute_rest_kwh": "sensor.system_noxcast_erwartung_rest_heute",
+        "morgen_kwh": "sensor.system_noxcast_prognose_morgen",
+        "uebermorgen_kwh": "sensor.system_noxcast_prognose_ubermorgen",
+    }
+    assert (res.wert("heute_kwh"), res.wert("heute_erwartung_kwh"), res.wert("morgen_kwh")) == (7.3, 6.9, 11.4)
+    assert all(s.stufe == "unique_id" for s in res.sensoren.values()) and res.rolle_quelle == "unique_id"
+    heute = res.sensoren["heute_kwh"]
+    assert set(heute.attribute) == {"hourly", "schema_version"} and len(heute.attribute["hourly"]) == 24
+    assert heute.attribut is None, "an NoxCast greift die SFML-Regel «hours» nicht"
+    assert res.anzahl_entities == 7, "die zwei Dach-Sensoren nehmen nicht teil"
+
+    # Gegenprobe: ohne die Prüfung von config_subentry_id liest die Stufe «Kennung» den ersten Treffer — die Fläche.
+    ohne = await aufl.loese_integration_auf(domain="noxcast", praefixe=[], unique_kerne=disc.NOXCAST_UNIQUE_KERNE,
+                                            namens_kerne={}, muster=[], states=states)
+    assert ohne.treffer["heute_kwh"].entity_id == "sensor.noxcast_ost_prognose_heute"
+    assert ohne.treffer["heute_kwh"].item["state"] == "3.100" != "7.300"     # ein anderer Wert als der des Systems
+
+    # SFML im selben Home Assistant: die Rolle heute_kwh trägt weiter `hours` (die Regel hängt an SFML, nicht am Namen).
+    sfml_states = [dict(s) for s in _GERNOT_STATES]
+    sfml_states[0] = _sensor("sensor.prognose_heute", name="Prognose (heute)", attrs={"hours": {"08:00": 1.5}})
+    _stelle_ha(monkeypatch, sfml_states, menge=_GERNOT_MENGE, registry=_GERNOT_REGISTRY)
+    assert (await disc.discover_prognose_sensoren("sfml")).attribut("heute_kwh") == {"08:00": 1.5}
+
+
+async def test_noxcast_nicht_erkannt_mit_grund(monkeypatch, caplog):
+    """Andere Form (``schema_version`` ≠ 1 oder fehlt, an einem der gelesenen Sensoren ``NOXCAST_GELESEN``; seit C3 K3-1
+    auch «Erwartung Rest heute») · zwei Systeme · Registry nicht lesbar — je «nicht erkannt» mit Grund (Log ``info``);
+    SFML wird im selben Home Assistant ohne Registry weiter über den Namen erkannt (der Rückfall für SFML und Solcast
+    bleibt). Gegenproben: eine andere ``schema_version`` an «Prognose übermorgen» (Form nicht abgerufen, nicht geprüft),
+    die Liste vor K3-1 lässt den Rest ungeprüft, und zwei Dach-Flächen desselben Systems ⇒ erkannt."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger=disc.__name__)
+
+    def lage(**aendern):
+        states, menge, eintraege = _nox_welt()
+        for eid, attrs in aendern.items():
+            s = next(x for x in states if x["entity_id"] == f"sensor.system_noxcast_{eid}")
+            s["attributes"] = {k: v for k, v in {**s["attributes"], **attrs}.items() if v is not None}
+        return states, menge, eintraege
+
+    for aendern, grund in (({"prognose_morgen": {"schema_version": 2}}, disc.GRUND_SCHEMA),
+                           ({"erwartung_heute": {"schema_version": None}}, disc.GRUND_SCHEMA),
+                           ({"prognose_heute": {"schema_version": True}}, disc.GRUND_SCHEMA),
+                           ({"erwartung_rest_heute": {"schema_version": 2}}, disc.GRUND_SCHEMA),     # seit C3 K3-1
+                           ({"prognose_ubermorgen": {"schema_version": 2}}, None)):         # Gegenprobe: nicht geprüft
+        states, menge, eintraege = lage(**aendern)
+        _stelle_nox(monkeypatch, states, menge=menge, eintraege=eintraege)
+        res = await disc.discover_prognose_sensoren("noxcast")
+        assert (res.gefunden, res.grund) == (grund is None, grund), aendern
+        assert res.sensoren == {} or grund is None
+    # Gegenprobe zur Liste: ohne «Erwartung Rest heute» in NOXCAST_GELESEN (Stand C2) bliebe die andere Form unbemerkt.
+    states, menge, eintraege = lage(erwartung_rest_heute={"schema_version": 2})
+    with monkeypatch.context() as m:
+        m.setattr(disc, "NOXCAST_GELESEN", ("heute_erwartung_kwh", "morgen_kwh", "heute_kwh"))
+        _stelle_nox(m, states, menge=menge, eintraege=eintraege)
+        assert (await disc.discover_prognose_sensoren("noxcast")).gefunden
+    disc.invalidate_cache()
+
+    # Zwei Systeme: ein zweiter Eintrag mit eigenem Gesamt-Sensor ⇒ nicht erkannt, auch wenn er nach dem ersten steht.
+    zweites = _nox("sensor.zweites_noxcast_prognose_morgen", "energy_tomorrow", "5.0", ulid=_NOX_SYS2, entry=_NOX_SYS2)
+    states, menge, eintraege = _nox_welt(zusatz=[zweites])
+    _stelle_nox(monkeypatch, states, menge=menge, eintraege=eintraege)
+    res = await disc.discover_prognose_sensoren("noxcast")
+    assert (res.gefunden, res.grund, res.sensoren) == (False, disc.GRUND_MEHRERE, {})
+    # Gegenprobe: eine zweite Fläche am selben System (anderes Subentry, gleicher Eintrag) ⇒ erkannt.
+    flaeche = _nox("sensor.noxcast_sued_prognose_morgen", "energy_tomorrow", "5.0", ulid="01JDACHSUEDXXXXXXXXXXXXXXX",
+                   sub="sub-sued")
+    states, menge, eintraege = _nox_welt(zusatz=[flaeche])
+    _stelle_nox(monkeypatch, states, menge=menge, eintraege=eintraege)
+    res = await disc.discover_prognose_sensoren("noxcast")
+    assert res.gefunden and res.grund is None and res.wert("morgen_kwh") == 11.4
+
+    # Registry nicht lesbar ⇒ NoxCast nicht erkannt (kein Rückfall bis zur Lab-Messung); SFML daneben über den Namen.
+    states, menge, _ = _nox_welt()
+    _stelle_nox(monkeypatch, states, menge=menge, eintraege=None, sfml=True)
+    res = await disc.discover_prognose_sensoren("noxcast")
+    assert (res.gefunden, res.grund, res.sensoren) == (False, disc.GRUND_REGISTRY, {})
+    sfml = await disc.discover_prognose_sensoren("sfml")
+    assert sfml.gefunden and sfml.sensoren["heute_kwh"].stufe == "name"
+    assert [r.getMessage() for r in caplog.records if "nicht erkannt" in r.getMessage()] == [
+        f"Prognose-Discovery noxcast: nicht erkannt — {g}"
+        for g in (disc.GRUND_SCHEMA,) * 4 + (disc.GRUND_MEHRERE, disc.GRUND_REGISTRY)]
+    assert all(r.levelno == logging.INFO for r in caplog.records if "nicht erkannt" in r.getMessage())
+
+
+async def test_noxcast_status_und_waehlbarkeit(monkeypatch):
+    """C3 K3-1: der Status nennt für NoxCast die fünf NoxCast-Rollen (bis C3 nahm ``discovery_status("noxcast")`` die
+    Solcast-Muster) und den Grund, wenn NoxCast nicht erkannt ist; die Route ``/prognose-quellen/status`` trägt je Quelle
+    ``waehlbar`` nach ``prognose_router.quelle_waehlbar``. Gegenproben im selben Test: die Solcast-Muster gäben dreizehn
+    Rollen ohne «Erwartung heute»; NoxCast ohne Erkennung oder ohne Home Assistant ist nicht wählbar; Solcast ohne
+    Home Assistant nur mit dem API-Schlüssel der Anlage."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from backend.api.routes import prognosen
+    from backend.services.prognose_router import ZULAESSIGE_PROGNOSEQUELLEN, quelle_waehlbar
+
+    states, menge, eintraege = _nox_welt()
+    _stelle_nox(monkeypatch, states, menge=menge, eintraege=eintraege)
+    status = await disc.discovery_status("noxcast")
+    assert [r["rolle"] for r in status["rollen"]] == [
+        "heute_kwh", "heute_erwartung_kwh", "heute_rest_kwh", "morgen_kwh", "uebermorgen_kwh"]
+    assert [r["label"] for r in status["rollen"]][:2] == ["Prognose heute", "Erwartung heute"]
+    assert status["gefunden"] and status["anzahl_gefunden"] == status["anzahl_gesamt"] == 5
+    assert status["fehlend_wesentlich"] == [] and status["grund"] is None and status["grund_text"] is None
+    assert [r["wesentlich"] for r in status["rollen"]] == [True, True, True, True, False]
+    alt = [rolle for _s, rolle in disc.SOLCAST_PATTERNS]
+    assert len(alt) == 13 and "heute_erwartung_kwh" not in alt       # Gegenprobe: so stand es vor K3-1
+
+    class _Db:
+        def __init__(self, anlage):
+            self.anlage = anlage
+
+        async def get(self, _modell, _id):
+            return self.anlage
+
+    route = await prognosen.get_prognose_quellen_status(anlage_id=None, db=None)
+    assert set(route) == {"sfml", "solcast", "noxcast"}
+    assert {q: e["waehlbar"] for q, e in route.items()} == {"sfml": False, "solcast": True, "noxcast": True}
+    assert route["noxcast"]["rollen"] == status["rollen"]
+
+    # NoxCast mit anderer Form: nicht erkannt, mit Grund, nicht wählbar.
+    states[2]["attributes"]["schema_version"] = 2              # «Prognose heute» des Systems
+    _stelle_nox(monkeypatch, states, menge=menge, eintraege=eintraege)
+    route = await prognosen.get_prognose_quellen_status(anlage_id=None, db=None)
+    assert (route["noxcast"]["gefunden"], route["noxcast"]["grund"], route["noxcast"]["waehlbar"]) == (
+        False, disc.GRUND_SCHEMA, False)
+    # «App: Prognose-Seiten» C5 (Lesedurchgang Punkt 2): der Grund kommt auch in Anwender-Sprache — derselbe Text wie im
+    # Daten-Checker (``GRUND_TEXT``), das Kürzel bleibt im Feld ``grund``.
+    assert route["noxcast"]["grund_text"] == "NoxCast liefert seine Werte in einer Form, die eedc nicht lesen kann"
+    assert route["sfml"]["grund_text"] is None
+    assert route["noxcast"]["anzahl_gefunden"] == 0 and route["sfml"]["grund"] is None
+
+    # Ohne Home Assistant: keine Quelle des Home Assistant wählbar; Solcast nur mit dem Schlüssel der Anlage.
+    monkeypatch.setattr("backend.services.ha_state_service.get_ha_state_service",
+                        lambda: SimpleNamespace(is_available=False))
+    disc.invalidate_cache()
+    mit = SimpleNamespace(sensor_mapping={"solcast_config": {"api_key": "x"}})
+    for anlage, solcast in ((None, False), (SimpleNamespace(sensor_mapping={}), False), (mit, True)):
+        route = await prognosen.get_prognose_quellen_status(anlage_id=None if anlage is None else 7, db=_Db(anlage))
+        assert {q: e["waehlbar"] for q, e in route.items()} == {"sfml": False, "solcast": solcast, "noxcast": False}
+    with pytest.raises(HTTPException) as fehlt:
+        await prognosen.get_prognose_quellen_status(anlage_id=99, db=_Db(None))
+    assert fehlt.value.status_code == 404
+    disc.invalidate_cache()
+
+    # Die Regel selbst: eedc immer; Erkennung ohne Home Assistant zählt nicht; ein fremder Wert nie.
+    assert ZULAESSIGE_PROGNOSEQUELLEN == ("eedc", "solcast", "sfml", "noxcast")
+    assert quelle_waehlbar("eedc", ha_erreichbar=False)
+    assert not quelle_waehlbar("noxcast", ha_erreichbar=False, erkannt=True)
+    assert not quelle_waehlbar("noxcast", ha_erreichbar=True, erkannt=False)
+    assert not quelle_waehlbar("foo", ha_erreichbar=True, erkannt=True)
+
+
+async def test_registry_eine_abfrage_zwei_lesestellen(monkeypatch):
+    """Die Registry wird EINMAL über WebSocket gefragt; ``entity_registry_unique_ids`` behält seine Form
+    (``entity_id → unique_id``), ``entity_registry_eintraege`` liest denselben Zwischenspeicher mit den zwei Kennungen
+    (fehlt ein Feld — ältere HA —, steht ``None``)."""
+    import json
+
+    import websockets
+
+    verbindungen = []
+
+    class _WS:
+        def __init__(self):
+            self.antworten = [{"type": "auth_required"}, {"type": "auth_ok"}, {"id": 1, "success": True, "result": [
+                {"entity_id": "sensor.a", "unique_id": "01X_energy_today", "config_entry_id": "01X",
+                 "config_subentry_id": "sub"},
+                {"entity_id": "sensor.b", "unique_id": None},
+            ]}]
+
+        async def recv(self):
+            return json.dumps(self.antworten.pop(0))
+
+        async def send(self, _text):
+            return None
+
+        async def close(self):
+            return None
+
+    async def _verbinde(*_a, **_k):
+        verbindungen.append(1)
+        return _WS()
+
+    monkeypatch.setattr("backend.services.ha_state_service.get_ha_state_service", lambda: _FakeHA())
+    monkeypatch.setattr(websockets, "connect", _verbinde)
+    aufl.invalidate_cache()
+    try:
+        assert await aufl.entity_registry_unique_ids() == {"sensor.a": "01X_energy_today", "sensor.b": ""}
+        assert await aufl.entity_registry_eintraege() == {
+            "sensor.a": {"unique_id": "01X_energy_today", "config_entry_id": "01X", "config_subentry_id": "sub"},
+            "sensor.b": {"unique_id": "", "config_entry_id": None, "config_subentry_id": None}}
+        assert len(verbindungen) == 1
+    finally:
+        aufl.invalidate_cache()

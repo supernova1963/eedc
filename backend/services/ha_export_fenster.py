@@ -34,10 +34,10 @@ den Überschuss der **Nachbarstunde** verrechnet. Genau die Klasse N-387.
 
 **Die Länge der Achse:**
 
-* **48** Slots (heute + morgen), sobald für morgen etwas vorliegt — bei einem
-  ableitbaren Tarif immer (``preis_je_slot`` braucht keine Daten, nur ein
-  Datum), bei der Börse ab der Veröffentlichung (``DAY_AHEAD_VEROEFFENTLICHUNG_STUNDE``,
-  13:00).
+* **48** Slots (heute + morgen), sobald die Börsenreihe für morgen vorliegt
+  (``rang_profil_morgen``, ab der Veröffentlichung
+  ``DAY_AHEAD_VEROEFFENTLICHUNG_STUNDE``, 13:00) — gleich welcher Tarif gepflegt
+  ist; ein Tarif allein verlängert die Achse nicht.
 * **25** Slots, wenn nur die heutige Börse vorliegt. ⚠ **Nicht 24.** Die
   backward-Achse eines Tages endet mit Slot 23 = ``[22, 23)``; die Stunde
   ``[23, 24)`` ist Slot **24**. Sie liegt heute im Rahmen (``frist_slot`` ist
@@ -48,13 +48,21 @@ den Überschuss der **Nachbarstunde** verrechnet. Genau die Klasse N-387.
   ``stunde=23``, forward); liegt dort nichts, bleibt er ``None`` — und ``ab_h =
   jetzt_slot`` schließt ihn ohnehin aus, sobald es nach 0 Uhr ist.
 
-⚠ **Für morgen gibt es keine Überschuss-Prognose, und das ist bewusst so.**
-Modell A liefert das Verbrauchsprofil nur für **heute** (Werktag/Wochenende der
-laufenden Uhr, Temperaturkorrektur aus dem heutigen Forecast). Ohne
-Verbrauchsreihe gibt es keinen Überschuss, und ein geschätzter wäre eine Zahl,
-die aussieht wie eine Rechnung. Die Kosten für morgen sind deshalb der **volle**
-Slot-Preis — das ist die vorsichtige Richtung: ein Fenster morgen wird nie
-fälschlich billiger gerechnet als eines heute.
+**Der Überschuss für morgen (seit 10.12.2026).** Hat die Achse 48 Slots, gilt
+für die Slots 25 … 47 dieselbe Formel wie für heute, ``max(0; PV − Verbrauch)``,
+mit der PV-Prognose von morgen (``stundenprofil_day_plus_1``, Index ``i`` →
+Slot ``24 + i`` für ``i ≥ 1``) und der Verbrauchsprognose von morgen
+(``verbrauch_morgen_stundenprofil_kwh``, nach ihrem Stunden-Label). Gefüllt wird
+nur, wenn (a) für heute ein Verbrauchsprofil vorliegt — ohne es ist der
+Überschuss von heute unbekannt und als 0 geführt, und «unbekannt» heute gegen
+«bekannt» morgen zöge jedes Fenster nach morgen —, (b) beide Morgen-Reihen
+vorliegen und (c) ``verbrauch_morgen_datum`` der Tag nach dem Tag der Achse ist
+(die Verbrauchsreihe folgt der Berliner Uhr, die Achse der Uhr des Prozesses).
+Sonst bleibt der Überschuss morgen 0, und die Kosten für morgen sind der
+**volle** Slot-Preis. Slot 24 bleibt die letzte Stunde von heute; die letzte
+Stunde von morgen (23–24 Uhr) liegt nicht auf der Achse.
+⚠ **Nur der Überschuss**: ``verbrauch_kwh`` bleibt ab Slot 25 leer — der
+Arbitrage-Vorschlag liest daraus sein Defizit, und für morgen führt eedc keines.
 
 ## Welcher Preis — der, den der Haushalt zahlt (S3b, Entscheid Gernot 22.09.2026)
 
@@ -125,9 +133,9 @@ class FensterKontext:
     preis_cent: list[Optional[float]]
     #: effektiver Preis je zusätzlicher kWh (Überschuss mindert ihn).
     kosten: list[Optional[float]]
-    #: prognostizierter Überschuss je Slot in kWh (morgen: 0, s. Modul-Docstring).
+    #: prognostizierter Überschuss je Slot in kWh (morgen nur unter den Bedingungen des Modul-Docstrings, sonst 0).
     ueberschuss_kwh: list[float]
-    #: prognostizierter Gesamtverbrauch je Slot in kWh (Modell A).
+    #: prognostizierter Gesamtverbrauch je Slot in kWh (Modell A; nur heute — ab Slot 25 leer).
     verbrauch_kwh: list[float]
     #: Günstig-Markierung — **dieselbe**, die `eedc_preis_rang` trägt.
     guenstig: list[bool]
@@ -297,6 +305,39 @@ def _reihe_nach_label(
     return out
 
 
+def _kosten_reihe(preis_cent: Sequence[Optional[float]], ueberschuss: Sequence[float]) -> list[Optional[float]]:
+    """Die mengenneutrale Kostenreihe (1 kWh je Slot) aus Preis und Überschuss — EINE Bildung für den Kontext und den
+    Rest-Überschuss der Geräte-Fenster (`FensterVerteilung`).
+
+    Ohne Preisreihe ist nur die Überschuss-Seite bekannt: eine Überschuss-Stunde kostet 0, jede andere ist unbekannt —
+    nicht teuer."""
+    from backend.core.berechnungen.fenster import kosten_profil
+
+    if any(p is not None for p in preis_cent):
+        return kosten_profil(preis_cent, ueberschuss, 1.0)
+    return [0.0 if u > 0 else None for u in ueberschuss]
+
+
+def _reihen_von_morgen(prognose: dict, jetzt: datetime) -> Optional[tuple[list[float], list[float]]]:
+    """PV- und Verbrauchsprognose von morgen als zwei 24er-Reihen (Backward-Slots von morgen) — oder ``None``.
+
+    ``None``, wenn (b) eine der zwei Reihen fehlt (kein individuelles Profil des Tagestyps von morgen, N-332) oder
+    (c) ``verbrauch_morgen_datum`` nicht der Tag nach dem Tag der Achse (``jetzt.date()``) ist: die Verbrauchsreihe
+    folgt der Berliner Uhr, die Achse der Uhr des Prozesses — mit einem Tag Versatz stünde die Reihe eines anderen
+    Tages auf morgen. Die Verbrauchsreihe nach ihrem Stunden-Label (``verbrauch_morgen_stunden_label``, wie heute),
+    die PV-Reihe nach Position (wie ``stundenprofil_heute``)."""
+    pv_morgen = prognose.get("stundenprofil_day_plus_1")
+    verbrauch_morgen = prognose.get("verbrauch_morgen_stundenprofil_kwh")
+    if not pv_morgen or not verbrauch_morgen:
+        return None
+    if prognose.get("verbrauch_morgen_datum") != (jetzt.date() + timedelta(days=1)).isoformat():
+        return None
+    return (
+        _reihe(pv_morgen, SLOTS_JE_TAG),
+        _reihe_nach_label(verbrauch_morgen, prognose.get("verbrauch_morgen_stunden_label"), SLOTS_JE_TAG),
+    )
+
+
 def baue_fenster_kontext(
     prognose: Optional[dict],
     preis: Optional[dict],
@@ -356,20 +397,31 @@ def baue_fenster_kontext(
     # aus einer halben Rechnung (N-332).
     if hat_verbrauchsprofil:
         ueberschuss = [max(0.0, pv[i] - verbrauch[i]) for i in range(laenge)]
-        # Morgen kennt Modell A nicht — s. Modul-Docstring. ⚠ Die Grenze liegt
-        # backward bei Slot **25** (= morgen 00–01 Uhr), nicht bei 24: Slot 24
-        # ist heute 23–24 Uhr und gehört noch zu heute. Vor N-544 stand hier
-        # `SLOTS_JE_TAG` — auf der forward-Achse dieselbe Grenze, backward eine
-        # Stunde zu früh (sie hätte die letzte Stunde von heute genullt).
+        # Die Reihen von heute enden mit heute; morgen beginnt — s. Modul-Docstring.
+        # ⚠ Die Grenze liegt backward bei Slot **25** (= morgen 00–01 Uhr), nicht
+        # bei 24: Slot 24 ist heute 23–24 Uhr und gehört noch zu heute. Vor N-544
+        # stand hier `SLOTS_JE_TAG` — auf der forward-Achse dieselbe Grenze,
+        # backward eine Stunde zu früh (sie hätte die letzte Stunde von heute genullt).
         for slot in range(SLOTS_JE_TAG + 1, laenge):
             ueberschuss[slot] = 0.0
+        # Der Überschuss für morgen (10.12.2026): dieselbe Formel mit den Reihen von
+        # morgen, Slot 24 + i ← Index i für i ≥ 1 — nur unter den Bedingungen
+        # (b) und (c) von `_reihen_von_morgen`; (a) ist dieser Zweig. `verbrauch`
+        # bleibt dabei ab Slot 25 leer (kein Defizit für morgen).
+        morgen = _reihen_von_morgen(prognose, jetzt) if laenge > SLOTS_JE_TAG + 1 else None
+        if morgen is not None:
+            pv_morgen, verbrauch_morgen = morgen
+            for i in range(1, SLOTS_JE_TAG):
+                ueberschuss[SLOTS_JE_TAG + i] = max(0.0, pv_morgen[i] - verbrauch_morgen[i])
     else:
         ueberschuss = [0.0] * laenge
 
     # ⭐ **S3b: der Preis, den der Haushalt zahlt — nicht die Börse für alle.**
     # Liegt eine Bezugspreis-Reihe vor, ersetzt sie die Börsenreihe VOLLSTÄNDIG
     # (auch ihre `guenstig`-Markierung: „ich zahle jetzt weniger als sonst" ist
-    # eine andere Frage als „die Stunde ist am Markt billig"). Ohne Reihe bleibt
+    # eine andere Frage als „die Stunde ist am Markt billig"; bei einem
+    # dynamischen Tarif trägt die Reihe selbst die Börsen-Markierung, N-862 —
+    # `preis_reihe.bezugspreis_reihe`). Ohne Reihe bleibt
     # es bei der Börse — der Stand vor S3b, und der Weg für jeden, der noch
     # keinen Tarif gepflegt hat.
     preis_je_verwendung: dict[str, list[Optional[float]]] = {}
@@ -387,17 +439,14 @@ def baue_fenster_kontext(
 
     from backend.core.berechnungen.fenster import kosten_profil
 
+    kosten = _kosten_reihe(preis_cent, ueberschuss)
     if hat_preis:
-        kosten = kosten_profil(preis_cent, ueberschuss, 1.0)
         preisquelle = (
             bezugspreise.allgemein.quelle
             if bezugspreise is not None and bezugspreise.allgemein.hat_preis
             else "boersenpreis"
         )
     else:
-        # Ohne Preisreihe ist nur die Überschuss-Seite bekannt: eine
-        # Überschuss-Stunde kostet 0, jede andere ist unbekannt — nicht teuer.
-        kosten = [0.0 if ueberschuss[i] > 0 else None for i in range(laenge)]
         preisquelle = "keine"
 
     # ── Der Tarif der VERWENDUNG (Frage 1, entschieden 22.09.) ──────────────
@@ -487,3 +536,87 @@ def fenster_fuer_menge(
         ab_h=ctx.jetzt_slot if ab_slot is None else ab_slot,
         frist_h=frist_slot,
     )
+
+
+def kontext_mit_rest(ctx: FensterKontext, rest_kwh: Sequence[float]) -> FensterKontext:
+    """Der Kontext, wie ihn das nächste Geräte-Fenster sieht: derselbe, nur mit dem Rest-Überschuss statt des vollen
+    und den daraus gebildeten Kostenreihen. Preise, Frist, Achse, Temperatur und Profil bleiben; der übergebene Kontext
+    bleibt unverändert (die Anlagen-Sensoren lesen den unverteilten Überschuss)."""
+    from dataclasses import replace
+
+    from backend.core.berechnungen.fenster import kosten_profil
+
+    rest = list(rest_kwh)
+    return replace(
+        ctx,
+        ueberschuss_kwh=rest,
+        kosten=_kosten_reihe(ctx.preis_cent, rest),
+        kosten_je_verwendung={v: kosten_profil(ctx.preis_je_verwendung[v], rest, 1.0) for v in ctx.kosten_je_verwendung},
+    )
+
+
+class FensterVerteilung:
+    """Die Geräte-Fenster einer Anlage teilen sich den erwarteten Überschuss (seit 10.12.2026).
+
+    **Einmal je Anlage und Rechenlauf**, in beiden Aufrufern (REST `get_all_sensors`, MQTT `publish_anlage_sensors`)
+    gleich. Der Rest-Überschuss beginnt als Kopie von ``FensterKontext.ueberschuss_kwh``; jedes entstandene Fenster
+    nimmt seinen Teil (Layer `ueberschuss_nach_fenster` bzw. `ueberschuss_nach_verteilung`), das nächste rechnet mit dem
+    Rest. Die Geräte melden ihre Fenster-Rechnung mit einem Rang an (``melde``) und behalten an der Stelle der Antwort
+    einen Platzhalter; ``aufloesen`` rechnet in der Reihenfolge der Ränge — Wärmepumpen nach ``id`` (Warmwasser, Heizen,
+    Kühlen), danach sonstige Verbraucher nach ``id`` — und setzt die Sensoren an die Platzhalter. So bleibt die
+    Reihenfolge der Antwort, wie sie war. Der Kontext selbst bleibt unverändert.
+
+    Ohne Kontext (``ctx=None``) meldet niemand etwas an; ``aufloesen`` tut dann nichts.
+    """
+
+    def __init__(self, ctx: Optional[FensterKontext]):
+        self._ctx = ctx
+        self.rest: list[float] = list(ctx.ueberschuss_kwh) if ctx is not None else []
+        self._rest_ctx: Optional[FensterKontext] = ctx
+        self._heiz_gerechnet = False
+        self._heiz = None
+        self._auftraege: list = []
+
+    def kontext(self) -> Optional[FensterKontext]:
+        """Der Kontext mit dem Rest — solange nichts abgezogen ist, der Kontext selbst."""
+        if self._rest_ctx is None and self._ctx is not None:
+            self._rest_ctx = kontext_mit_rest(self._ctx, self.rest)
+        return self._rest_ctx
+
+    def _setze(self, rest: list[float]) -> None:
+        self.rest = rest
+        self._rest_ctx = None
+
+    def nach_fenster(self, fenster, menge_kwh: float, dauer_h: int) -> None:
+        """Ein Fenster mit Dauer ist entstanden — es nimmt je Slot ``min(Rest; Menge ÷ Dauer)``."""
+        from backend.core.berechnungen.fenster import ueberschuss_nach_fenster
+
+        self._setze(ueberschuss_nach_fenster(self.rest, fenster, menge_kwh, dauer_h))
+
+    def heizfenster(self, rechne, profil_kwh: Sequence[float]):
+        """Das Heizfenster — **einmal je Anlage und Lauf**, bei der ersten Wärmepumpe der Reihenfolge; jede weitere
+        bekommt dasselbe Ergebnis, ohne Abzug. Es nimmt nur die Mehrmenge über dem Profil der Stunde."""
+        from backend.core.berechnungen.fenster import ueberschuss_nach_verteilung
+
+        if not self._heiz_gerechnet:
+            self._heiz_gerechnet = True
+            self._heiz = rechne()
+            if self._heiz is not None and self._heiz.stunden:
+                self._setze(ueberschuss_nach_verteilung(self.rest, profil_kwh, self._heiz))
+        return self._heiz
+
+    def melde(self, rang: tuple, sensor_values: list, rechne) -> None:
+        """Eine Fenster-Rechnung anmelden; ``rechne(neu, verteilung)`` hängt ihre Sensoren an ``neu`` und holt sich den
+        Kontext mit dem Rest über ``verteilung.kontext()`` — nur, wenn sie rechnet."""
+        platz = object()
+        sensor_values.append(platz)
+        self._auftraege.append((rang, platz, sensor_values, rechne))
+
+    def aufloesen(self) -> None:
+        """Die angemeldeten Rechnungen in der Reihenfolge der Ränge rechnen und an ihre Plätze setzen."""
+        auftraege, self._auftraege = sorted(self._auftraege, key=lambda a: a[0]), []
+        for _rang, platz, liste, rechne in auftraege:
+            neu: list = []
+            rechne(neu, self)
+            i = next(j for j, x in enumerate(liste) if x is platz)
+            liste[i:i + 1] = neu

@@ -64,6 +64,8 @@ from backend.core.berechnungen import (
     sonstiges_kwh_je_richtung,
     speicher_wirkungsgrad,
     mit_v2h_entladung,
+    pv_erzeugung_ohne_sonstige_kwh,
+    spezifischer_ertrag_kwh_kwp,
     summe_bkw_kwh,
     summe_pv_anlage_kwh,
     summe_v2h_kwh,
@@ -492,6 +494,9 @@ async def _tageszeile(kx: _TageKontext, anlage: Anlage, tag: date) -> TagWerteRe
     sonstiges = sonstiges_kwh_je_richtung(
         komp_tag, sonstiges_kategorien
     )
+    # N-854: nur die Zähler-Menge der sonstigen Erzeuger steckt in der Bilanz-Erzeugung (`bilanz.erzeugung_kwh`) — der
+    # Leistungspfad-Rückfall darunter nicht. Sie allein schaltet die PV des Tages für spez. Ertrag und SOLL-Erreichung um.
+    sonstige_zaehler_kwh = sonstiges.erzeugung_kwh
     # §9.2: die Abgabe zählt als dritte Richtung — sonst überschriebe der
     # Leistungspfad-Fallback einen Tag, der NUR eine Abgabe gemessen hat.
     if (
@@ -539,7 +544,7 @@ async def _tageszeile(kx: _TageKontext, anlage: Anlage, tag: date) -> TagWerteRe
     )
     geld = await _geld_spalten(kx, tag, bilanz, abgabe_tag, neg_preis_kwh, kanal_tag)
 
-    return TagWerteResponse(
+    zeile = TagWerteResponse(
         datum=tag,
         stunden_verfuegbar=(tz.stunden_verfuegbar if tz else bilanz.stunden),
         datenquelle=(tz.datenquelle if tz else None),
@@ -550,6 +555,7 @@ async def _tageszeile(kx: _TageKontext, anlage: Anlage, tag: date) -> TagWerteRe
         **_energie_spalten(
             bilanz=bilanz, komp_tag=komp_tag, ev_tag=ev_tag, autarkie_tag=autarkie_tag, evq_tag=evq_tag,
             kwp_tag=kwp_tag, v2h_tag=v2h_tag, eta=eta, speicher_invs=kx.speicher_invs, tag=tag, sonstiges=sonstiges,
+            sonstige_zaehler_kwh=sonstige_zaehler_kwh,
         ),
         **geld,
         **_tagnative_spalten(
@@ -558,6 +564,8 @@ async def _tageszeile(kx: _TageKontext, anlage: Anlage, tag: date) -> TagWerteRe
         ),
         **kx.zusatz_je_tag.get(tag, {}),
     )
+    zeile._sonstige_erzeugung_zaehler_kwh = sonstige_zaehler_kwh   # N-854: die Weiche von tag-detail (nicht in der Antwort)
+    return zeile
 
 
 def _tagesbilanz(kx: _TageKontext, tag: date, stunden_rows: list, tz: Optional[TagesZusammenfassung]):
@@ -765,6 +773,7 @@ async def _geld_spalten(kx: _TageKontext, tag: date, bilanz, abgabe_tag, neg_pre
 
 def _energie_spalten(
     *, bilanz, komp_tag, ev_tag, autarkie_tag, evq_tag, kwp_tag, v2h_tag, eta, speicher_invs, tag, sonstiges,
+    sonstige_zaehler_kwh=None,
 ) -> dict:
     """Energie-, Quoten-, Speicher-, WP- und Sonstiges-Spalten der Antwortzeile."""
     return dict(
@@ -798,8 +807,13 @@ def _energie_spalten(
         # Quoten
         autarkie=_r(autarkie_tag, 1),
         evQuote=_r(evq_tag, 1),
+        # N-854: Zähler ist die PV des Tages (Module + Balkonkraftwerke) — die Erzeugung der Bilanz zählt einen
+        # sonstigen Erzeuger mit Zähler (BHKW) mit, die kWp kennen ihn nicht. Ohne Lieferung eines solchen Erzeugers
+        # bleibt die Bilanz-Erzeugung (Layer `pv_erzeugung_ohne_sonstige_kwh`), Quote im Layer `spezifischer_ertrag_kwh_kwp`.
         spezErtrag=(
-            round(bilanz.erzeugung_kwh / kwp_tag, 2)
+            round(spezifischer_ertrag_kwh_kwp(pv_erzeugung_ohne_sonstige_kwh(
+                bilanz.erzeugung_kwh, summe_pv_anlage_kwh(komp_tag), summe_bkw_kwh(komp_tag),
+                sonstige_zaehler_kwh), kwp_tag), 2)
             if kwp_tag > 0 and bilanz.pv_erfasst else None
         ),
         # Speicher (None wenn kein Lade-/Entlade-Geschehen)
@@ -835,18 +849,10 @@ def _energie_spalten(
 
 def _tagnative_spalten(*, tag, tz, bilanz, grundlast_kw, neg_preis_kwh, erzeuger_kwh, zaehler_stand_pro_tag) -> dict:
     """Tag-native Spalten (Überschuss/Defizit, Peaks, Grundlast, PR, Wetter, Börse, §51), Erzeuger und Zählerstände."""
+    ueberschuss, defizit = ueberschuss_defizit_der_bilanz(bilanz)
     return dict(
-        # Tag-native. Überschuss und Defizit entstehen stundenweise aus
-        # PV **und** Verbrauch — fehlt eine der beiden Achsen ganz, ist die
-        # Summe 0 aus Mangel an Eingabe, nicht aus Ausgeglichenheit.
-        ueberschuss_kwh=(
-            round(bilanz.ueberschuss_kwh, 3)
-            if bilanz.pv_erfasst and bilanz.verbrauch_erfasst and paarung_rechenbar(bilanz) else None
-        ),
-        defizit_kwh=(
-            round(bilanz.defizit_kwh, 3)
-            if bilanz.pv_erfasst and bilanz.verbrauch_erfasst and paarung_rechenbar(bilanz) else None
-        ),
+        ueberschuss_kwh=_r(ueberschuss, 3),
+        defizit_kwh=_r(defizit, 3),
         # N-799 E-5/E-11: Kennzeichen der drei Spalten, Grund in Worten, Mindest-Netzladung.
         **felder_der_tageszeile(tag, bilanz),
         peak_pv_kw=(tz.peak_pv_kw if tz else None),
@@ -883,6 +889,24 @@ def _tagnative_spalten(*, tag, tz, bilanz, grundlast_kw, neg_preis_kwh, erzeuger
             k: round(v, 3) for k, v in zaehler_stand_pro_tag.get(tag, {}).items()
         } or None,
     )
+
+
+def ueberschuss_defizit_der_bilanz(bilanz) -> tuple[Optional[float], Optional[float]]:
+    """``(Überschuss, Defizit)`` des Tages in kWh, ungerundet — die Spalten von *Cockpit → Tag*. Sie entstehen stundenweise
+    aus PV **und** Verbrauch — fehlt eine der beiden Achsen ganz, ist die Summe 0 aus Mangel an Eingabe, nicht aus
+    Ausgeglichenheit; «nicht rechenbar» (N-799 E-5) ist keine Aussage. Dann ``(None, None)``."""
+    if bilanz.pv_erfasst and bilanz.verbrauch_erfasst and paarung_rechenbar(bilanz):
+        return bilanz.ueberschuss_kwh, bilanz.defizit_kwh
+    return None, None
+
+
+async def ueberschuss_defizit_der_tage_werte(
+    db: AsyncSession, anlage: Anlage, von: date, bis: date,
+) -> dict[date, tuple[Optional[float], Optional[float]]]:
+    """N-864 (R-T2): je Tag ``(Überschuss, Defizit)`` wie *Cockpit → Tag* — dieselbe Tagesbilanz wie ``baue_tage_werte``
+    (``_nur_bilanzen``: ohne Tarife, Geld- und Zusatzspalten, die Überschuss und Defizit nicht berühren) und dieselbe
+    Spalten-Regel (``ueberschuss_defizit_der_bilanz``). Leser: der HA-Sensor «Überschuss heute»."""
+    return {t: ueberschuss_defizit_der_bilanz(b) for t, b in await baue_tage_werte(db, anlage, von, bis, _nur_bilanzen=True)}
 
 
 def _kappung_des_tages(bilanz) -> bool:

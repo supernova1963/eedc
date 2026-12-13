@@ -10,6 +10,7 @@ import { aussichtenApi, type PrognoseQuellenStatus } from '../../api/aussichten'
 import PrognoseQuellenBefund from './PrognoseQuellenBefund'
 import type { Anlage, AnlageCreate, VersorgerDaten } from '../../types'
 import { useHAVerbunden } from '../../hooks/useHAAvailable'
+import { PROGNOSE_QUELLEN_NAME } from '../../lib/constants'
 
 interface AnlageFormProps {
   anlage?: Anlage | null
@@ -70,19 +71,84 @@ type PflichtFeld = 'anlagenname' | 'leistung_kwp'
  *
  * Als reine Funktion, damit die Bedingung prüfbar ist statt im Rendering zu
  * stehen (dieselbe Form wie `fehlendeHAVoraussetzung`).
+ *
+ * Solar Forecast ML und NoxCast (Gernot 12.12.2026, für beide gleich) folgen der Antwort der Erkennung
+ * (`/aussichten/prognose-quellen/status`, Regel `prognose_router.quelle_waehlbar`: erreichbarer Home Assistant und
+ * erkannte Integration) — der Client entscheidet das nicht selbst:
+ * - **in der Liste** nur, wenn die Antwort die Integration kennt (`gefunden`, oder ein `grund_text`: vorhanden, aber
+ *   nicht verwendbar); nicht erkannt, ohne Verbindung, solange die Antwort lädt oder nicht abrufbar ist: nicht in der Liste;
+ * - **wählbar** nur mit `waehlbar`, sonst gesperrt mit Grund (C5, Lesedurchgang Punkt 21);
+ * - die **gespeicherte und die gerade gewählte** Quelle (`behalten`) steht immer als Option, sonst verlöre jemand seine
+ *   Einstellung beim Öffnen des Formulars — nicht erkannt mit ihrem Grund, gesperrt.
+ * Welche der beiden fehlt und warum, sagt `fehlendeQuellenSatz` unter dem Feld.
  */
-export function bauePrognoseQuelleOptionen(haVerbunden: boolean): SelectOption[] {
-  return [
+export function bauePrognoseQuelleOptionen(
+  haVerbunden: boolean, status: Record<string, PrognoseQuellenStatus> | null = null,
+  statusLage: 'laedt' | 'fehler' = 'laedt', behalten: readonly (string | null | undefined)[] = [],
+): SelectOption[] {
+  const N = PROGNOSE_QUELLEN_NAME
+  const optionen: SelectOption[] = [
     { value: 'eedc', label: 'eedc-optimiert (Standard)' },
-    { value: 'solcast', label: 'Solcast (pur, ohne Korrektur)' },
-    {
-      value: 'sfml',
-      label: haVerbunden
-        ? 'Solar Forecast ML (pur, aus Home Assistant)'
-        : 'Solar Forecast ML (pur) — nur mit verbundenem Home Assistant',
-      disabled: !haVerbunden,
-    },
+    { value: 'solcast', label: `${N.solcast} (pur, ohne Korrektur)` },
   ]
+  for (const q of HA_ERKANNTE_QUELLEN) {
+    if (!haQuelleInListe(q, haVerbunden, status) && !behalten.includes(q)) continue
+    const waehlbar = haVerbunden && status?.[q]?.waehlbar === true
+    optionen.push({
+      value: q,
+      label: waehlbar ? `${N[q]} (pur, aus Home Assistant)` : `${N[q]} (pur) — ${haQuelleSperrgrund(q, haVerbunden, status, statusLage)}`,
+      disabled: !waehlbar,
+    })
+  }
+  return optionen
+}
+
+/** Die zwei Quellen, die nur mit erkannter Integration in Home Assistant in der Liste stehen. */
+const HA_ERKANNTE_QUELLEN = ['sfml', 'noxcast'] as const
+
+/** Kennt die Antwort die Integration? `gefunden` oder ein Grund, warum eine vorhandene nicht verwendbar ist. */
+function haQuelleInListe(
+  q: string, haVerbunden: boolean, status: Record<string, PrognoseQuellenStatus> | null,
+): boolean {
+  const s = status?.[q]
+  return haVerbunden && !!s && (s.gefunden || !!s.grund_text)
+}
+
+/** Warum eine Option gesperrt ist — nur Text; ob sie gesperrt ist, sagt `waehlbar` der Antwort. */
+function haQuelleSperrgrund(
+  q: string, haVerbunden: boolean, status: Record<string, PrognoseQuellenStatus> | null, statusLage: 'laedt' | 'fehler',
+): string {
+  const s = status?.[q]
+  if (!haVerbunden) return 'nur mit verbundenem Home Assistant'
+  if (!s) return status === null && statusLage === 'laedt' ? 'Erkennung läuft noch' : 'Status nicht abrufbar'
+  if (s.grund_text) return `nicht verwendbar: ${s.grund_text}`
+  // Erkannt, aber nicht wählbar: die Antwort sah Home Assistant nicht erreichbar (`quelle_waehlbar`).
+  if (s.gefunden) return 'nur mit verbundenem Home Assistant'
+  return 'in Home Assistant nicht erkannt'
+}
+
+/**
+ * Der Satz unter dem Feld, wenn Solar Forecast ML oder NoxCast nicht in der Liste steht — sonst `null`. Die Wartezeit
+ * steht am Code: die Erkennung merkt sich ihr Ergebnis 5 Minuten (`prognose_discovery._CACHE_TTL`), die Menge der
+ * Entitäten einer Integration 15 Minuten (`ha_integration_aufloeser._MENGE_TTL`) — zusammen bis zu 20 Minuten; das
+ * Formular fragt einmal je Öffnen.
+ */
+export function fehlendeQuellenSatz(
+  haVerbunden: boolean, status: Record<string, PrognoseQuellenStatus> | null,
+  statusLage: 'laedt' | 'fehler' = 'laedt', behalten: readonly (string | null | undefined)[] = [],
+): string | null {
+  const fehlend = HA_ERKANNTE_QUELLEN.filter(q => !behalten.includes(q) && !haQuelleInListe(q, haVerbunden, status))
+  if (fehlend.length === 0) return null
+  const namen = fehlend.map(q => PROGNOSE_QUELLEN_NAME[q]).join(' und ')
+  const verb = fehlend.length > 1 ? 'erscheinen' : 'erscheint'
+  if (!haVerbunden) return `${namen} ${verb} hier, sobald eedc mit Home Assistant verbunden ist und die Integration erkennt.`
+  if (!status) {
+    return statusLage === 'laedt'
+      ? `${namen} ${verb} hier, sobald eedc die Integration in Home Assistant erkennt — die Erkennung läuft noch.`
+      : `${namen} ${verb} hier, sobald eedc die Integration in Home Assistant erkennt — die Erkennung ist gerade nicht abrufbar.`
+  }
+  return `${namen} ${verb} hier, sobald eedc die Integration in Home Assistant erkennt — nach dem Einrichten in Home`
+    + ' Assistant bis zu 20 Minuten; öffne das Formular danach neu.'
 }
 
 /** Erklärtext unter dem Auswahlfeld — hängt an derselben Bedingung. */
@@ -95,7 +161,10 @@ export function prognoseQuelleHinweis(quelle: string, haVerbunden: boolean): str
       ? 'Solcast-Prognose direkt über die Solcast-Integration in Home Assistant, ohne eedc-Korrektur und ohne eigenen API-Schlüssel.'
       : 'Solcast-Prognose direkt via API-Token, ohne eedc-Korrektur. API-Token muss konfiguriert sein.'
   }
-  return 'Solar Forecast ML direkt aus der HA-Integration, ohne eedc-Korrektur. eedc nutzt dabei SFMLs echtes Stundenprofil (bis zu 3 Tage, aus dem evcc-Prognose-Sensor). Setzt eine verbundene Home-Assistant-Instanz voraus — als Add-on oder über einen langlebigen Zugriffstoken.'
+  if (quelle === 'noxcast') {
+    return 'NoxCast-Prognose direkt aus der Integration in Home Assistant, ohne eedc-Korrektur. Setzt eine verbundene Home-Assistant-Instanz voraus — als Add-on oder über einen langlebigen Zugriffstoken.'
+  }
+  return 'Solar Forecast ML (SFML) direkt aus der Integration in Home Assistant, ohne eedc-Korrektur. eedc nutzt dabei SFMLs echtes Stundenprofil (bis zu 3 Tage, aus dem evcc-Prognose-Sensor). Setzt eine verbundene Home-Assistant-Instanz voraus — als Add-on oder über einen langlebigen Zugriffstoken.'
 }
 
 export default function AnlageForm({ anlage, onSubmit, onCancel }: AnlageFormProps) {
@@ -133,18 +202,20 @@ export default function AnlageForm({ anlage, onSubmit, onCancel }: AnlageFormPro
   // `sensor.none_*`, weil eine frühe Fassung den Gerätenamen nicht setzte.
   // Er musste in den Add-on-Container sehen, um das herauszufinden.
   const [quellenStatus, setQuellenStatus] = useState<Record<string, PrognoseQuellenStatus> | null>(null)
+  // Ob der letzte Abruf scheiterte — nur für den Text der gesperrten NoxCast-Option («lädt noch» oder «nicht abrufbar»).
+  const [quellenStatusFehler, setQuellenStatusFehler] = useState(false)
 
-  // Nur laden, wenn eine Fremdquelle gewählt ist: die Erkennung fragt Home
-  // Assistant, und für die eedc-Eigenprognose gibt es nichts zu erkennen.
+  // Laden, sobald Home Assistant verbunden ist: die Erkennung fragt Home Assistant, und ihre Antwort sagt auch, ob
+  // NoxCast wählbar ist (Stufe C4) — das muss feststehen, bevor jemand die Quelle wechselt. Ohne Verbindung gibt es
+  // nichts zu erkennen. Einmal je Öffnen des Formulars, nicht je Wechsel der Auswahl.
   useEffect(() => {
-    const q = formData.prognose_quelle
-    if (!haVerbunden || (q !== 'sfml' && q !== 'solcast')) { setQuellenStatus(null); return }
+    if (!haVerbunden) { setQuellenStatus(null); setQuellenStatusFehler(false); return }
     let aktiv = true
     aussichtenApi.getPrognoseQuellenStatus()
-      .then(r => { if (aktiv) setQuellenStatus(r) })
-      .catch(() => { if (aktiv) setQuellenStatus(null) })
+      .then(r => { if (aktiv) { setQuellenStatus(r); setQuellenStatusFehler(false) } })
+      .catch(() => { if (aktiv) { setQuellenStatus(null); setQuellenStatusFehler(true) } })
     return () => { aktiv = false }
-  }, [formData.prognose_quelle, haVerbunden])
+  }, [haVerbunden])
   const [submitted, setSubmitted] = useState(false)
   const feldRefs = useRef<Record<PflichtFeld, HTMLDivElement | null>>({
     anlagenname: null,
@@ -316,7 +387,11 @@ export default function AnlageForm({ anlage, onSubmit, onCancel }: AnlageFormPro
       }))
     : WETTER_PROVIDER_FALLBACK
 
-  const prognoseQuelleOptionen = bauePrognoseQuelleOptionen(haVerbunden)
+  // Die gespeicherte und die gerade gewählte Quelle bleiben in der Liste, auch wenn die Erkennung sie nicht kennt.
+  const quellenLage = quellenStatusFehler ? 'fehler' : 'laedt'
+  const quellenBehalten = [anlage?.prognose_quelle, formData.prognose_quelle]
+  const prognoseQuelleOptionen = bauePrognoseQuelleOptionen(haVerbunden, quellenStatus, quellenLage, quellenBehalten)
+  const quellenFehlenSatz = fehlendeQuellenSatz(haVerbunden, quellenStatus, quellenLage, quellenBehalten)
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -675,6 +750,9 @@ export default function AnlageForm({ anlage, onSubmit, onCancel }: AnlageFormPro
             options={prognoseQuelleOptionen}
             hint={prognoseQuelleHinweis(formData.prognose_quelle, haVerbunden)}
           />
+          {quellenFehlenSatz && (
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400" data-testid="prognose-quelle-fehlt">{quellenFehlenSatz}</p>
+          )}
           <PrognoseQuellenBefund
             quelle={formData.prognose_quelle}
             status={quellenStatus}

@@ -9,7 +9,7 @@ import re
 from datetime import date
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, PrivateAttr, computed_field
 
 from backend.services.waerme_klima_block import (
     WpGeraetZeile,
@@ -706,6 +706,10 @@ class TagWerteResponse(BaseModel):
     #: §9.2 — Abgabe an Dritte des Tages (nur mit eigenem Zähler); vom
     #: Eigenverbrauch des Tages abgezogen.
     sonstiges_abgabe: Optional[float] = None
+    #: N-854: die Erzeugung der sonstigen Erzeuger mit **Zähler** (Komponenten des Tages, ohne den Leistungspfad, aus dem
+    #: `sonstiges_erzeugung` an Tagen ohne Zählerwert stammt) — nur sie steckt in `erzeugung`. Nicht in der Antwort; die
+    #: Weiche «PV des Tages» (`pv_erzeugung_ohne_sonstige_kwh`) von `spezErtrag` und `tag-detail.soll_erreichung_prozent`.
+    _sonstige_erzeugung_zaehler_kwh: Optional[float] = PrivateAttr(default=None)
     # Finanzen (€) — einfaches lineares Modell wie createMonatsZeitreihe.
     # `None`, wenn die Menge fehlt, auf der der Betrag steht: `ev_ersparnis`
     # ohne erfassten Eigenverbrauch, `netzbezug_kosten` ohne erfassten
@@ -1190,6 +1194,15 @@ class StundenPrognose(BaseModel):
     soc_prozent: Optional[float] = None  # Simulierter Batterie-SoC
 
 
+class TagesPrognoseRechengrundlage(BaseModel):
+    """K3-10 («App: Prognose-Seiten» C3): womit die PV-Hälfte der Tagesprognose gerechnet ist. ``quelle``: ``solcast``,
+    wenn Solcast gewählt ist und für den Tag liefert, sonst ``eedc`` (Open-Meteo mit der eedc-Korrektur, auch im
+    Rückfall). ``gewaehlt``: die an der Anlage gewählte Prognosequelle vor dem Rückfall (``prognose_router``, Feld
+    ``gewuenscht``). Weichen beide ab — SFML oder NoxCast gewählt, Solcast ohne Daten —, nennt die Seite das (Stufe C4)."""
+    quelle: str
+    gewaehlt: str
+
+
 class TagesPrognoseResponse(BaseModel):
     """Kombinierte Verbrauchs- + PV- + Batterie-Prognose für einen Tag.
 
@@ -1235,3 +1248,5 @@ class TagesPrognoseResponse(BaseModel):
     # nichts"; die Speicher-Simulation daneben rechnet damit weiter („Speicher
     # lädt nicht"). Der Wert wird nicht ersetzt, nur beschriftet.
     hinweise: list[str] = []
+    # K3-10: die Rechengrundlage der PV-Hälfte — ``None``, wenn keine PV-Prognose vorliegt (dann sagt es ``hinweise``).
+    rechengrundlage: Optional[TagesPrognoseRechengrundlage] = None

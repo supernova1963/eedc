@@ -8,7 +8,7 @@ um ein Mitternachtsbündel mit Energie aus (D und D+1), dazu Tage mit
 
 ⚠ **Vier Stellen lesen die echte Uhr** (`date.today()`, Baseline in
 `test_konformitaet_echte_uhr_in_tests.py`): die Prüflinge
-`stratifizierung_endpoint`, `get_prognosen_genauigkeit`,
+`stratifizierung_endpoint`, `get_guete` (bis Stufe C4 `get_prognosen_genauigkeit`),
 `_check_pv_ueber_erfassung` und `_profil_from_db` bilden ihr Fenster selbst aus
 `date.today()` und nehmen keinen Stichtag entgegen. Die Proben legen ihre Tage
 deshalb relativ zu heute — die Zusicherungen hängen an keiner Uhrzeit (nur an
@@ -204,6 +204,9 @@ async def test_lernfaktor_laesst_d_und_d_plus_1_aus(db):
     r = await _get_lernfaktor_detail(a.id, db, quelle="openmeteo", heute=heute)
     assert r.tage_count == 8
     assert r.faktor == pytest.approx(1.0)
+    # Stufe C4 (O-10): die Zahl des Hinweises «(n von 7 Tagen)» zählt dieselben Tage wie die Stufe «gesamt».
+    from backend.services.lernfaktor import lerntage_gesamt
+    assert await lerntage_gesamt(a.id, db, heute) == r.tage_count
 
 
 async def test_genauigkeit_service_laesst_d_und_d_plus_1_aus(db):
@@ -217,14 +220,19 @@ async def test_genauigkeit_service_laesst_d_und_d_plus_1_aus(db):
 
 
 async def test_genauigkeit_route_laesst_d_und_d_plus_1_aus_der_mae(db):
-    from backend.api.routes.prognosen import get_prognosen_genauigkeit
+    """Seit Stufe C4 (O-10) über die Güte-Route: D und D+1 zählen nicht, die Tage bleiben in ``tage_liste`` sichtbar."""
+    from backend.api.routes.prognose_guete import get_guete
 
     a = await _anlage(db)
     heute = date.today()
     await _seed_prognose_tage(db, a.id, heute, buendel_tag=heute - timedelta(days=5))
-    r = await get_prognosen_genauigkeit(a.id, tage=30, ausreisser_ausblenden=False, zeitpunkt="abend", db=db)
-    assert r.openmeteo_mae_prozent == 0.0
-    assert r.anzahl_tage == 10                               # die Tage bleiben sichtbar
+    r = await get_guete(anlage_id=a.id, tage=30, stand="abend", db=db)
+    om = {z.quelle: z for z in r.guete.zeilen}["openmeteo"]
+    assert om.tagesfehler_kwh == 0.0
+    tage = {t.datum: t for t in r.tage_liste if t.ist_kwh is not None}
+    assert len(tage) == 10                                   # die Tage bleiben sichtbar
+    d = heute - timedelta(days=5)
+    assert {tage[x.isoformat()].grund for x in (d, d + timedelta(days=1))} == {"ohne_tagesvergleich"}
 
 
 async def test_checker_pv_ueber_erfassung_laesst_d_plus_1_aus(db):
@@ -250,16 +258,28 @@ async def test_checker_pv_ueber_erfassung_laesst_d_plus_1_aus(db):
 # ── Spike-Checker: Schwelle × Spanne (R3) ────────────────────────────────
 
 
-async def test_spike_checker_schwelle_mal_spanne(db):
+async def test_spike_checker_schwelle_mal_spanne(db, monkeypatch):
     from backend.services.daten_checker import DatenChecker
+    from backend.services.energie_profil import pv_ist_heute as pih
 
     a = await _anlage(db)
     d = date(2026, 5, 10)
     db.add(_tep(a.id, d, 12, pv_kw=30.0, spannen={"pv": 3}))      # 30 ≤ 15 × 3
-    db.add(_tep(a.id, d, 14, pv_kw=30.0))                          # 30 > 15
+    db.add(_tep(a.id, d, 14, pv_kw=30.0, einspeisung_kw=20.0))     # 30 > 15, 20 > 15
+    db.add(_tz(a.id, d, komponenten_kwh={"pv_1": 12.0, "sonstige_9": 25.0}))
     await db.commit()
     spikes = await DatenChecker(db)._spike_tage(a, d, d, 10.0)
-    assert spikes == {d: [(14, "pv_kw", 30.0)]}
+    assert spikes == {d: [(14, "einspeisung_kw", 20.0), (14, "pv_kw", 30.0)]}
+
+    # N-858 (Gernot 10.12.2026, «Nur PV prüfen»): hat ein sonstiger Erzeuger mit Zähler an dem Bestandstag geliefert, trägt
+    # `pv_kw` ihn mit und eine PV-Stundenmenge gibt es nicht (`pv_ist_heute.pv_stunden_der_tage`) — die PV-Achse bekommt
+    # keinen Befund, die Einspeisung wie bisher. Gegenprobe oben: ohne Erzeuger-Ziel derselbe Tag mit PV-Befund.
+    async def _ziele(_db, _aid, _stichtag):
+        return frozenset({"sonstige_9"})
+
+    monkeypatch.setattr(pih, "_ziele_sonstiger_erzeuger", _ziele)
+    spikes = await DatenChecker(db)._spike_tage(a, d, d, 10.0)
+    assert spikes == {d: [(14, "einspeisung_kw", 20.0)]}
 
 
 # ── Monats-Spitzen, Profil, Grundbedarf (monat.py) ───────────────────────

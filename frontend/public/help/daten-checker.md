@@ -201,7 +201,7 @@ Einzelne Befunde haben über Releases hinweg ihre Stufe gewechselt. Beispiele:
 ### 3.1 Alle Befunde <a name="alle-befunde"></a>
 
 <!-- erzeugt: scripts/daten-checker-handbuch.py §3 Anfang — nicht von Hand ändern -->
-eedc prüft **46 Kategorien** mit **199 Befunden** (gezählt an `CheckKategorie` und am Katalog der Handgriffe). Jeder Befund trägt genau einen Handgriff: eine **Aktion** mit Vorschau, einen **Sprung** an die Stelle, wo du ihn behebst, oder die **Auskunft** «Was gilt»; bestandene Prüfungen stehen gefaltet im Kopf ihrer Kategorie.
+eedc prüft **46 Kategorien** mit **202 Befunden** (gezählt an `CheckKategorie` und am Katalog der Handgriffe). Jeder Befund trägt genau einen Handgriff: eine **Aktion** mit Vorschau, einen **Sprung** an die Stelle, wo du ihn behebst, oder die **Auskunft** «Was gilt»; bestandene Prüfungen stehen gefaltet im Kopf ihrer Kategorie.
 
 | Befund | Abschnitt | Klasse | Knopf |
 | --- | --- | --- | --- |
@@ -277,6 +277,7 @@ eedc prüft **46 Kategorien** mit **199 Befunden** (gezählt an `CheckKategorie`
 | [Komponenten ohne Zusatz-Zähler für Tageswerte](#komponenten_ohne_zusatzzaehler) `komponenten_ohne_zusatzzaehler` | §4.6 | Sprung | Sensor zuordnen |
 | [Tage vor dem Umbau gerechnet](#tage_vor_umbau_ohne_regelmarke) `tage_vor_umbau_ohne_regelmarke` | §4.6 | Aktion | Tage neu aufbauen |
 | [Tage mit Mengen aus den gespeicherten Stundenwerten](#tage_ohne_kanal_deckung) `tage_ohne_kanal_deckung` | §4.6 | Auskunft | Was gilt |
+| [PV-Zähler liefert keine Stundenwerte](#pv_zaehler_ohne_stundenwerte) `pv_zaehler_ohne_stundenwerte` | §4.6 | Sprung | Zur Zuordnung |
 | [Tage mit mehr Einspeisung als Erzeugung](#einspeisung_groesser_erzeugung_tage) `einspeisung_groesser_erzeugung_tage` | §4.7 | Aktion | Tage neu aufbauen |
 | [Nachtrag nach eingefrorenem Zähler](#nachtrag_nach_eingefrorenem_zaehler) `nachtrag_nach_eingefrorenem_zaehler` | §4.7 | Auskunft | Was gilt |
 | [Stunden ohne Stundenwerte](#erfassung_stillstand) `erfassung_stillstand` | §4.7 | Auskunft | Was gilt |
@@ -349,6 +350,8 @@ eedc prüft **46 Kategorien** mit **199 Befunden** (gezählt an `CheckKategorie`
 | [PVGIS-Systemverluste vielleicht zu hoch](#pvgis_systemverluste_hoch) `pvgis_systemverluste_hoch` | §4.1 | Sprung | Prognose bearbeiten |
 | [Anlagenleistung passt nicht zu den Modulen](#anlagenleistung_passt_nicht_zu_modulen) `anlagenleistung_passt_nicht_zu_modulen` | §4.1 | Sprung | Anlage bearbeiten |
 | [Modulleistung weit über der Wechselrichter-Leistung](#wr_modulleistung_vielfach) `wr_modulleistung_vielfach` | §4.1 | Sprung | Gerät bearbeiten |
+| [Die gewählte Prognosequelle liefert keine Werte](#prognosequelle_liefert_nicht) `prognosequelle_liefert_nicht` | §4.1 | Sprung | Anlage bearbeiten |
+| [Hochgeladenes Horizontprofil vielleicht in falschen Richtungen gespeichert](#horizontprofil_alte_datei) `horizontprofil_alte_datei` | §4.1 | Sprung | Horizontprofil öffnen |
 | [Kein Strompreis vorhanden](#kein_strompreis) `kein_strompreis` | §4.2 | Sprung | Tarif anlegen |
 | [Strompreis-Tarife vorhanden](#strompreise_ok) `strompreise_ok` | §4.2 | bestanden | — |
 | [Einspeisung wird mit 0 ct/kWh gerechnet](#einspeisung_null_cent) `einspeisung_null_cent` | §4.2 | Sprung | Tarif bearbeiten |
@@ -480,7 +483,8 @@ Im **Standalone-Betrieb** kommen die Werte über MQTT (`eedc/<anlage>/…`-Topic
 
 **Was wird geprüft:** Pflicht-Stammdaten der Anlage (Inbetriebnahme, Leistung), die kWp-Konsistenz zwischen Anlage,
 PV-Modulen und Wechselrichtern, optionale Felder für PVGIS und Community-Vergleich (Koordinaten, Ort/PLZ) sowie die
-Performance Ratio gegenüber der PVGIS-Prognose, sobald genug Historie vorliegt.
+Performance Ratio gegenüber der PVGIS-Prognose, sobald genug Historie vorliegt — und ob die an der Anlage gewählte
+PV-Prognose-Quelle aus Home Assistant für heute einen Wert liefert.
 
 Bei Datumsbefunden unterscheidet eedc **Erzeuger** (PV-Module, Balkonkraftwerk) von allen anderen Geräten: Ein Erzeuger,
 der älter ist als die Anlage, deutet auf ein falsches Datum; ein E-Auto oder eine Heizung aus der Zeit davor ist normal
@@ -713,6 +717,64 @@ wahrscheinlicher als eine Auslegung, etwa die Wechselrichter-Leistung im kWp-Fel
 
 **Was ohne Handlung gilt**
 Die Zeile ändert keine Berechnung; eedc rechnet mit den eingetragenen Werten.
+
+#### Die gewählte Prognosequelle liefert keine Werte <a name="prognosequelle_liefert_nicht"></a>
+
+**Was eedc sieht**
+An der Anlage ist im Feld «PV-Prognose-Quelle für diese Anlage» eine Quelle aus Home Assistant gewählt — Solar Forecast
+ML, NoxCast oder Solcast über die Solcast-Integration —, für heute liegt von ihr aber kein Wert vor: eedc findet ihre
+Sensoren in Home Assistant nicht, oder der Sensor für heute hat keinen Wert. Bei NoxCast zählt auch dazu, dass Home
+Assistant mehr als ein NoxCast-System führt oder NoxCast seine Werte in einer Form liefert, die eedc nicht lesen kann. Die
+Meldung nennt den Grund. eedc rechnet solange mit der eigenen Prognose; in der Live-Sicht des Cockpits steht in der
+Kachel «Wetter heute» der Hinweis «… liefert aktuell keine Daten, eedc-Prognose aktiv.»
+
+Ist Home Assistant nicht erreichbar, prüft eedc die Quelle nicht — der Kopf des Daten-Checkers zählt die Prüfung dann als
+«nicht ausführbar (Home Assistant nicht erreichbar)». Solcast mit eigenem API-Schlüssel prüft der Daten-Checker nicht:
+jeder Abruf zählt gegen das Tageskontingent des Schlüssels.
+
+**Lösungsweg**
+1. In Home Assistant unter Einstellungen die Seite «Geräte & Dienste» öffnen und prüfen, ob die Integration der Quelle
+   läuft und ihre Sensoren Werte zeigen. Meldet die Integration einen Fehler, ihn dort beheben (etwa die Integration neu
+   laden oder neu anmelden).
+2. Zeigt die Integration Werte: am Befund **«Anlage bearbeiten»** klicken — das Anlagen-Formular öffnet sich im Abschnitt
+   «Steuerungen» am Feld «PV-Prognose-Quelle für diese Anlage». Prüfen, ob dort die Quelle steht, die du nutzen willst.
+3. Willst du die Quelle nicht mehr nutzen, dort «eedc-optimiert (Standard)» wählen und **«Speichern»**.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden. eedc merkt sich die Sensoren einer
+   Integration eine Weile (bis zu etwa 20 Minuten); steht die Zeile direkt nach der Reparatur noch da, später erneut
+   prüfen.
+
+**Was ohne Handlung gilt**
+Im Cockpit kommen die Prognosezahlen dieser Anlage aus der eedc-Prognose, bis die gewählte Quelle wieder einen Wert für
+heute liefert; dann nutzt eedc sie wieder, ohne dass du etwas tun musst. eedc repariert die Integration nicht und wechselt die
+gewählte Quelle nicht von selbst.
+
+#### Hochgeladenes Horizontprofil vielleicht in falschen Richtungen gespeichert <a name="horizontprofil_alte_datei"></a>
+
+**Was eedc sieht**
+Das Horizontprofil dieser Anlage stammt aus einer Datei, die eedc vor Version 4.4.0 eingelesen hat. Damals hat eedc die
+Richtungen der Datei verworfen und die Höhen gleichmäßig ab Nord verteilt. Bei der Horizont-Ausgabe von PVGIS (dort liegt
+0° im Süden) blieb so nur die Hälfte von Süd über West bis Nord übrig, rundum verteilt; bei einer Datei mit ungleich
+verteilten Richtungen liegen die Hindernisse in anderen Himmelsrichtungen. Die PVGIS-Prognose dieser Anlage rechnet mit
+diesem Profil. Die Meldung nennt die Zahl der Punkte.
+
+eedc erkennt eine alte Datei an der Zahl der Punkte: seit 4.4.0 speichert eedc 48 oder 360 Punkte. War deine Datei
+gleichmäßig ab Nord verteilt, hat eedc sie auch früher richtig gelesen — neu hochladen ändert dann nichts an der Rechnung und
+nimmt nur den Hinweis weg.
+
+**Lösungsweg**
+1. Am Befund **«Horizontprofil öffnen»** klicken — die Solarprognose öffnet sich. Den Abschnitt «Horizontprofil» aufklappen.
+2. Hast du die Datei noch: **«Eigene Datei»** wählen und sie neu hochladen. eedc liest jetzt die Richtungen der Datei:
+   eine Zeile je Richtung mit Azimut und Höhe, Azimut ab Nord (0°) im Uhrzeigersinn; die Horizont-Ausgabe von PVGIS liest
+   eedc unverändert. Hast du die Datei nicht mehr: **«Löschen»** — dann rechnet PVGIS mit seinem eigenen Geländeprofil.
+3. Danach die PVGIS-Prognose neu abrufen: im Abschnitt «Neue Prognose abrufen» **«Von PVGIS abrufen»**, die Vorschau
+   ansehen und **«Speichern & Aktivieren»**. Nach dem neuen Hochladen rechnet die aktive Prognose sonst weiter mit dem
+   alten Profil; nach «Löschen» holt eedc in der folgenden Nacht von selbst eine neue.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden.
+
+**Was ohne Handlung gilt**
+Die PVGIS-Prognose und alles, was mit ihr rechnet (Soll-Werte in Cockpit, Aussichten, Auswertungen und Berichten), behält das
+Profil in den falschen Richtungen. eedc kann die Richtungen der alten Datei nicht wiederherstellen und ändert das Profil nicht
+von selbst.
 
 ### 4.2 Strompreise
 
@@ -2576,6 +2638,13 @@ dem Energieprofil. Live-Anzeigen aus den Leistungs-Sensoren (W) funktionieren we
 > prüfen die MQTT-Topic-Abdeckung ([§4.8](#48-mqtt-topic-abdeckung)) bzw. Sensor-Mapping – HA-Statistics
 > ([§4.9](#49-sensor-mapping--ha-statistics)). Unmögliche Stundenwerte erfasst [§4.7](#47-energieprofil--plausibilitaet).
 
+> **Ausnahme PV-Zähler: liefert er Stundenwerte?** Für die PV-Zähler (PV-Module, Balkonkraftwerk, Anlagenzähler «PV
+> gesamt») prüft diese Kategorie zusätzlich, ob sie Stundenwerte liefern. Hatte ein zugeordneter PV-Zähler, der schon Werte
+> geliefert hat, an einem ganzen Tag der letzten 90 Tage für keine Stunde mit Sonne einen Wert, steht der Hinweis «PV-Zähler
+> «…» liefert seit … keine Stundenwerte» (bzw. «… hat an … Tagen keine Stundenwerte geliefert») mit dem Knopf **«Zur
+> Zuordnung»**. Nachtstunden ohne Wert und gemessene 0 kWh sind kein Ausfall. eedc füllt die Lücke nicht: wie in Home
+> Assistant steht ihre Menge in der ersten Stunde danach, die Tage der Lücke tragen 0 kWh — auch in der Prognosegüte.
+
 ---
 
 #### Basis-Zähler über eine andere Quelle befüllt <a name="basis_zaehler_manuell_ok"></a>
@@ -2747,20 +2816,60 @@ Eine automatische Umrechnung beim Start gibt es bewusst nicht.
 #### Tage mit Mengen aus den gespeicherten Stundenwerten <a name="tage_ohne_kanal_deckung"></a>
 
 **Was eedc sieht**
-An diesen Tagen kommen PV, Netz und Speicher weder aus der Langzeitstatistik von Home Assistant noch aus eigenen
+An diesen Tagen kommen PV, Netz oder Speicher nicht aus der Langzeitstatistik von Home Assistant und nicht aus eigenen
 Zählerständen. eedc liest ihre Mengen deshalb aus den gespeicherten Stunden- und Tageswerten — so wie vor der Umstellung.
 Typisch sind Tage vor dem ersten gespeicherten Zählerstand. Die Details nennen auch die Zahl der Tage mit der neuen
 Deckung. Ein Feld, dessen Statistik in Home Assistant (bei MQTT: dessen erster Zählerstand) erst später beginnt, macht
 einen Tag nicht mehr zu einem solchen Tag: vor seinem Beginn hat dieses Feld keinen Wert, die übrigen zählen aus den
-Kanälen weiter — wie in Home Assistant.
+Kanälen weiter — wie in Home Assistant. Ein Tag **nach** dem ersten gespeicherten Zählerstand steht hier, wenn an ihm die
+Stundenwerte eines Zählers fehlen, der vorher schon geliefert hat: eine Lücke der Quelle.
 
 **Lösungsweg**
-1. Nichts zu tun — das ist kein Fehler. Der Knopf **«Was gilt»** am Befund öffnet diesen Text.
-2. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile bleibt, solange es solche Tage gibt; sie macht nur
+1. Den Zeitraum in der Meldung ansehen. Tage vor dem ersten gespeicherten Zählerstand: nichts zu tun — das ist kein
+   Fehler. Der Knopf **«Was gilt»** am Befund öffnet diesen Text.
+2. Tage danach: dort hat ein Zähler keine Stundenwerte geliefert — ein Fehler der Quelle, den du an der Quelle behebst.
+   Ist es ein PV-Zähler, steht im Daten-Checker dazu der Hinweis **«PV-Zähler «…» liefert seit … keine Stundenwerte»**
+   (bzw. «… hat an … Tagen keine Stundenwerte geliefert»): seinem Lösungsweg folgen
+   ([PV-Zähler liefert keine Stundenwerte](#pv_zaehler_ohne_stundenwerte)). Bei einem anderen Zähler dieselben Schritte:
+   in Home Assistant die Statistik des Sensors prüfen, bei einem Zähler über MQTT die Publisher-Automation.
+3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile bleibt, solange es solche Tage gibt; sie macht
    sichtbar, welche Tage noch aus den gespeicherten Werten rechnen.
 
 **Was ohne Handlung gilt**
-Diese Tage rechnen weiter mit den gespeicherten Stunden- und Tageswerten.
+Diese Tage rechnen weiter mit den gespeicherten Stunden- und Tageswerten. eedc füllt eine Lücke der Quelle nicht: es
+schätzt die fehlenden Stunden nicht und verteilt keine Menge, wie Home Assistant.
+
+#### PV-Zähler liefert keine Stundenwerte <a name="pv_zaehler_ohne_stundenwerte"></a>
+
+**Was eedc sieht**
+Ein PV-Zähler der Anlage — ein PV-Modul, ein Balkonkraftwerk oder der Anlagenzähler «PV gesamt» — hatte an mindestens einem
+ganzen Tag der letzten 90 Tage für keine Stunde mit Sonne einen Stundenwert, obwohl er davor schon Werte geliefert hat. Die
+Meldung nennt den Zähler und, solange die Lücke andauert, seit wann; die Details nennen jeden Zeitraum mit Beginn und Ende.
+Die Nacht zählt nicht — ein Wechselrichter, der nachts abschaltet, ist kein Ausfall —, und ein Zähler, der 0 kWh meldet
+(Winter, Schnee), liefert Werte. Der heutige Tag zählt erst, wenn seine Stunden mit Sonne vorbei sind.
+
+eedc prüft das nur, solange es die Werte des Zählers übernimmt: bei einem Sensor aus Home Assistant, wenn die
+Langzeitstatistik erreichbar ist, bei einem Zähler über MQTT, wenn der Empfang verbunden ist. Sonst zählt der Kopf des
+Daten-Checkers die Prüfung als «nicht ausführbar» mit dem Grund.
+
+**Lösungsweg**
+1. Am Befund **«Zur Zuordnung»** klicken — [Datenquellen](eedc:/einstellungen/datenquellen) (*Einstellungen → Datenquellen*)
+   öffnet sich beim genannten Feld. Prüfen, ob dort der Sensor bzw. das MQTT-Topic steht, das den Ertrag dieses Zählers misst.
+2. Bei einem Sensor aus Home Assistant: in Home Assistant unter *Einstellungen → Werkzeuge → Statistik* (ältere Versionen:
+   *Entwicklerwerkzeuge → Statistik*) den Sensor aus der Meldung suchen. Fehlt er dort, meldet Home Assistant ein Problem mit
+   ihm oder zeigt der Sensor «Nicht verfügbar», das an seiner Integration beheben — etwa den Wechselrichter wieder verbinden
+   oder die Integration neu laden.
+3. Bei einem Zähler über MQTT: die Publisher-Automation prüfen — läuft sie noch, liefert ihre Quelle?
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — liefert der Zähler wieder Stundenwerte, nennt die Meldung keinen
+   laufenden Ausfall mehr. Ein abgeschlossener Zeitraum bleibt in der Zeile, bis er 90 Tage zurückliegt: so lange zählen ihn
+   auch die Prognosegüte und die Spanne.
+
+**Was ohne Handlung gilt**
+eedc schätzt die fehlenden Stunden nicht und verteilt keine Menge: wie in Home Assistant steht die Menge einer Lücke in der
+ersten Stunde, die der Zähler wieder liefert, und die Tage der Lücke tragen für ihn 0 kWh. So gehen sie auch in die
+Prognosegüte, den Nutzen der Korrektur und die Spanne der Prognose ein. Solange der Zähler nichts liefert, zählt eedc für
+ihn 0 kWh, wie Home Assistant; ist er der einzige PV-Zähler der Anlage, steht der Export-Sensor «Prognose-Abweichung heute»
+ab der ersten Sonnenstunde auf −100 %.
 
 ### 4.7 Energieprofil – Plausibilität <a name="47-energieprofil--plausibilitaet"></a>
 
@@ -2780,6 +2889,14 @@ Zähler.
 Lücke in Home Assistant (in der Stundentabelle beschriftet „enthält n Stunden“) oder den Nachtrag nach Stunden mit
 unverändertem Stand, gilt kWp × 1,5 × Stunden seit der letzten Änderung (höchstens 24 Stunden) — sonst würde jeder echte
 Nachtrag als unmöglicher Wert gemeldet. Dieselbe Regel entscheidet beim Rechnen der Tage, ob eine Menge verworfen wird.
+
+**Ein BHKW oder Windrad hat keine Schwelle (seit v4.4.0):** Die Schwelle gilt deinen PV-Modulen und
+Balkonkraftwerken. Die Erzeugung eines Geräts „Sonstiges“ mit Erzeugungszähler (etwa ein BHKW) zählt eedc, wie der Zähler
+sie liefert — auch wenn sie allein oder zusammen mit der PV über der Schwelle liegt. Bis dahin verwarf eedc beim Rechnen
+eines solchen Tages die Stunden des BHKW oder gleich die ganze Stunde samt PV, wenn beide zusammen über der Schwelle lagen.
+An einem Tag aus eigenen Stundenwerten, an dem ein solcher Erzeuger geliefert hat, prüft der Daten-Checker die PV nicht
+auf unmögliche Stundenwerte — die Stundenwerte tragen PV und Erzeuger zusammen, die PV allein kennt eedc für diese Stunden
+nicht. Die Einspeisung prüft er weiter.
 
 > **Tage aus der Langzeitstatistik von Home Assistant.** Die Prüfung auf unmögliche Stundenwerte schaut nur auf Tage aus
 > eigenen Stundenwerten; der Verdacht auf PV-Doppelerfassung ([§4.18](#418-pv-doppelerfassung)) zählt für den
@@ -2933,7 +3050,8 @@ Dieser Tag enthält mindestens eine Stunde, in der PV oder Einspeisung über der
 Stunde; trägt die Stunde die Energie einer Lücke von n Stunden, gilt die n-fache Schwelle) — so viel erzeugt keine Anlage
 in dieser Zeit. Häufige Ursache ist ein Neustart während des Tages, bei dem ein verzerrter
 Zählerstand gespeichert wurde. Die Details nennen Stunde und Wert. Geprüft werden die letzten 30 Tage, und nur Tage aus
-eigenen Stundenwerten.
+eigenen Stundenwerten. Die Schwelle gilt der PV: ein BHKW oder Windrad (Gerät „Sonstiges“ mit Erzeugungszähler) hat keine,
+und an einem Tag, an dem es geliefert hat, prüft eedc die PV-Stunden nicht (die Stundenwerte tragen beide zusammen).
 
 **Lösungsweg**
 1. Am Befund **«Tag neu aufbauen»** klicken, die Vorschau lesen und **«Anwenden»** — eedc holt die Zählerstände des Tages
@@ -2996,9 +3114,8 @@ Wie ein Topic eingerichtet wird, steht im Handbuch Einstellungen,
 #### MQTT-Empfang eingeschaltet, aber nicht verbunden <a name="mqtt_subscriber_laeuft_nicht"></a>
 
 **Was eedc sieht**
-Der Empfang über MQTT ist eingeschaltet, aber er läuft nicht — meist, weil eedc beim letzten Start keine Verbindung zum
-Broker aufbauen konnte, etwa weil der Broker nicht erreichbar ist oder die Zugangsdaten nicht stimmen. Über MQTT kommen
-dann keine Werte an.
+Der Empfang über MQTT ist eingeschaltet, aber eedc ist nicht mit dem Broker verbunden — der Broker ist nicht erreichbar,
+lehnt die Verbindung ab, oder die Zugangsdaten stimmen nicht. Über MQTT kommen dann keine Werte an.
 
 **Lösungsweg**
 1. Am Befund **«Zur Verbindung»** klicken — die MQTT-Broker-Verbindung öffnet sich.
@@ -3512,41 +3629,54 @@ Monat und Jahr. Die Meldung nennt je Fund Feld, Sensor, Tag, Stunde und die Meng
 Dasselbe gilt, wenn die Statistik eines Sensors in Home Assistant gar nicht bei 0 beginnt, sondern mit einem großen Stand —
 etwa, weil sie importiert wurde: Home Assistant zählt diesen Stand als Menge der ersten Stunde, eedc ebenso. Die Meldung sagt
 dann „die Statistik beginnt mit diesem Stand statt bei 0“. eedc nennt das nur, wenn der Stand mehr
-ist, als eine Anlage in einer Stunde erzeugen oder verbrauchen kann.
+ist, als eine Anlage in einer Stunde erzeugen oder verbrauchen kann. Hat Home Assistant für den Sensor inzwischen auch
+Werte vor dieser ersten Stunde — etwa, weil die ältere Historie später importiert wurde —, beginnt die Statistik nicht
+wirklich mit diesem Stand: eedc holt diese Werte beim nächtlichen Abgleich von selbst nach, und die Meldung verschwindet
+(Schritt 1).
 
 Ein dritter Fall betrifft die **gefahrenen Kilometer** (Feld „Gefahrene km“): Tag und Tabelle zählen die Zunahme des Kilometerstands, der Monatswert
 (Vorschlag im Monatsabschluss, „Aus HA laden“) die Summe der Statistik. Beginnt Home Assistant die Summe mitten in der Reihe
 neu — meist nach einer Lücke in der Statistik —, während der Stand weiterläuft, stehen für denselben Monat zwei Zahlen. Die
 Meldung sagt dann „die Summe beginnt neu, der Stand läuft weiter“ und nennt den Tag mit beiden Tageszahlen. Steht nur
-dieser Fall in der Zeile, hat sie keinen Knopf: der Lösungsweg liegt in Home Assistant (Schritt 5).
+dieser Fall in der Zeile, hat sie keinen Knopf: der Lösungsweg liegt in Home Assistant (Schritt 6).
 
 **Lösungsweg**
-1. In Home Assistant unter *Einstellungen → Werkzeuge → Statistik* (in älteren Home-Assistant-Versionen: *Entwicklerwerkzeuge → Statistik*) den genannten Sensor suchen und beim Symbol „Summe anpassen“ den Dialog
+1. **Beginnt die Statistik mit einem großen Stand** (die Meldung sagt „die Statistik beginnt mit diesem Stand statt bei 0“):
+   zuerst am Befund **«Aus Home Assistant neu übernehmen»** klicken, die Vorschau lesen und **«Anwenden»**. Hat Home
+   Assistant inzwischen Werte vor dieser ersten Stunde (etwa eine importierte Historie), holt eedc sie, bildet die Tage ab
+   dort neu, und der Befund verschwindet — ohne Klick geschieht das beim nächtlichen Abgleich. Einen Monat, den du schon
+   gespeichert hast, ändert eedc dabei nicht: den übernimmst du selbst neu (Schritt 4); abgeschlossene Monate nennt der
+   Daten-Checker danach mit „Gespeicherter Monatswert passt nicht mehr zur Quelle“, den laufenden Monat erst, wenn er vorbei ist. Nur wenn
+   der Befund bleibt, beginnt die Statistik in Home Assistant wirklich mit diesem Stand — dann weiter mit Schritt 2.
+   Schließen die importierten Summen nicht an die späteren an, zeigt eedc nach dem Nachholen wie Home Assistant eine
+   negative Stunde und einen negativen Monat; zu berichtigen ist dann die Statistik in Home Assistant (wie in Schritt 2),
+   danach **«Aus Home Assistant neu übernehmen»**.
+2. In Home Assistant unter *Einstellungen → Werkzeuge → Statistik* (in älteren Home-Assistant-Versionen: *Entwicklerwerkzeuge → Statistik*) den genannten Sensor suchen und beim Symbol „Summe anpassen“ den Dialog
    „Eine Statistik anpassen“ öffnen: unter „Zeitpunkt auswählen“ die Zeit des Sprungs in der genannten Stunde wählen, bei
    „Neuer Wert“ die echte Menge eintragen und „Anpassen“ drücken. Beginnt die Statistik mit einem großen Stand, ist das
    die erste Stunde der Statistik, und die echte Menge ist das, was in dieser ersten Stunde wirklich gezählt wurde.
-2. Zurück in eedc am Befund **«Aus Home Assistant neu übernehmen»** klicken, die Vorschau lesen und **«Anwenden»** —
+3. Zurück in eedc am Befund **«Aus Home Assistant neu übernehmen»** klicken, die Vorschau lesen und **«Anwenden»** —
    eedc holt die berichtigte Statistik und baut den Tag des größten Funds neu auf. Ohne Klick gleicht eedc die
    Statistik beim nächtlichen Abgleich von selbst ab.
-3. Hast du einen betroffenen Monat schon gespeichert (mit «Aus HA laden» oder per Import), den Monat unter
+4. Hast du einen betroffenen Monat schon gespeichert (mit «Aus HA laden» oder per Import), den Monat unter
    [Monatsdaten](eedc:/einstellungen/daten?block=monatsdaten) öffnen und mit «Aus HA laden» neu übernehmen — ein
    gespeicherter Monat ändert sich nicht von allein.
-4. **Zählerstand** (Gas, Wasser, Öl, Kilometerstand; die Meldung sagt es): hier rechnen Tag und Tabelle mit dem Stand, den
+5. **Zählerstand** (Gas, Wasser, Öl, Kilometerstand; die Meldung sagt es): hier rechnen Tag und Tabelle mit dem Stand, den
    der Sensor anzeigt, und „Summe anpassen“ ändert daran nichts (bei gefahrenen Kilometern liest der Monatswert die Summe,
-   siehe Schritt 5). Wurde der Zähler getauscht, führe den neuen als eigenes Gerät: unter
+   siehe Schritt 6). Wurde der Zähler getauscht, führe den neuen als eigenes Gerät: unter
    *Einstellungen → Komponenten* am alten Gerät ein «Stilllegungsdatum (optional)» setzen, den Haken «Aktiv (in
    Berechnungen berücksichtigen)» stehen lassen und den neuen Zähler als eigenes Gerät anlegen (Handbuch Einstellungen,
    Verbrauchszähler). Beim nächsten Tausch zählt kein Sprung, wenn du in Home Assistant für den neuen Zähler einen eigenen
    Sensor oder Helfer anlegst, ihn in eedc unter [Datenquellen](eedc:/einstellungen/datenquellen) dem Feld zuordnest
    und im Dialog «Bisherige Werte bleiben» wählst.
-5. **Summe beginnt neu, der Stand läuft weiter** (gefahrene Kilometer; die Meldung sagt es) — zwei Wege.
-   **Weg 1, die Summe in Home Assistant berichtigen:** wie in Schritt 1 „Summe
+6. **Summe beginnt neu, der Stand läuft weiter** (gefahrene Kilometer; die Meldung sagt es) — zwei Wege.
+   **Weg 1, die Summe in Home Assistant berichtigen:** wie in Schritt 2 „Summe
    anpassen“ öffnen, unter „Zeitpunkt auswählen“ die genannte Stunde wählen und bei „Neuer Wert“ die Zunahme des Stands in
    dieser Stunde eintragen (der Unterschied der beiden Stände, die die Meldung in Klammern nennt), dann „Anpassen“. eedc
    gleicht die berichtigte Statistik beim nächtlichen Abgleich von selbst ab. Sofort geht es in der
    [Reparatur-Werkbank](eedc:/einstellungen/daten?block=energieprofil&karte=werkbank)
    (*Einstellungen → Daten → Energieprofil-Pflege*): unter „Operation“ **«Aus Home Assistant neu übernehmen»** wählen, unter „Tag“ den Tag aus der
-   Meldung, **«Plan erstellen»**, die Vorschau lesen und **«Operation ausführen»**. Für gespeicherte Monate danach Schritt 3 — oder den Monat unter
+   Meldung, **«Plan erstellen»**, die Vorschau lesen und **«Operation ausführen»**. Für gespeicherte Monate danach Schritt 4 — oder den Monat unter
    [Monatsdaten](eedc:/einstellungen/daten?block=monatsdaten) von Hand berichtigen. Damit zählen Tag, Tabelle und Monatswert
    dieselbe Zahl (auf den Kilometer genau); die Kilometer der Lücke stehen dann im Tag des Neubeginns, wie der Stand sie
    zeigt. Ein schon gespeicherter Monat ändert sich erst, wenn du ihn neu übernimmst oder von Hand berichtigst.
@@ -3557,8 +3687,9 @@ dieser Fall in der Zeile, hat sie keinen Knopf: der Lösungsweg liegt in Home As
    innerhalb der Statistik des zugeordneten Sensors verwirft eedc nicht; die Operation «Werte eines Felds vor einem
    Zeitpunkt verwerfen» gilt für ein Home-Assistant-Feld nur vor dem Beginn seiner Statistik.
 
-6. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — nach den Schritten 1 und 2 (bzw. 5, Weg 1 nach dem Abgleich oder
-   Weg 2) ist der Befund aus der Liste verschwunden. Ein Sprung an einem Zählerstand (Schritt 4) bleibt stehen; die Zeile erklärt ihn weiterhin.
+7. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — nach Schritt 1 (wenn Home Assistant frühere Werte führt) bzw. den
+   Schritten 2 und 3 (bzw. 6, Weg 1 nach dem Abgleich oder Weg 2) ist der Befund aus der Liste verschwunden. Ein Sprung an
+   einem Zählerstand (Schritt 5) bleibt stehen; die Zeile erklärt ihn weiterhin.
 
 Bleibt der Befund danach: stell deine Frage im Forum oder auf GitHub. Bitten wir dich dort um das Diagnose-Paket:
 im Kopf des Daten-Checkers **«Diagnose-Paket»** öffnen, **«Herunterladen»** und die Datei
@@ -3571,17 +3702,18 @@ und Tabelle bei der Zunahme des Stands und der Monatswert bei der Summe — für
 
 ### 4.8j Zählerstände – Gespeicherter Monatswert passt nicht mehr <a name="48j-zaehlerstaende--gespeicherter-monatswert-passt-nicht-mehr"></a>
 
-Ein Wechsel der Quelle mit «Bisherige Werte bleiben» oder ein eingetragener Zählertausch ändert, was eedc für einen Monat
-aus der Quelle bildet. Ein Monatswert, den du vorher gespeichert hast (Monatsabschluss, «Aus HA laden», Import),
+Ein Wechsel der Quelle mit «Bisherige Werte bleiben», ein eingetragener Zählertausch, die Übernahme der Werte des
+zugeordneten Sensors oder das Nachholen früherer Werte aus Home Assistant ändert, was eedc für einen Monat aus der Quelle
+bildet. Ein Monatswert, den du vorher gespeichert hast (Monatsabschluss, «Aus HA laden», Import),
 bleibt dabei, wie er ist — und alles, was eedc für diesen Monat zeigt, rechnet mit ihm. Diese Kategorie nennt einen solchen
 Monat, wenn der gespeicherte Wert und der Wert, den die Quelle heute für den ganzen Monat ergibt, um mindestens 1 kWh
 auseinanderliegen (dieselbe Schwelle wie die Vorschau von «Monatsdaten aus HA-Statistik laden»).
 
-**Was kein Befund ist.** Ein Monat, den kein Wechsel berührt; ein Monat nach dem Monat, in dem der Wechsel eingetragen wurde
-(diesen Wert hast du schon mit dem Wechsel gespeichert); ein Monat ohne gespeicherten Wert; ein Monat, für den eedc heute
+**Was kein Befund ist.** Ein Monat, den kein solcher Anlass berührt; ein Monat nach dem Monat des Anlasses
+(diesen Wert hast du schon danach gespeichert); ein Monat ohne gespeicherten Wert; ein Monat, für den eedc heute
 keinen vollen Wert hat (fehlt Home Assistant am Monatsende die Statistik des Sensors, vergleicht eedc diesen Monat nicht);
-der laufende Monat; ein
-Wert, den du im Monatsabschluss mit «gespeicherten behalten» bewusst behalten hast. Nicht geprüft werden der
+der laufende Monat. Ein Wert, den du im Monatsabschluss mit «gespeicherten behalten» bestätigt hast, bleibt ein Befund:
+die Warnung bleibt stehen und nennt beide Werte. Nicht geprüft werden der
 Anlagen-PV-Zähler (sein Monatswert ist die Summe je Modul) und Felder, deren Werte eedc nicht stündlich mitschreibt.
 
 ---
@@ -3592,11 +3724,15 @@ Anlagen-PV-Zähler (sein Monatswert ist die Summe je Modul) und Felder, deren We
 Für diesen Monat ist ein Monatswert gespeichert, und ein Wechsel der Quelle («Bisherige Werte bleiben») oder ein eingetragener
 Zählertausch hat seither geändert, was die Quelle für diesen Monat ergibt — um mindestens 1 kWh. Dazu zählt auch die Übernahme
 der Werte des zugeordneten Sensors ab dem Beginn seiner Statistik in Home Assistant, die eedc nach «Bisherige Werte bleiben»
-und einmal beim Update macht: ab diesem Beginn zeigt eedc für den Monat die Werte dieses Sensors. eedc prüft
-nur Monate bis zu dem Monat, in dem der Wechsel eingetragen wurde; einen späteren Monat hast du schon mit dem Wechsel gespeichert.
+und einmal beim Update macht: ab diesem Beginn zeigt eedc für den Monat die Werte dieses Sensors. Ebenso das Nachholen
+früherer Werte: führt Home Assistant für den zugeordneten Sensor inzwischen Werte vor dem bisherigen Beginn (etwa eine
+importierte Historie), holt eedc sie beim nächtlichen Abgleich oder mit «Aus Home Assistant neu übernehmen» nach und bildet
+die Monate ab dort neu. eedc prüft
+nur Monate bis zu dem Monat, in dem der Wechsel eingetragen, die Werte übernommen oder nachgeholt wurden; einen späteren
+Monat hast du danach schon gespeichert.
 Fehlt Home Assistant am Monatsende die Statistik des Sensors, vergleicht eedc diesen Monat nicht. Die
 Meldung nennt Feld und Monat, die Details den gespeicherten Wert, den Wert der Quelle und seit wann er gilt (Wechsel,
-Zählertausch oder Übernahme). Alles, was eedc für
+Zählertausch, Übernahme oder Nachholen). Einen gespeicherten laufenden Monat nennt eedc erst, wenn er vorbei ist. Alles, was eedc für
 diesen Monat zeigt, rechnet mit dem gespeicherten Wert.
 
 **Lösungsweg**
@@ -3606,9 +3742,10 @@ diesen Monat zeigt, rechnet mit dem gespeicherten Wert.
    **«Sensorwert übernehmen»**, wenn dort derselbe Wert steht.
 3. **«Speichern & abschließen»** klicken. Bei einer Wallbox zieht eedc dabei die gespeicherte Netz-Ladung mit: sie wird Ladung
    minus «Ladung PV» (Ladung 164,9 und PV 40 ergeben Netz 124,9 kWh, 40 + 124,9 = 164,9).
-4. Soll der gespeicherte Wert bleiben (etwa, weil er von einem geeichten Zähler abgelesen ist): im Formular beim Feld
-   **«gespeicherten behalten»** wählen und speichern — dann nennt eedc den Monat nicht mehr.
-5. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — der Monat ist aus der Liste verschwunden.
+4. Soll der gespeicherte Wert bleiben (etwa, weil er von einem geeichten Zähler abgelesen ist): nichts zu tun. Die Warnung
+   bleibt stehen und nennt beide Werte.
+5. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — hast du den Wert der Quelle übernommen, ist der Monat aus der Liste
+   verschwunden.
 
 **Was ohne Handlung gilt**
 Der gespeicherte Monatswert bleibt, und eedc rechnet den Monat weiter mit ihm. Tageswerte und die Tagesansicht folgen der

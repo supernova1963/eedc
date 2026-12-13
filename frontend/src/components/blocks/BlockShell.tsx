@@ -15,15 +15,25 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp, ArrowDown, ChevronDown, ChevronsDown, ChevronsUp, Maximize2, RotateCcw,
 } from 'lucide-react'
-import type { Block } from './types'
+import type { Block, BlockAnsicht } from './types'
 import { FokusVollbild } from './FokusVollbild'
 import { FokusFehltOverlay } from './FokusFehlt'
 import { EinbettenKnopf } from './EinbettenKnopf'
 import { useDeepLinkFokus } from '../../hooks/useDeepLinkFokus'
+import { SegmentControl } from '../ui'
 
 // ─── Persistenz Klappzustand + Reihenfolge (detLAN #243 A4) ───────────────────
 const LS_PREFIX = 'eedc-bloecke:'
-interface BlockState { order?: string[]; zu?: string[] }
+/** `tabelle`: Blöcke mit Umschalter («Weg 2», `Block.umschalter`), an denen der Anwender «Tabelle» gewählt hat — gemerkt wie
+ *  der Klapp-Zustand (Gernot 12.12.2026); ohne Eintrag gilt das Diagramm. */
+interface BlockState { order?: string[]; zu?: string[]; tabelle?: string[] }
+
+/** Beschriftung des Umschalters im Kopf eines Blocks («Weg 2»). Im Fokus/Vollbild trägt derselbe Umschalter die Beschriftung
+ *  des Overlays («Chart | Tabelle»). */
+const UMSCHALTER_OPTIONEN = [
+  { key: 'chart', label: 'Diagramm' },
+  { key: 'tabelle', label: 'Tabelle' },
+] as const satisfies readonly { key: BlockAnsicht; label: string }[]
 
 export function ladeBlockState(key: string): BlockState {
   try {
@@ -33,7 +43,7 @@ export function ladeBlockState(key: string): BlockState {
     return {}
   }
 }
-/** Schreibt nur die übergebenen Teile (`order` und/oder `zu`); der andere Teil bleibt, wie er gespeichert ist. */
+/** Schreibt nur die übergebenen Teile (`order`, `zu` und/oder `tabelle`); die anderen bleiben, wie sie gespeichert sind. */
 export function speichereBlockState(key: string, state: BlockState) {
   try {
     localStorage.setItem(LS_PREFIX + key, JSON.stringify({ ...ladeBlockState(key), ...state }))
@@ -49,6 +59,17 @@ function loescheBlockState(key: string) {
   }
 }
 
+/** Setzt jede ID aus `neue` hinter ihren nächsten Vorgänger in der Block-Liste `ids`, der schon in `liste` steht (sonst
+ *  an den Anfang) — dieselbe Regel wie für neue Blöcke ohne gespeicherte Reihenfolge. */
+function reiheEin(liste: string[], neue: string[], ids: string[]): string[] {
+  const next = [...liste]
+  for (const id of neue) {
+    const vorgaenger = ids.slice(0, ids.indexOf(id)).reverse().find((v) => next.includes(v))
+    next.splice(vorgaenger === undefined ? 0 : next.indexOf(vorgaenger) + 1, 0, id)
+  }
+  return next
+}
+
 export function BlockShell({
   bloecke,
   sortierbar = false,
@@ -57,6 +78,7 @@ export function BlockShell({
   oeffneBeimMount,
   oeffnenAnlass,
   voranstellen,
+  einreihen,
   einbettenZusatz,
 }: {
   bloecke: Block[]
@@ -81,6 +103,10 @@ export function BlockShell({
    *  ohne gespeicherte Reihenfolge gilt die Block-Liste). Wirkt nur beim
    *  ersten Auftauchen der ID; wer ihn danach verschiebt, behält seine Wahl. */
   voranstellen?: string[]
+  /** Block-IDs, die als NEUE ID in einer gespeicherten Reihenfolge hinter ihren Vorgänger der Block-Liste kommen statt
+   *  ans Ende — für einen Block, der aus einem bestehenden herausgelöst wurde und an dessen Stelle stehen soll
+   *  (Sonnenbahn, 12.12.2026). Wirkt nur beim ersten Auftauchen der ID; wer ihn danach verschiebt, behält seine Wahl. */
+  einreihen?: string[]
   /** Nachlauf 4.2.1 N5: weitere Parameter für die Adresse von «Link / Einbetten» (z. B. `{ geraet: '31' }` auf einer
    *  Typ-Seite mit mehreren Geräten) — reicht sie an {@link EinbettenKnopf} durch. */
   einbettenZusatz?: Record<string, string>
@@ -91,7 +117,7 @@ export function BlockShell({
   // Gemerkt wird nur, was der Anwender selbst gestellt hat (Entscheid Gernot 3.12.2026): Klapp-Zustand nach einem Klapp-Klick,
   // Reihenfolge nach einem Verschieben — je für sich. Ein schon gespeicherter Teil wird wie bisher bei jeder Änderung
   // nachgeschrieben. Vorher schrieb schon der erste Render, und ein Zwischen-Render ohne die späten Blöcke wurde zum «Zustand».
-  const gemerkt = useRef({ order: start.order !== undefined, zu: start.zu !== undefined })
+  const gemerkt = useRef({ order: start.order !== undefined, zu: start.zu !== undefined, tabelle: start.tabelle !== undefined })
   // Ein Block, den diese Instanz zum ersten Mal sieht (er kommt mit einem späteren Abruf oder beim Blättern), folgt seiner
   // Voreinstellung (`defaultOpen === false` ⇒ zu), solange beim Öffnen der Sicht kein Klapp-Zustand gespeichert war — sonst
   // hinge das Bild davon ab, ob seine Antwort vor oder nach dem ersten Render kam. Mit gespeichertem Zustand wie bisher.
@@ -107,7 +133,8 @@ export function BlockShell({
     // Reihenfolge nicht zerstören.
     const neu = ids.filter((id) => !gespeichert.includes(id))
     const vorn = neu.filter((id) => voranstellen?.includes(id))
-    return [...vorn, ...gespeichert, ...neu.filter((id) => !vorn.includes(id))]
+    return reiheEin([...vorn, ...gespeichert, ...neu.filter((id) => !vorn.includes(id) && !einreihen?.includes(id))],
+      neu.filter((id) => einreihen?.includes(id) && !vorn.includes(id)), ids)
   })
   const [zu, setZu] = useState<Set<string>>(() => {
     // D14-2: Klapp-Zustand wird überall gemerkt (die A3-Flüchtigkeit der
@@ -131,11 +158,25 @@ export function BlockShell({
     })
   }, [oeffneBeimMount, oeffnenAnlass])
 
+  // «Weg 2»: die Blöcke mit Umschalter, an denen «Tabelle» gewählt ist (Lücken-fest wie `zu`: IDs absenter Blöcke bleiben).
+  const [tabelleWahl, setTabelleWahl] = useState<Set<string>>(() => new Set(start.tabelle ?? []))
+  const ansichtVon = (id: string): BlockAnsicht => (tabelleWahl.has(id) ? 'tabelle' : 'chart')
+  const stelleAnsicht = (id: string, ansicht: BlockAnsicht) => {
+    const next = new Set(tabelleWahl)
+    if (ansicht === 'tabelle') next.add(id)
+    else next.delete(id)
+    gemerkt.current.tabelle = true
+    setTabelleWahl(next)
+  }
+
   const [fokusState, setFokus] = useState<string | null>(null)
   // FD-1: Ein `#/<sicht>?fokus=<block-id>` öffnet diesen Block beim Laden — als
   // Deep-Link-Ansicht (kein Zurück, kein ESC, Park read-only). Der Parameter ist
   // ein EINGANG, kein Spiegel: ⤢ und „Zurück" schreiben die Adresse nicht.
   const deep = useDeepLinkFokus()
+  // Deep-Link-Ansicht eines Blocks mit Umschalter: die Adresse (`&ansicht=tabelle`) nennt den Start, gemerkt wird nichts —
+  // die Karte im HA-Dashboard soll zeigen, was bestellt ist, nicht die Wahl des Anwenders am Gerät.
+  const [deepAnsicht, setDeepAnsicht] = useState<BlockAnsicht>(deep.ansicht)
   // Letzte Meta des fokussierten Blocks — damit das Vollbild Titel/Icon behält,
   // falls der Block kurzzeitig aus der Liste fällt (Lücken-Tag).
   const lastFokusMeta = useRef<Pick<Block, 'title' | 'icon' | 'farbe'> | null>(null)
@@ -186,11 +227,13 @@ export function BlockShell({
         }
         return next
       }
-      // Mit gespeicherter Reihenfolge wie bisher: neue IDs hinten anhängen (bzw. vorn, `voranstellen`).
+      // Mit gespeicherter Reihenfolge wie bisher: neue IDs hinten anhängen (bzw. vorn, `voranstellen`; hinter den
+      // Vorgänger, `einreihen`).
       const vorn = neu.filter((id) => voranstellen?.includes(id))
-      return [...vorn, ...prev, ...neu.filter((id) => !vorn.includes(id))]
+      return reiheEin([...vorn, ...prev, ...neu.filter((id) => !vorn.includes(id) && !einreihen?.includes(id))],
+        neu.filter((id) => einreihen?.includes(id) && !vorn.includes(id)), ids)
     })
-  }, [ids, byId, voranstellen, oeffneBeimMount])
+  }, [ids, byId, voranstellen, einreihen, oeffneBeimMount])
 
   // Default-Klappzustand (defaultOpen === false → eingeklappt) für den Reset.
   const defaultZu = useMemo(
@@ -204,18 +247,19 @@ export function BlockShell({
     const sameOrder = sichtbar.length === ids.length && sichtbar.every((id, i) => id === ids[i])
     const sichtbarZu = [...zu].filter((id) => ids.includes(id))
     const sameZu = sichtbarZu.length === defaultZu.length && defaultZu.every((id) => zu.has(id))
-    return sameOrder && sameZu
-  }, [order, ids, zu, defaultZu])
+    return sameOrder && sameZu && ![...tabelleWahl].some((id) => ids.includes(id))
+  }, [order, ids, zu, defaultZu, tabelleWahl])
   const zuruecksetzen = () => {
     // «zurücksetzen» = wie eine Sicht, in der der Anwender nichts gestellt hat: nichts mehr gespeichert, Block-Liste der
     // Sicht, Voreinstellungen — auch für Blöcke, die danach erst erscheinen.
-    gemerkt.current = { order: false, zu: false }
+    gemerkt.current = { order: false, zu: false, tabelle: false }
     voreinstellungFuerNeue.current = true
     gesehen.current = new Set(ids)
     loescheBlockState(persistKey)
     // Aktuelle Blöcke in Natur-Reihenfolge nach vorn; absente (Lücken-Tag-)IDs dahinter.
     setOrder([...ids, ...order.filter((id) => !ids.includes(id))])
     setZu(new Set(defaultZu))
+    setTabelleWahl(new Set())
     setFokus(null)
   }
 
@@ -235,8 +279,9 @@ export function BlockShell({
     const teil: BlockState = {}
     if (gemerkt.current.order) teil.order = order
     if (gemerkt.current.zu) teil.zu = [...zu]
-    if (teil.order || teil.zu) speichereBlockState(persistKey, teil)
-  }, [persistKey, order, zu])
+    if (gemerkt.current.tabelle) teil.tabelle = [...tabelleWahl]
+    if (teil.order || teil.zu || teil.tabelle) speichereBlockState(persistKey, teil)
+  }, [persistKey, order, zu, tabelleWahl])
 
   // R13-1 (Rainer #101): `i` ist der Index der SICHTBAREN Liste (`ordered`); die
   // persistierte `order` kann absente IDs enthalten (order.length > ordered.length).
@@ -271,10 +316,17 @@ export function BlockShell({
     if (b) lastFokusMeta.current = { title: b.title, icon: b.icon, farbe: b.farbe }
     const meta = b ?? lastFokusMeta.current
     if (meta) {
+      // «Weg 2»: Block mit Umschalter — derselbe Zustand wie im Kopf des Blocks (im Deep-Link der Start aus der Adresse).
+      const umschalter = b?.umschalter
+        ? (deep.deepLink
+          ? { ansicht: deepAnsicht, setAnsicht: setDeepAnsicht }
+          : { ansicht: ansichtVon(b.id), setAnsicht: (a: BlockAnsicht) => stelleAnsicht(b.id, a) })
+        : undefined
       return (
         <FokusVollbild
           titel={meta.title} icon={meta.icon} farbe={meta.farbe} kopf={fokusKopf}
-          tabelle={b?.renderTabelle?.()}
+          tabelle={b?.umschalter ? undefined : b?.renderTabelle?.()}
+          umschalter={umschalter}
           deepLink={deep.deepLink}
           ansichtStart={deep.deepLink ? deep.ansicht : 'chart'}
           // FD-2: „Link / Einbetten" — die Adresse dieser Anzeige für eine
@@ -284,7 +336,7 @@ export function BlockShell({
           onClose={() => setFokus(null)}
         >
           {b
-            ? b.render(true)
+            ? b.render(true, umschalter?.ansicht ?? 'chart')
             : (
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 Für diesen Zeitraum liegen keine Daten vor. Wähle über die Navigation oben einen Zeitraum mit Messwerten – oder schließe die Vollansicht.
@@ -362,7 +414,7 @@ export function BlockShell({
             key={b.id}
             className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden"
           >
-            <div className="flex items-center gap-2 px-3 min-h-[44px]">
+            <div className={b.umschalter ? 'flex flex-wrap sm:flex-nowrap items-center gap-2 px-3 min-h-[44px]' : 'flex items-center gap-2 px-3 min-h-[44px]'}>
               <button
                 type="button"
                 onClick={() => toggle(b.id)}
@@ -376,6 +428,16 @@ export function BlockShell({
                 <span className="text-sm font-semibold text-gray-900 dark:text-white truncate min-w-0">{b.title}</span>
                 {b.summary && <span className="text-xs text-gray-400 dark:text-gray-500 truncate min-w-0 [flex-shrink:100]">{b.summary}</span>}
               </button>
+              {b.umschalter && !istZu && (
+                // «Weg 2» (Gernot 12.12.2026): der Umschalter sichtbar im Kopf — nur am offenen Block, wo er etwas umschaltet.
+                // Unter `sm` eine eigene Zeile unter dem Titel (gemessen 12.12.2026: bei 320 px drückte er den Titel auf 0 px).
+                <div className="order-last basis-full pb-2 sm:order-none sm:basis-auto sm:pb-0 flex-shrink-0">
+                  <SegmentControl
+                    ariaLabel={`Darstellung ${b.title}`} size="sm"
+                    optionen={UMSCHALTER_OPTIONEN} value={ansichtVon(b.id)} onChange={(a) => stelleAnsicht(b.id, a)}
+                  />
+                </div>
+              )}
               {b.badge && <div className="flex-shrink-0">{b.badge}</div>}
               <div className="flex items-center gap-0.5 flex-shrink-0">
                 {sortierbar && (
@@ -419,7 +481,7 @@ export function BlockShell({
                 </button>
               </div>
             </div>
-            {!istZu && <div className="px-3 pb-3">{b.render(false)}</div>}
+            {!istZu && <div className="px-3 pb-3">{b.render(false, b.umschalter ? ansichtVon(b.id) : 'chart')}</div>}
           </section>
         )
       })}

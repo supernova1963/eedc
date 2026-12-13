@@ -29,6 +29,14 @@ hierher. Fund- und Issue-Nummern im Text (N-…, F-…, #…) nennen die Herkunf
 4. [Prognosen (Aussichten)](#4-prognosen-aussichten)
    - [4.1 Kurzfrist-Prognose (7-16 Tage)](#41-kurzfrist-prognose-7-16-tage)
    - [4.1b Solar Forecast ML (SFML)](#41b-solar-forecast-ml-sfml)
+   - [4.1c Prognose-Vergleich (Auswertungen → Prognose)](#41c-prognose-vergleich-auswertungen--prognose)
+   - [4.1d Mitschrift der Prognose-Stände](#41d-mitschrift-der-prognose-stände)
+   - [4.1e NoxCast als gewählte Quelle (Live-Sicht und Prognosen-Vergleich)](#41e-noxcast-als-gewählte-quelle-live-sicht-und-prognosen-vergleich)
+   - [4.1f Güte in kWh, Regel F-21, Nutzen der Korrektur (Felder der Güte-Antwort)](#41f-güte-in-kwh-regel-f-21-nutzen-der-korrektur-felder-der-güte-antwort)
+   - [4.1g Spanne und Lage-Satz (Felder der Live-Antwort)](#41g-spanne-und-lage-satz-felder-der-live-antwort)
+   - [4.1h Überschuss vor dem Auto, «nichts zu verschieben», Rechengrundlage der Energieprofil-Tagesprognose](#41h-überschuss-vor-dem-auto-nichts-zu-verschieben-rechengrundlage-der-energieprofil-tagesprognose)
+   - [4.1i Lese-Routen der Prognose-Seiten](#41i-lese-routen-der-prognose-seiten)
+   - [4.1j Sonnenbahn und Korrekturprofil (Stufe und Faktor je Stunde)](#41j-sonnenbahn-und-korrekturprofil-stufe-und-faktor-je-stunde)
    - [4.2 Langfrist-Prognose (12 Monate)](#42-langfrist-prognose-12-monate)
    - [4.3 Trend-Analyse & Degradation](#43-trend-analyse--degradation)
    - [4.4 Finanz-Prognose & Amortisation](#44-finanz-prognose--amortisation)
@@ -82,6 +90,22 @@ Felder erfasst.
 >   (importierte Statistik) zählt ganz — Home Assistant zeigt denselben Sprung; über der Grenze «mehr, als eine Anlage in einer
 >   Stunde leisten kann» nennt ihn «Zählerstand springt» (Fall «Beginn nicht bei 0», Fund-Päckchen B), der Drift-Vergleich
 >   nennt den Tag an PV (benannte Grenzen 1–3 im Abschnitt «Benannte Grenzen des Sensorwechsels»).
+>   **Die Voraussetzung prüft der nächtliche Abgleich** (N-865, Melder #452, Entscheid Gernot 10.12.2026): ob Home Assistant
+>   vor der ersten Zeile keine Zeile führt, entnimmt eedc der Nachfüll-Marke — sie entsteht einmal, beim ersten Füllen. Der
+>   Konsistenzlauf (02:45, ebenso «Aus Home Assistant neu übernehmen») fragt deshalb je Mengen-Kanal, an dessen erster Zeile
+>   die Regel gilt (`kanal/bilanz_leser.ha_statistik_beginn`) und dessen erste Quelle die Spiegel-Quelle der Marke ist, einmal
+>   Home Assistant nach einer Zeile davor (`kanal/konsistenz.fruehere_zeilen_nachholen`). Führt Home Assistant inzwischen
+>   Zeilen davor (importierte Historie, Folgesummen angehoben), holt eedc sie wie bei der ersten Zuordnung
+>   (`nachfuellen._fuelle_kanal`): der Kanal beginnt an der ersten Zeile, die Home Assistant heute führt, die Stunde des alten
+>   Beginns zählt ihren Zuwachs, die Tage mit Tageszeile ab dem neuen Beginn bis zum Tag des alten Beginns werden neu
+>   gebildet, die abgeleiteten Kanäle folgen. Schließen die importierten Summen nicht an (sie enden unter der bisherigen ersten
+>   Summe), zeigt eedc danach wie Home Assistant eine negative erste Stunde — benannte Grenze (10.12.2026): kein Befund nennt
+>   diesen negativen Anfang; `ha_zaehler_rueckgang` sucht eine fallende Summe zwischen zwei Zeilen, «Beginn nicht bei 0»
+>   (`ha_zaehlerstand_springt`) nur einen Anfang über der Grenze. Gespeicherte Monate bleiben; die Spur in der
+>   Marke (`konsistenz.NACHGEHOLT`) lässt `monatswert_ueberholt` abgeschlossene Monate nennen (Anlass «Nachholen»), einen
+>   gespeicherten laufenden Monat nicht. Nach einem Wechsel «Bisherige Werte bleiben» (erste Quelle eingefroren bzw. Beginn
+>   in der Marke weitergetragen) fragt der Lauf nicht. Die Regel selbst bleibt: führt Home Assistant davor wirklich nichts
+>   (N-812), zählt die erste Stunde wie in Home Assistant. Bis zum nächsten Abgleich zählt die alte erste Zeile ihr ganzes `sum`.
 >   Sind an einem Tag **alle** Felder der Bilanz-Gruppe bewusst leer (vor ihrer ersten Zeile gelöscht), heißt die Wahl
 >   `bewusst_leer` (`kanal/bilanz_leser`): Zahlen «—», kein Tag «ohne Kanal-Deckung». Benannte Grenzen: der Drift-Vergleich
 >   der PV mit Home Assistant liest für den ersten Tag einer Statistik das Fenster `[Vortag 23:00, 23:00)` und kann den Tag
@@ -438,6 +462,20 @@ Felder, Einheiten und Quellen je Typ stehen in der [Übersicht der Größen §1]
   Modul-Kinder abgetretenes Balkonkraftwerk zählt über seine Kinder, N-266); `Anlage.leistung_kwp` nur, wenn diese Summe 0 ist
   (`core/berechnungen/anlagen_kwp.py::anlagen_kwp`, `mit_bkw=True`). Zähler und Nenner dieselbe Grundgesamtheit (F-58, N-386).
   Die Monats-Antwort führt diese Leistung als `spez_ertrag_nenner_kwp`; Monatstext und Monatskarte nennen sie im Kopf.
+- **Spezifischer Ertrag und SOLL-Erreichung des Tages** (*Cockpit → Tag*, Spalte «Spez. Ertrag» der Tageswerte; N-854): der
+  Zähler ist die PV des Tages, nicht `Erzeugung_gesamt`. Die Erzeugung der Tageszeile (`tage-werte.erzeugung`) ist die
+  Bilanzgröße mit den sonstigen Erzeugern hinter dem Zähler (Kategorie `erzeugung_sonstiges`, etwa ein BHKW); PV-SOLL und kWp
+  kennen nur die PV. Layer `energie.pv_erzeugung_ohne_sonstige_kwh`: hat ein sonstiger Erzeuger mit Zähler an dem Tag
+  geliefert (Menge in den Komponenten des Tages ≠ 0 — nicht der Leistungspfad-Rückfall, aus dem `sonstiges_erzeugung` an
+  Tagen ohne Zählerwert stammt; er steckt nicht in der Bilanz-Erzeugung), gilt Σ der PV-Komponenten
+  (`summe_pv_anlage_kwh` + `summe_bkw_kwh` = `summe_pv_bkw_kwh`), sonst bleibt die Bilanz-Erzeugung — ohne sonstigen Erzeuger,
+  mit einem ohne Zähler oder ohne Erzeugung bewegt sich keine Zahl, auch nicht durch die Rundung der Komponenten (dieselbe
+  Regel wie N-852 am Bestandstag). Spez. Ertrag (Tag) = `kennzahlen.spezifischer_ertrag_kwh_kwp(PV des Tages, kWp
+  des Tages)`, 2 Stellen (`services/energie_profil/tage_werte.py::_energie_spalten`); SOLL-Erreichung §3.5d. Monat, Jahr, PDF,
+  HA-Export und Community lesen die PV-Größe der Monats-Fakten (`pv_erzeugung_kwh`, `erzeugung.pv_kwh`) und sind nicht betroffen.
+  Grenze: ein Gerät «Sonstiges», dessen Feld `erzeugung_kwh` zugeordnet ist, dessen Kategorie aber nicht «Erzeuger» lautet,
+  zählt die Bilanz als sonstigen Erzeuger, die Weiche aber nicht (sie liest die Kategorie) — an solchen Tagen bleibt die
+  Bilanz-Erzeugung im Zähler (am Code gelesen, nicht gemessen).
 
 #### Formeln
 
@@ -1593,10 +1631,74 @@ Einspeisung unerwünscht (§51) = Börsenpreis_Stunde < 0  UND  PV-Prognose_Slot
 * **Abgrenzung zum Spread oben:** der Spread bewertet die **Ersparnis** einer entladenen kWh über einen Monat
   (Bezug − Vergütung bzw. Bezug − Ladepreis). Die Speicherstrom-Kosten sind der **Preis** einer entnommenen kWh jetzt
   (Vergütung ÷ η) — eine andere Größe für eine andere Frage (lohnt es, jetzt aus dem Speicher zu verbrauchen?).
+* **Nachbar: der Arbitrage-Vorschlag** (`eedc_arbitrage_vorschlag_kwh`, Steuerungs-Phase
+  `api/routes/ha_export/anlage_steuerung.py::_arbitrage_sensor`, Formel `core/berechnungen/fenster.py::arbitrage_vorschlag`)
+  nimmt dasselbe Gate («lädt aus dem Netz») und dasselbe η Anlage, rechnet aber auf der Achse des Fenster-Kontexts. Sein
+  Defizit je Slot ist `max(0, Verbrauch_Slot − PV-Prognose_Slot)` mit dem Verbrauch des Fenster-Kontexts (**Modell A**, dieselbe
+  Reihe wie «Überschuss-Prognose heute»; für morgen 0 — der Kontext führt den Verbrauch nur für heute, die
+  Verbrauchsprognose von morgen nimmt allein der Überschuss für morgen, s. §3.5g). Die Attribute `profil_typ`/`profil_tage`
+  nennen Modell A (bis 4.3.7 stand dort die Annahme der Speicher-Simulation, Modell B, samt `verbrauch_annahme_kwh`; N-856).
+  ```
+  Ladestunden  = Slots ab jetzt mit ctx.guenstig, Kosten = Bezugspreis-Reihe (kosten_profil)
+  je Defizit-Slot h:  Ladestunde = die billigste Ladestunde VOR h (gleich teure: die frühere)          # N-860, Regel C
+                      Spanne_h   = Kosten_h − Kosten_Lade ÷ η                 Paar nur, wenn Spanne_h > 0
+  Paare absteigend nach Spanne (gleiche Spanne: früherer Defizit-Slot zuerst), bis der freie Platz erschöpft ist:
+                      Menge_h    = min(Defizit_h, frei − schon geladen)
+  Vorschlag = Σ Menge_h (kWh, 2 Stellen) · Ersparnis = Σ Menge_h × Spanne_h     ohne Paar kein Sensor (keine 0)
+  ```
+  **Welche Slots günstig sind** (`ctx.guenstig`, gebildet in `preis_reihe.bezugspreis_reihe` bzw. ohne Tarif im Fenster-Kontext):
+  ohne Tarif und bei **dynamischem** Tarif die Börsen-Markierung von `eedc_preis_rang` (bei dynamischem Tarif seit N-862 —
+  vorher keiner, der Vorschlag entstand nie), bei einem Zeitfenster-Tarif die Slots unter dem Stammpreis, bei einem
+  **Festpreis** keiner — dort entsteht kein Vorschlag. Die Kosten sind immer die der Bezugspreis-Reihe (dynamisch: Börse plus
+  Aufschlag). Bis 4.3.7 übersprang die Paarung einen Bedarf, sobald die billigste günstige Stunde — etwa morgen früh — nach
+  ihm lag (N-860). **Benannte Grenze:** der freie Platz zählt als eine Summe über den ganzen Horizont; Laden, Entladen und
+  erneutes Laden im Verlauf werden nicht nachgerechnet.
 * **Code-Ort je Phase (RF-51):** `_bezugspreis_jetzt` (Bezugspreis, Vergütung; Formeltext `_bezug_berechnung`) ·
   `_eigenverbrauchswert` · `_speicher_kosten` (η Anlage, Speicherstrom, Netzladen) · `_speicher_reichweite` (leer um,
   reicht bis Mitternacht) · `_abregelung_und_51`. Anwender-Wortlaut und Attribute:
   [SENSOR-REFERENZ §11](SENSOR-REFERENZ.md#11-export-sensoren-eedc--ha).
+
+#### Überschuss-Sensoren und Netzbezugs-Spitze des HA-Exports am Tageswechsel (E1/E2/E5, N-864, 11.12.2026)
+
+Rechenort `api/routes/ha_export/anlage_steuerung.py` (`_ueberschuss_heute`, `_letzte_stunde_ueber_mitternacht`,
+`steuerungs_sensoren`). **Eine Lesestelle für Sicht und Sensor (R-T2):** «Überschuss heute» (`eedc_ueberschuss_heute_kwh`,
+Attribut `defizit_heute_kwh`) ist die Zahl von *Cockpit → Tag* — `services/energie_profil/tage_werte.py::
+ueberschuss_defizit_der_tage_werte` bildet dieselbe Tagesbilanz wie `baue_tage_werte` (ohne Tarife, Geld- und
+Zusatzspalten, die Überschuss und Defizit nicht berühren) und wendet dieselbe Spalten-Regel an
+(`ueberschuss_defizit_der_bilanz`: nur mit PV **und** Verbrauch und rechenbarer Stundenpaarung). Bis 11.12.2026 las der
+Sensor vor dem Kanal-Tag die Tageszeile (`kanal_stunden.ueberschuss_defizit_der_tage`), und die speichert einen
+Tagesüberschuss von 0 als leer (`aggregator.nur_positiv`): nachts fehlte der Sensor bis 02:10 (70 Minuten Schreibverzug),
+an einem Tag, der den ganzen Tag nach der älteren Tagesart gelesen wird, den ganzen Tag (Kopie r28: fehlte bei 58,2 kWh in
+der Sicht). Die Regel der HA-Bauform S5 «an einem Bestandstag die Tageszeile» gilt für den Sensor nicht mehr; wo eine
+Tageszeile einen anderen Überschuss trägt als die Summe der Stunden, zeigt der Sensor die Summe wie die Sicht.
+
+**Der Tageswechsel ist kein Grund für «unbekannt» (R-T1):**
+```
+Überschuss heute    = 0, Defizit 0, stand «00:00»   wenn keine Stunde von heute eine Bilanz-Menge trägt UND
+                                                    die Vortagszeile der Sicht einen Überschuss-Wert hat
+                    = Zahl von Cockpit → Tag        sonst (ohne Wert kein Sensor)
+Überschuss jetzt    = letzte Stunde von heute mit Überschuss oder Defizit;
+  und «verfügbar»     ohne sie die letzte solche Stunde des Vortags (Lesestelle stunden_der_tage)
+                      — an einem Kanal-Tag um 00:00:05 die Stunde 22–23, ab dem Stundenlauf 00:05 die Stunde 23–24;
+                      an einem Bestandstag 23–24, sobald ihre Stundenzeile einen Wert trägt (15-Minuten-Lauf
+                      bzw. Vortags-Abschluss 00:15)
+```
+```
+Netzbezugs-Spitze   = 0                             wenn die Tageszeile von heute keine Spitze trägt UND die des
+  heute                                             Vortags eine (Abfrage beider Tageszeilen in _lade_tagesprofil)
+                    = Spitze der Tageszeile         sonst (ohne Wert kein Sensor)
+```
+Die 0 der Spitze entsteht nur im Sensor; die Tageszeile speichert weiter keine 0 als Spitze (`aggregator.py`: dort wäre sie
+eine Behauptung). **Benannte Grenze:** liefert die Leistungsmessung an einem Tag keinen Wert, bleibt die 0 den ganzen Tag
+stehen (wie «Überschuss heute» bei stillstehenden Zählern). Eine Anlage ohne Messung am Vortag bekommt keine 0 und kein
+«jetzt». Fehlen am Vorabend Stunden (Ausfall), zeigt «jetzt» über Mitternacht die letzte gemessene Stunde, auch wenn sie
+mehrere Stunden alt ist (Attribute `stunde_von`/`stunde_bis` nennen sie). **Bleiben leer bis zum ersten Wert (R-T3, am Code
+begründet):** Prognose-Abweichung heute (bis zur ersten gemessenen Stunde mit Sonnenprognose ist das Soll 0), PV-Prognose
+in 3 Tagen (bis die Prognose den Tag enthält). **Prognose-Abweichung auffällig** steht in der Zeit mit Soll 0 auf AUS mit
+`grund` und `sonnenstunden_bisher` 0 — dieselbe Regel wie bis zur dritten Sonnenstunde (Entscheid Gernot 11.12.2026;
+`anlage_steuerung._abweichungs_ampel` → `_auffaellig_anhaengen`); nur mit Schwelle (aus den Day-Ahead-Profilen, Stand «Vortag») und nur, wenn
+das Stundenprofil für heute eine Stunde über 0 trägt — ohne Stundenprofil (alle Slots 0) fehlen beide Sensoren. Anwender-Wortlaut:
+[SENSOR-REFERENZ, Steuerungshilfen](SENSOR-REFERENZ.md#steuerungshilfen--die-gruppe-für-automationen-neu).
 
 #### Welche Stunde gilt — Ladestand, Preis und Menge (N-387, 2026-09-23)
 
@@ -3083,8 +3185,11 @@ bewertet). Die Mengenzeile erscheint nur mit Zahl (*Cockpit → Monat/Jahr*, Kom
 >                         (baue_finanz_zeile mit der Monatsdaten-Zeile; bei dynamischem Tarif ihr abgerechneter Monats-Ø);
 >                         Herkunft = die des Slot-Tags, ohne Slot-Tag None (SOLL P-2; dieselbe Quelle wie die
 >                         Tages-Tabelle, sonst die F-18-Klasse)                                — Phase _tag_preis
-> SOLL-Erreichung (Tag) = Erzeugung der Tag-Zeile von tage-werte ÷ Tages-SOLL PV × 100 (ergebnis.quote, nur mit SOLL > 0
->                         und Erzeugung; Päckchen BB — bis dahin teilte der Client zwei Antworten)  — Phase _speicher_und_soll
+> SOLL-Erreichung (Tag) = PV des Tages ÷ Tages-SOLL PV × 100 (ergebnis.quote, nur mit SOLL > 0 und Erzeugung; Päckchen BB —
+>                         bis dahin teilte der Client zwei Antworten); PV des Tages = Layer pv_erzeugung_ohne_sonstige_kwh
+>                         auf der Tag-Zeile von tage-werte: «erzeugung», an einem Tag mit lieferndem sonstigem Erzeuger
+>                         mit Zähler «pv_anlage» + «bkw» (N-854; Weiche der Zeile, nicht in der Antwort)
+>                                                                                            — Phase _speicher_und_soll
 > Nenner je Funktion    = Strom Heizen bzw. Warmwasser aus der Faltung funktions_eingaenge_der_anlage, wo sie > 0 trägt,
 >                         sonst der Tageswert samt seiner None-heit (_nenner_der_funktion — nur die Faltung kennt die
 >                         Ein-Achsen-Regel R-4); Zähler = die Tagessumme (aufgelöste Heizwärme D1, Warmwasser)
@@ -3145,13 +3250,16 @@ Heizgradtage. **Eine normierte Arbeitszahl gibt es nicht** — sie ist bereits e
 
 #### 3.5g Steuerungs-Sensoren der Wärmepumpe (HA-Export E2/P4/P7/P8)
 
-**Orchestrator:** `api/routes/ha_export/investition_sensoren.py::_wp_steuerung_und_plan` (je Wärmepumpe, gerufen von
-`_wp_sensoren`; Phasen RF-76) · **gemeinsamer Eingang:** der Fenster-Kontext
+**Orchestrator:** `api/routes/ha_export/geraete_fenster.py::_wp_steuerung_und_plan` (je Wärmepumpe, gerufen von
+`investition_sensoren.py::_wp_sensoren`; Phasen RF-76) · **gemeinsamer Eingang:** der Fenster-Kontext
 `services/ha_export_fenster.py::FensterKontext` (einmal je Anlage aus Prognose, Preis und Bezugspreisen) · **Formeln:**
 `core/berechnungen/fenster.py` (`bestes_fenster`, `kosten_profil`, `verteile_auf_guenstigste`) über
 `ha_export_fenster.fenster_fuer_menge` · **Anwender-Referenz:** `docs/SENSOR-REFERENZ.md`, «Stufe 3 je Gerät — Fenster mit
 Betrag». Hier wird **kein** Fenster gerechnet — die Phasen sagen nur, welche Menge, welche Dauer und welche Frist für
 dieses Gerät gilt. Slots liegen auf der backward-Achse (Slot `h` deckt `[h−1, h)`, s. «Backward-Slot-Konvention»).
+**Verteilung (seit 10.12.2026):** die Geräte-Fenster einer Anlage teilen sich den Überschuss —
+`services/ha_export_fenster.py::FensterVerteilung` (Träger des Rests, je Anlage und Rechenlauf), Abzüge im Layer
+`fenster.py::ueberschuss_nach_fenster` / `ueberschuss_nach_verteilung`; Regel im Block «Verteilung» unten.
 
 | Phase (Code-Ort) | Sensor | Regel |
 |---|---|---|
@@ -3167,28 +3275,86 @@ P4  Monate     = die letzten 3 abgeschlossenen Monate (_MENGE_MONATE)
     Menge      = Σ wp_strom_warmwasser (imd_typ_beitrag, gemessen)        wenn ein Monat gemessen ist UND Σ > 0
                = Σ modus_strom_zeile(…).warmwasser_kwh (abgeleitet)       sonst                        # F-56
     je_Tag     = Menge ÷ Σ Kalendertage dieser Monate (nur Monate mit Zeile)
-    Fenster    = fenster_fuer_menge(ctx, je_Tag, dauer_h = 2,
+    Fenster    = fenster_fuer_menge(ctx, je_Tag, dauer_h = 2, verwendung = "waermepumpe",            # N-851
                                     frist_slot = min(24, ctx.frist_slot oder 24))                     # N-544
     kosten_cent             = round(Fenster.kosten_cent_kwh × je_Tag)
     ersparnis_cent_vs_jetzt = round(−Fenster.delta_vs_jetzt × je_Tag)      (None ohne Vergleich)
 
 P7  Heizzeit   = Slots i mit WP-Profil[i] > 0 und i ≥ ctx.jetzt_slot
-    Verteilung = verteile_auf_guenstigste(ctx.kosten, WP-Profil, Heizzeit)  # gleiche Menge, günstigere Stunden
+    Verteilung = verteile_auf_guenstigste(ctx.kosten_fuer("waermepumpe"), WP-Profil, Heizzeit)  # gleiche Menge, günstigere Stunden; N-851
     Wert       = Anzahl der gewählten Slots;  guenstige_heizstunden = "(h−1) % 24 : 00" je Slot h  # N-544: Beginn
     ersparnis_cent_vs_profil = round(Verteilung.ersparnis_cent);  heizzeit_stunden = |Heizzeit|
 
 P8  Bedingung  = kuehl_je_monat nicht leer  ∧  hat_kuehl_zaehler(Gerät, Zeilen, Mapping, Quellen)   # Zähler, keine Kältemenge
     je_Tag     = Σ Kühlstrom der letzten 3 abgeschlossenen Monate ÷ Σ Kalendertage derer davon mit Kühlstrom-Eintrag
     Spitze     = Slot der höchsten Temperatur in ctx.temperatur_c[0 … 24]
-    Fenster    = fenster_fuer_menge(ctx, je_Tag, dauer_h = 2, frist_slot = Spitze)
+    Fenster    = fenster_fuer_menge(ctx, je_Tag, dauer_h = 2, frist_slot = Spitze, verwendung = "waermepumpe")  # N-851
                  nur wenn je_Tag > 0 und Spitze ≥ ctx.jetzt_slot                                    # N-544: Frist = Spitze
-    temperatur_max_um = "Spitze % 24 : 00" (Zeitpunkt, kein Slot-Beginn); ueberschuss_kwh_im_fenster = Σ Überschuss[ab … bis)
+    temperatur_max_um = "Spitze % 24 : 00" (Zeitpunkt, kein Slot-Beginn); ueberschuss_kwh_im_fenster = Σ Rest[ab … bis)
+                 (Rest vor dem eigenen Abzug, s. «Verteilung»)
+
+Verteilung  (je Anlage und Rechenlauf, REST get_all_sensors und MQTT publish_anlage_sensors gleich; seit 10.12.2026)
+    Reihenfolge = Wärmepumpen nach id (je Gerät P4, P7, P8), dann sonstige Verbraucher (P9) nach id
+                  — die Antwort behält ihre Reihenfolge (Platzhalter, aufgelöst nach allen Geräten)
+    Rest        = Kopie von ctx.ueberschuss_kwh (bei 48 Slots ab Slot 25 der Überschuss für morgen, s. unten);
+                  jedes Fenster rechnet auf dem Kontext mit Rest
+                  (kontext_mit_rest: Kostenreihen aus dem Rest, Preise, Frist und Achse wie ctx)
+    P4/P8/P9    Abzug je Slot des Fensters = min(Rest; Menge ÷ Dauer)                 # ueberschuss_nach_fenster
+    P7          einmal je Anlage, bei der ersten Wärmepumpe der Reihenfolge (nach ihrem Warmwasser);
+                jede weitere trägt dasselbe Fenster, ohne Abzug
+                Abzug je gewählter Stunde = min(Rest; max(0; zugeteilt − WP-Profil der Stunde))   # nur die Mehrmenge
+                (zugeteilt = Verteilung.mengen; das Profil steckt schon im Verbrauch, aus dem der Überschuss entsteht)
+    Schwelle    Rest < 0,00005 kWh nach einem Abzug ⇒ 0; sonst ungerundet; unberührte Slots bleiben, wie sie sind
+    nicht aktiv Gerät mit ist_aktiv_an(heute) = falsch ⇒ kein Fenster, kein Abzug
+    Abwahl      wirkt nicht auf die Verteilung (MQTT wählt nach der Rechnung ab)
 ```
+
+Der Kontext selbst bleibt unverändert: «bestes Fenster», Arbitrage-Vorschlag, «Überschuss-Prognose heute» und
+«Einspeisung unerwünscht» rechnen auf dem ganzen Überschuss. Eine Anlage mit höchstens einem Fenster rechnet wie vorher;
+ein allein gerechnetes Gerät teilt den Überschuss zwischen seinen eigenen Fenstern. **Benannte Grenzen:** Speicher und
+Wallbox nehmen nicht teil · bei mehreren Wärmepumpen gibt es ein gemeinsames Heizfenster aus der gemeinsamen Reihe · die
+Reihenfolge ist fest (keine Rangfolge an der Anlage) · jedes Fenster wird bei jedem Lauf ab jetzt neu gesucht, verteilt
+wird der Rest der Achse (heute; liegt die Börse für morgen vor, auch morgen) · die Menge eines Geräts steckt weiter auch im Verbrauchsprofil · ein sonstiger Erzeuger ist im
+Überschuss nicht enthalten.
+
+**Überschuss für morgen (seit 10.12.2026).** Hat die Achse 48 Slots (die Börsenreihe für morgen liegt vor, ab etwa 13 Uhr;
+der Tarif kommt in der Bedingung nicht vor), rechnet der Kontext-Bau (`ha_export_fenster.py::baue_fenster_kontext`, Reihen
+aus `_reihen_von_morgen`) für die Slots 25 … 47 dieselbe Formel wie für heute:
+
+```
+Überschuss[24 + i] = max(0; PV_morgen[i] − Verbrauch_morgen[i])        für i = 1 … 23
+    PV_morgen         = stundenprofil_day_plus_1 (24 Backward-Slots von morgen, nach Position)
+    Verbrauch_morgen  = verbrauch_morgen_stundenprofil_kwh nach verbrauch_morgen_stunden_label (wie heute nach Label)
+    nur wenn  (a) für heute ein Verbrauchsprofil vorliegt (derselbe Zweig, in dem der Überschuss von heute entsteht)
+              (b) beide Reihen für morgen vorliegen
+              (c) verbrauch_morgen_datum = Tag der Achse + 1 (Achse: Uhr des Prozesses; Verbrauchsreihe: Berliner Uhr)
+    sonst     Überschuss[25 … 47] = 0 (volle Slot-Preise für morgen)
+    Slot 24   bleibt die letzte Stunde von heute; Slot 48 (morgen 23–24 Uhr) liegt nicht auf der Achse
+    ctx.verbrauch_kwh bleibt ab Slot 25 leer
+```
+
+Die Kostenreihen (`kosten`, `kosten_je_verwendung`) und der Rest der Verteilung folgen ohne eigene Änderung. *Folge:*
+`sonstiges_fenster_ab` (das einzige Geräte-Fenster ohne Frist) und `eedc_bestes_fenster_ab` können am Nachmittag morgen
+liegen; ein nach morgen gewandertes Fenster nimmt vom Überschuss von morgen. **Bewegt sich nicht:** die Fenster der
+Wärmepumpe (P4/P8 enden mit Slot 24 bzw. der Temperatur-Spitze von heute, P7 liegt in der Heizzeit von heute) · «Überschuss-Prognose
+heute» · der Arbitrage-Vorschlag — er paart je Defizitstunde nur günstige Stunden davor (N-860), und für morgen führt
+der Kontext kein Defizit; der Überschuss von morgen senkt nur Kosten ab Slot 25, die er dann nicht liest. *Grund für (a):*
+ohne Profil für heute ist der Überschuss von heute unbekannt und als 0 geführt (N-332); füllte eedc morgen trotzdem, läge
+das «beste Fenster» an einem solchen Tag immer morgen. **Benannte Grenzen:** ohne Börsenpreise für morgen bleibt die Achse
+bei heute · ohne gelerntes Verbrauchsprofil für heute oder für den Tagestyp von morgen bleibt der Überschuss morgen 0 · die
+letzte Stunde von morgen liegt nicht auf der Achse · die Fenster der Wärmepumpe planen nicht nach morgen · der
+Arbitrage-Vorschlag kennt für morgen keinen Bedarf.
 
 **Warum je Gerät und nicht aus den Monats-Fakten:** `WpFakten.strom_warmwasser_kwh` ist eine anlagenweite Summe über
 alle Wärmepumpen; P4 liest deshalb die Gerätezeilen über `imd_typ_beitrag`, dieselbe Lesetür, die die Monats-Fakten
 benutzen (P10-Eintrag `_warmwasser_fenster` in `P10_PER_INVESTITION_PHASE`, Lader `calculate_investition_sensors`).
-`herkunft` sagt dem Anwender, ob die Menge gemessen oder abgeleitet ist — beides trägt das Fenster. **Kosten** sind der
+`herkunft` sagt dem Anwender, ob die Menge gemessen oder abgeleitet ist — beides trägt das Fenster. **Preis der Verwendung:**
+P4, P7 und P8 lesen die Preis- und Kostenreihe der Verwendung `waermepumpe` (`FensterKontext.kosten_fuer`/`preis_fuer`,
+`preisquelle_fuer`) — mit eigenem Wärmepumpen-Tarif dessen Reihe, ohne ihn die allgemeine (N-851; bis 4.3.7 die
+anlagenweite Reihe auch mit eigenem WP-Tarif). Kühlstrom kostet den WP-Preis wie in `wp_wirtschaftlichkeit.py`. **Benannte
+Grenze:** die Frist von P4 (`ctx.frist_slot`) ist der letzte Slot mit anlagenweiten Kosten — ohne allgemeinen Tarif die Börse, ohne
+beide nur die Überschuss-Slots; ein WP-Tarif ohne allgemeinen Tarif und ohne Börsenpreis begrenzt das Fenster deshalb auf die letzte
+Überschuss-Stunde. **Kosten** sind der
 effektive Ø-Preis des Fensters (Überschuss eingerechnet, Preis der Verwendung) × Menge, **Ersparnis** der Abstand zum
 Kostenwert des laufenden Slots (`ctx.jetzt_slot`) × Menge. P7 ist eine Obergrenze: wie weit eine Verschiebung trägt, entscheidet die Regelung
 der Wärmepumpe (`verteile_auf_guenstigste`, Docstring).
@@ -3576,6 +3742,11 @@ Faktor-Konstante, keine CO₂-Größe × | ÷ Zahl außer `× 1000`, keine Liter
 > | Standort | `latitude`/`longitude` der Anlage |
 > | Horizontprofil | hinzugekommen oder entfernt |
 > | Strahlungsdatensatz | `raddatabase` der Zeile gegen den der konfigurierten API-Version |
+>
+> Ein Horizontprofil, das durch ein anderes ersetzt wird (neuer Upload über ein bestehendes), ist **kein** Auslöser — nur «da /
+> nicht da» wird verglichen (`horizont_verwendet`). Ebenso die Sende-Regel vom 12.12.2026 (die alte 49er-Antwort geht ohne den
+> doppelten Endpunkt hinaus): eine vorher abgerufene Prognose bleibt bis zum nächsten Abruf die alte (Wirkung ≤ 0,12 % im Jahr,
+> gemessen). Handbuch und Lösungsweg `horizontprofil_alte_datei` nennen deshalb «Prognose neu abrufen».
 >
 > **Das Alter ist ausdrücklich KEIN Auslöser.** PVGIS rechnet auf einem abgeschlossenen Klimamittel
 > (API v5_2 → PVGIS-SARAH2 2005–2020, v5_3 → PVGIS-SARAH3 2005–2023); bei unveränderten Eingaben
@@ -4002,7 +4173,7 @@ Der **PV-Anteil** eines Verbrauchers im Cockpit (Kachel je Gerät, Monat und Jah
 Bezug PV ÷ (Bezug PV + Bezug Netz) × 100 auf den Werten, die die Zeile trägt (`pv_anteil_ladung.bezug_pv_anteil_prozent`; ein fehlender
 Teil zählt 0, ohne Bezug `None`). Seit Päckchen Z-Client; vorher im Client. Dieselbe Definition trägt das Attribut
 `pv_anteil_prozent` des HA-Sensors `sonstiges_verbrauch_monat_kwh` (laufender Monat, eine Nachkommastelle;
-`ha_export/investition_sensoren.py`, seit Päckchen DD 10.11.2026 — bis dahin teilte es durch den Verbrauch, gleich, solange
+`ha_export/geraete_fenster.py::_sonstiges_sensoren`, seit Päckchen DD 10.11.2026 — bis dahin teilte es durch den Verbrauch, gleich, solange
 Verbrauch = Bezug PV + Bezug Netz).
 
 **Am Tag** (`TagesZusammenfassung.komponenten_kwh`, `TagesEnergieProfil.komponenten`) trägt jedes Gerät **eine** Zahl; die Weiche
@@ -4078,7 +4249,23 @@ Monatsabschluss, Nachsende-Lauf).
 > Erzeugung zu niedrig (gemessen an einer Produktiv-Kopie 24.11. 13:00: 27,1 statt 43,6 kWh). Ohne Messung (noch keine
 > Stunde, `ist_bisher_bis_slot = None`) zählen alle Slots. Bereits erzeugt ist gemessen: Σ der PV-Stunden von heute über `kanal_stunden.stunden_der_tage` (an einem
 > Kanal-Tag die Mischzeilen, wie «Verbleibend» in *Auswertungen → Prognose*) — es hängt an keiner Prognose und bleibt auch stehen, wenn der
-> Wetterabruf ausfällt. **Raster (N-784):** `prognose_adapter.ist_profil` legt jede Zeile auf ihren **Backward-Slot**
+> Wetterabruf ausfällt.
+> **Was «bereits erzeugt» zählt (N-852, Entscheid Gernot 9.12.2026):** die Erzeugung der PV-Module und Balkonkraftwerke —
+> **ohne sonstige Erzeuger** (Kategorie `erzeugung_sonstiges`: BHKW, Windrad … als «Sonstiges» mit Erzeugungszähler), denn
+> die Prognose kennt nur PV-Module und Balkonkraftwerk. `pv_kw` der Stundenzeile trägt sie für die Bilanz mit («PV gesamt =
+> alle Quellen»); die Nachführung liest deshalb über **eine** Stelle, `energie_profil/pv_ist_heute.pv_ist_heute` (Kanon und
+> *Prognosen → Vergleich*): an einem **Kanal-Tag** je Stunde, in deren Bilanz-Komposition ein sonstiger Erzeuger einen Wert
+> ≠ 0 trägt, die Summe der PV-Komponenten der Stunde (`kat_summe["pv"]`); an einem **Bestandstag**, an dem ein sonstiger
+> Erzeuger geliefert hat, die Tagessumme der PV-Zähler (`summe_pv_bkw_kwh` der Tageskomponenten aus
+> `komponenten_der_tage` — dieselbe Größe wie das Ist der Prognosegüte, `pv_ist_je_tag`); die Messgrenze bleibt die der
+> Stundenzeilen (die Tageszeile entsteht im selben Lauf aus denselben Stunden). Ohne sonstigen Erzeuger, mit einem ohne
+> Zähler oder ohne Erzeugung liest sie `stunden_der_tage` unverändert. `pv_kw`, die Bilanz und die Performance Ratio bleiben,
+> wie sie sind. **Benannte Grenze:** an einem Bestandstag trägt die Stundenzeile den Anteil sonstiger Erzeuger je Stunde
+> nicht — die **Stundenkurve** «Ist» in *Prognosen → Vergleich* zeigt dort PV und sonstige Erzeuger zusammen, die Summe
+> nicht. Seit N-853 trägt die Stunde eines Kanal-Tags mit lieferndem sonstigem Erzeuger auch die **Spanne der PV-Zähler**
+> (Lücken-Erkennung ohne die Zähler der sonstigen Erzeuger, Regel im Korrekturprofil unten): eine PV-Zählerlücke, die der
+> Erzeuger überbrückte, zählt wie ohne ihn als gebündelte Stunde (`zeile_gebuendelt`, Slot leer, Energie im Tageswert). «heute» ist im Betrieb ein Kanal-Tag (gezählt an den Kopien vom 4. und 6.12.2026, HA und MQTT); ein Bestandstag
+> entsteht, wenn eine Quelle der Bilanz den Tag nicht deckt. **Raster (N-784):** `prognose_adapter.ist_profil` legt jede Zeile auf ihren **Backward-Slot**
 > (`slot_konvention.backward_slot_der_zeile`): eine Mischzeile (Beginn-Raster, Zeile h = [h, h+1)) auf Slot h + 1, ihre
 > Stunde 23 auf Slot 0 des Folgetags (aus dem Profil, im Tageswert); eine Bestandszeile bleibt. Damit ist die IST-Grenze
 > `ist_bisher_bis_slot` (N-544, der höchste Slot mit Messwert) an jedem Tag ein Backward-Index, und Stundenvergleich,
@@ -4102,7 +4289,7 @@ Monatsabschluss, Nachsende-Lauf).
 > `pv_prognose_nachfuehr_prozent` (`round((f − 1)·100)`, nur ab ±5 %, Satz der Solar-Aussicht), `pv_prognose_rest_modell_kwh`,
 > `pv_prognose_soll_bisher_kwh` — mit Solcast/SFML als gewählter Quelle folgt der Live-Rest dieser Quelle und die Felder sind
 > `None`; HA-Attribute `nachfuehr_faktor` (beide Sensoren) und `rest_modell_kwh` («Rest heute»). **Folgen** dem nachgeführten
-> Rest: «Rest heute», «heute (nachgeführt)», die Live-Kopfzahl, der Mittagsstand des Genauigkeits-Trackings und «Speicher voll
+> Rest: «Rest heute», «heute (nachgeführt)», die Live-Kopfzahl, der Stand «Mittag» der Prognosegüte und «Speicher voll
 > um» samt `eedc_speicher_voll_um_ts` und End-SoC — die Simulation des HA-Exports bekommt die Slots ab `sim_start` × `f`
 > (`prognose_nachfuehrung.slots_nachgefuehrt`, Entscheid Master H-N2; die Tagesprognose-Route `energie_profil/prognose.py`
 > simuliert weiter mit dem Modellprofil). **Bleiben Modell:** «PV-Prognose heute» samt Stundenprofil, Vormittag/Nachmittag, Day-Ahead- und Abendstand, der Abregelungs-Rest
@@ -4115,13 +4302,41 @@ Monatsabschluss, Nachsende-Lauf).
 > und für «Verbleibend» in *Auswertungen → Prognose* (`routes/prognosen._tagesprojektion`: IST bis zur Grenze + Slots der
 > Quelle danach, ohne Faktor).
 >
+> **Veröffentlicht nach dem Stundenlauf (Entscheid Gernot 9./10.12.2026).** Der Publish-Takt läuft um H:00:05, der
+> Stundenlauf schreibt die abgelaufene Stunde um H:05 — die HA-Sensoren aus gemessenen Stunden (der Kasten hier: «heute
+> (nachgeführt)», «Rest heute» mit `nachfuehr_faktor`, «Speicher voll um» und End-SoC; dazu die Prognose-Abweichung samt
+> «auffällig», «Überschuss heute/jetzt/verfügbar», Grundlast — sie liest nur die Stunden 0–4 des Monats, bewegt sich also nur
+> nach einer Nachtstunde — und das Stundenmittel der Netzbezugs-Spitze) standen bis zum
+> nächsten Takt eine Stunde hinter der Messung (Lab-Kopie 4.12.2026, Anlage 4, 11 Uhr: nachgeführt 18,7 statt 6,0 kWh,
+> Faktor 1,0 statt 0,444; Prognose-Abweichung `bis_stunde` 10:00 statt 11:00). Seit 10.12.2026 stößt
+> `services/scheduler.py::sensor_snapshot_job` nach dem Commit seiner Sitzung (nach `offene_anstossen`) den vorhandenen Job
+> `mqtt_auto_publish_job(protokoll_bei_erfolg=False)` als eigene Aufgabe an (`zweiter_publish_anstossen`, Referenz
+> `_ZWEITER_PUBLISH`, nicht abgewartet — antwortet der Broker nicht, kostet jede Nachricht bis zu 10 s), wenn
+>
+>     zweiter_publish_faellig(takt = max(5, MQTT_PUBLISH_INTERVAL), H):
+>       takt ≤ 5 ⇒ nein · 60 mod takt = 0 ⇒ ja · takt mod 60 = 0 und 1440 mod takt = 0 ⇒ H mod (takt ÷ 60) = 0 · sonst nein
+>
+> — deckungsgleich mit `publish_takt_trigger`: ein zweiter Publish nur in einer Stunde, in der der Takt-Publish zur vollen
+> Stunde lief (Veröffentlichungen je Tag: Takt 5 288 · 10 144 + 24 · 15 96 + 24 · 30 48 + 24 · 60 24 + 24 · 90 16 ·
+> 120 12 + 12 · 180 8 + 8 · 720 2 + 2 · 1440 1 + 1). **Riegel** `_PUBLISH_LAEUFT`: höchstens ein Lauf des Jobs zur Zeit
+> (Takt-Lauf und zweiter Lauf); läuft einer, kehrt der neue sofort zurück. Der zweite Lauf schreibt die Zeile «MQTT
+> Auto-Publish» ins Aktivitäts-Protokoll nur bei `failed_total > 0`. `sensor_snapshot_startup_recovery` stößt keinen
+> Publish an. Keine Rechenregel ändert sich; Preis-, Fenster-, Abregelungs- und Tagesprognose-Sensoren tragen denselben
+> Wert wie um H:00:05. **Benannte Grenzen:** der Ladestand, mit dem die Speicher-Vorschau beginnt, kommt aus dem
+> 15-Minuten-Lauf `energie_profil_heute` (der zweite Publish bringt den neuen Faktor, nicht den neuen Ladestand) · an
+> einem Tag der älteren Tagesart (kein Kanal-Tag) schreibt erst der 15-Minuten-Lauf die Stunde (`aggregate_today_all`),
+> der Stundenlauf bewegt die Sensoren dort nicht · läuft beim Anstoß noch der Takt- oder Start-Lauf, entfällt der zweite
+> Publish dieser Stunde; der Publish-Knopf der Oberfläche liegt außerhalb des Riegels · freier Takt (etwa 90 Minuten):
+> kein zweiter Publish · die laufende Stunde bleibt Prognose. Tests: `test_mqtt_export_toggle_b7_5b.py` (Takt × Stunde,
+> Protokoll, Riegel), `test_n656_snapshot_rollback_je_anlage.py` (Anstoß nach dem Commit, nicht abgewartet).
+>
 > **Fällt der Kanon aus** (kein OpenMeteo-Ergebnis, keine kWp, Zieltag jenseits des Abruf-Horizonts),
 > springt ein Ersatz-Weg ein — er **fächert ebenfalls je Orientierungsgruppe auf** (ADR-002/P1: kein
 > Anlagen-Kennwert aus EINER Investition). Liefert eine Gruppe nichts, trägt die **Antwort** den
 > Hinweis auf die Teilsumme — nicht das Log (ADR-002/P4). Dasselbe gilt, wenn gar keine Prognose
 > vorliegt: 24 Nullen werden als „keine Prognose" ausgewiesen, nicht als Prognose „0 kWh".
 >
-> **Genauigkeits-Endwert (§6).** Das Genauigkeits-Ranking vergleicht IST gegen `TagesZusammenfassung.pv_prognose_final_kwh` (Fallback `pv_prognose_kwh`): dieser rollt mit, bis OpenMeteo für den Tag nach Sonnenuntergang konvergiert ist (`core/berechnungen/prognose_final.soll_final_einfrieren`), und wird dann via `pv_prognose_final_at` eingefroren. Der Anzeige-Wert bleibt rollend (Drei-Größen-Modell: Anzeige rollend · Lern-Snapshot gefroren · Tracking-Endwert konvergenz-gefroren). Seit N-782 ist das der OpenMeteo-Wert des Zeitpunkts „Abend"; daneben friert `pv_prognose_eedc_final_kwh` (Σ der korrigierten Kanon-Reihe) mit derselben Regel ein — Abschnitt „Genauigkeits-Tracking" unten.
+> **Genauigkeits-Endwert (§6).** Der Stand «Abend» der Prognosegüte vergleicht für OpenMeteo IST gegen `TagesZusammenfassung.pv_prognose_final_kwh` (Fallback `pv_prognose_kwh`): dieser rollt mit, bis OpenMeteo für den Tag nach Sonnenuntergang konvergiert ist (`core/berechnungen/prognose_final.soll_final_einfrieren`), und wird dann via `pv_prognose_final_at` eingefroren. Der Anzeige-Wert bleibt rollend (Drei-Größen-Modell: Anzeige rollend · Lern-Snapshot gefroren · Tracking-Endwert konvergenz-gefroren). Seit N-782 ist das der OpenMeteo-Wert des Zeitpunkts „Abend"; daneben friert `pv_prognose_eedc_final_kwh` (Σ der korrigierten Kanon-Reihe) mit derselben Regel ein — Abschnitt «Stände der Tageszeile» unten.
 
 ### 4.1 Kurzfrist-Prognose (7-16 Tage)
 
@@ -4203,11 +4418,11 @@ Fall nach, sonst wäre die Regel dort blind.
 ### 4.1b Solar Forecast ML (SFML)
 
 **Endpoint:** `GET /api/aussichten/prognosen/{anlage_id}` (Prognosen-Vergleich) und `GET /api/live/{anlage_id}/wetter` (Live-Cockpit).
-**Quelle:** die Home-Assistant-Integration *Solar Forecast ML* (`solar_forecast_ml`) — nur im HA-Add-on, als Prognosequelle
-der Anlage gewählt (`services/prognose_router.py`: „SFML pur, ohne Korrektur"; ohne erreichbare HA-Instanz Rückfall auf eedc
+**Quelle:** die Home-Assistant-Integration *Solar Forecast ML* (`solar_forecast_ml`) — mit verbundenem Home Assistant (Add-on oder
+langlebiger Zugriffstoken), als Prognosequelle der Anlage gewählt (`services/prognose_router.py`: „SFML pur, ohne Korrektur"; ohne erreichbare HA-Instanz Rückfall auf eedc
 mit Hinweis).
 
-SFML ist eine optionale KI-basierte Prognose-Ergänzung. Sie liefert eine zweite Tages-Prognoselinie neben der eedc-Eigenprognose und den IST-Werten — im **Prognosen-Vergleich** und im **Live-Cockpit**, nicht in der 7–14-Tage-Aussicht.
+SFML ist eine optionale KI-basierte Prognose-Ergänzung. Sie liefert eine zweite Tages-Prognoselinie neben der eedc-Eigenprognose und den IST-Werten — im **Prognosen-Vergleich** und im **Live-Cockpit** als gewählte Quelle, nicht in der 7–14-Tage-Aussicht. Unabhängig von der Wahl schreibt die Mitschrift (§4.1d) die SFML-Stände jeder Stunde mit; aus ihnen zählt SFML in der Prognosegüte wie jede Quelle (§4.1f, Regel F-21).
 
 Ist SFML als Quelle gewählt, kommen **alle** Prognosezahlen des Live-Blocks aus SFML (#401): Tageswert, verbleibender Ertrag, nachgeführter Tageswert und der VM/NM-Split. Wo SFML einen Tag nicht abdeckt, steht „eedc" dabei. Ohne SFML-Stundenprofil gibt es **keinen** verbleibenden Ertrag — er würde sonst aus der Kurvenform einer anderen Quelle entstehen.
 
@@ -4216,7 +4431,10 @@ Ist SFML als Quelle gewählt, kommen **alle** Prognosezahlen des Live-Blocks aus
 ```
 1. Erkennung der SFML-Sensoren über die Integration (services/prognose_discovery.py, Rolle aus der unique_id —
    Kaskade in ha_integration_aufloeser.py, #401)
-2. Tageswerte und Stundenprofil aus den Sensoren lesen
+2. Tageswerte und Stundenprofil aus den Sensoren lesen — das Profil von heute über eine Folge
+   (prognose_adapter.sfml_profil_heute, dieselbe für Live-Sicht, Prognosen-Vergleich und Mitschrift §4.1d):
+   Attribut forecast der Rolle stundenprofil für heute; trägt es dort keinen Wert (fehlt, leer, nur Nullen),
+   Attribut hours der Rolle heute_kwh. Morgen und übermorgen nur aus forecast.
 3. je Tag persistieren (Schreibstelle api/routes/live_wetter.py, derselbe Lauf wie der Day-Ahead-Schnappschuss §6b):
    TagesZusammenfassung.sfml_prognose_kwh und .sfml_prognose_stundenprofil (24 Backward-Slots, erster Wert bleibt)
 ```
@@ -4233,9 +4451,10 @@ PrognosenVergleichResponse — gefüllt nur, wenn SFML die gewählte Quelle ist:
 
 #### Abweichungsberechnung (Prognose-Vergleich)
 
-SFML wird angezeigt, aber **nicht eingewertet**: keine Δ-Spalte neben dem Wert und kein Platz im Genauigkeits-Ranking
-(MAPE und Bias (MPE) kennen OM, eedc, Solcast); im 7-Tage-Vergleich stehen heute und morgen, nichts Vergangenes (Probe
-`PrognoseVergleichTeile.stundenvergleich.test.tsx`). Die Δ der übrigen Quellen: Absatz *Abweichung und Σ-Zeile* unten.
+SFML wird wie jede Quelle eingewertet: im Stundenvergleich und im 7-Tage-Vergleich trägt die SFML-Spalte ihre **Δ**-Spalte
+nach derselben Regel wie die übrigen Quellen (Absatz *Abweichung und Σ-Zeile* unten); die zurückliegenden Tage des
+7-Tage-Vergleichs kommen aus der Güte-Route im Stand «Vortag» (`GET /api/aussichten/prognosen/{anlage_id}/guete?tage=7&stand=vortag`,
+§4.1i), bei SFML also aus der Mitschrift. In der Prognosegüte zählt SFML mit denselben Formeln wie jede Quelle (§4.1f).
 
 ### 4.1c Prognose-Vergleich (Auswertungen → Prognose)
 
@@ -4244,13 +4463,13 @@ Anzeige: [Auswertungen → Prognose (Genauigkeit gegen IST)](HANDBUCH_BEDIENUNG.
 **Endpoint:** `GET /api/aussichten/prognosen/{anlage_id}`
 **Service:** `api/routes/prognosen.py`, `services/solcast_service.py`
 
-Der Prognosen-Tab vergleicht vier Quellen pro Tag/Stunde:
+Der Block «Tages-/Stundenprofil» vergleicht diese Quellen pro Tag/Stunde (dazu SFML, wenn es die gewählte Quelle ist, §4.1b; NoxCast ohne eigene Spalte, §4.1e):
 
 | Quelle | Bedeutung |
 |---|---|
 | **OpenMeteo (OM)** | Wetterbasierte Roh-Prognose aus GTI × kWp × (1 − System_Losses) je Orientierungsgruppe: Tageswert, Stundenkurve „OpenMeteo (roh)" und Summenzeile sind deckungsgleich (v4.0.1). Ab Tag 4 trägt die Tageszeile die Tagesformel aus §4.1 (GHI, N-317). |
 | **eedc (kalibriert)** | die anlagenspezifisch korrigierte Prognose — korrigiert wird **pro Stunden-Slot auf der Energie**, nicht mit einem Tagesfaktor. |
-| **Solcast** | Optionale dritte Quelle, entweder Solcast-API (Free/Paid Key) oder HA-Sensor (BJReplay-Integration). 30-Min-Buckets werden per `ceil(bucket_ende)` dem Backward-Slot zugeordnet — die API liefert `period_end` (`backward_slot_aus_period_end`), die HA-Integration `period_start` (`backward_slot_aus_period_start`: volle Stunde des Beginns + 1 h; für 30-Min-Buckets derselbe Slot). Der HA-Pfad im Einzelnen: Absatz „Solcast über die HA-Integration" unten. |
+| **Solcast** | Optionale dritte Quelle, entweder Solcast-API (Free/Paid Key) oder HA-Sensor (BJReplay-Integration). Über Home Assistant nur, wo die Regel F-21 (§4.1f) Solcast an dieser Anlage zählt — sonst ruft die Route Solcast nicht ab, alle `solcast_*`-Felder bleiben leer (auch Status und Hinweis), und `quellen_nicht_gezaehlt` nennt den Grund (`prognosen.py`, N-869). 30-Min-Buckets werden per `ceil(bucket_ende)` dem Backward-Slot zugeordnet — die API liefert `period_end` (`backward_slot_aus_period_end`), die HA-Integration `period_start` (`backward_slot_aus_period_start`: volle Stunde des Beginns + 1 h; für 30-Min-Buckets derselbe Slot). Der HA-Pfad im Einzelnen: Absatz „Solcast über die HA-Integration" unten. |
 | **IST** | Tatsächlich gemessener Tageswert aus den Stunden-Snapshots (siehe §6b) |
 
 **Solcast über die HA-Integration** (`solcast_service.py::_fetch_solcast_ha_auto`, Cache 5 min): die sieben
@@ -4273,6 +4492,23 @@ Integration je Rolle in drei Stufen zu (unique_id → Anzeigename → Entity-ID-
 Pfad keine Prognose. `period_start` ohne Zeitzone
 gilt als Europe/Berlin. Code-Orte (RF-77): Phasen `_lese_states`, `_tageswerte_aus_states`, `_stundenprofil_aus_detail`,
 `_heute_morgen`.
+
+**Solcast über die API mit eigenem Schlüssel** (`solcast_service.py::_fetch_solcast_api`; benannte Grenze N-863,
+Entscheid Gernot 10.12.2026 «Grenze benennen, Doku berichtigen»): eedc ruft je Dachfläche (`resource_id`) nur
+`/rooftop_sites/<id>/forecasts` ab — laut Solcast-Dokumentation die Vorhersage «from the present time» — und summiert je
+Tag die gelieferten Perioden; `estimated_actuals` ruft es nicht ab. **Der Tageswert für heute ist nach Sonnenaufgang
+deshalb der Rest des Tages ab dem Abruf**, nicht der ganze Tag: `solcast_prognose_kwh` (überschreibend) und
+`solcast_mittag_kwh` (first-write) tragen diesen Rest, ebenso Solcast heute, verbleibend und die Tageshälften der
+Prognose-Route (`solcast_heute_kwh`, `verbleibend_solcast_kwh`); die Güte «Mittag» und «Abend» für Solcast ist dort nicht
+belastbar. Der Stand «Vortag» (`solcast_prognose_stundenprofil`, first-write des ersten Laufs nach Mitternacht) und die Tage ab
+morgen sind ganz. Gemessen mit einer nach der Dokumentation gestellten Antwort (Produktiv-Kopie 6.12.2026, Uhr 13:00):
+`daily_kwh` 2,2 statt 8,0 kWh, `solcast_prognose_kwh` 28,1 → 2,2, `solcast_mittag_kwh` 2,2, das Day-Ahead-Profil bleibt;
+eine echte Antwort von Solcast ist nicht gesehen. **Kontingent:** der Zwischenspeicher hält den Abruf im freien Zugang
+2 h (`CACHE_TTL_FREE`), der Prefetch läuft alle 45 min — gemessen 11 Abrufe je Tag und Dachfläche, mit dauernd offener
+Live-Sicht 12, bei erlaubten 10 je UTC-Tag. **Zwischenspeicher:** der Solcast-Eintrag überlebt keinen Neustart — er
+landet nicht in `api_cache` (L2; `SolcastForecast` ist eine dataclass, die JSON-Spalte nimmt sie nicht,
+`wetter/cache.py::_persist_to_l2` meldet den Fehler nur im Debug-Log; gemessen 0 Zeilen). Über die HA-Integration gilt
+nichts davon.
 
 #### Abweichung und Σ-Zeile im Stundenvergleich (ab v4.0.6)
 
@@ -4299,7 +4535,7 @@ Die eedc-Prognose ist die korrigierte OpenMeteo-Prognose; der Skalar-Lernfaktor 
 faktor = Σ(IST_kWh) / Σ(EEDC_Roh_Prognose_kWh)
 ```
 
-> ⚠ **Der Skalar-Lernfaktor hier ist der LEGACY-Faktor** (`live_wetter._get_lernfaktor_detail`) und liest `pv_prognose_kwh`, also die **ungekappte** Rohprognose. Die Skalar-Stufe des **Korrekturprofils** (Stufe 4 der Kaskade) rechnet seit N-547 gegen `lern_soll_kwh`, also gegen die **gekappte** Summe.
+> ⚠ **Der Skalar-Lernfaktor hier ist der LEGACY-Faktor** (`services/lernfaktor.py::_get_lernfaktor_detail`) und liest `pv_prognose_kwh`, also die **ungekappte** Rohprognose. Die Skalar-Stufe des **Korrekturprofils** (Stufe 4 der Kaskade) rechnet seit N-547 gegen `lern_soll_kwh`, also gegen die **gekappte** Summe.
 >
 > ⭐ **Es gibt ihn deshalb ZWEIMAL — einmal je Bezugsgröße (N-551).** Ein auf der rohen Prognose gelernter Faktor rechnete auf einer an der Wechselrichter-Grenze **gekappten** Reihe die Abregelung ein zweites Mal heraus; ein bloßer Nenner-Tausch wäre falsch, denn **vier** Leser wenden denselben Faktor auf die **rohe** Basis an (Prognosen-Vergleich, Energieprofil-Tages-SOLL, Tagesprognose, Kanon-Schätzpfad; das Genauigkeits-Tracking bis N-782 als fünfter). Darum: `faktor` = Σ IST / Σ `pv_prognose_kwh`; daneben `faktor_gekappt` = Σ IST / Σ `lern_soll_kwh` über die Tage **derselben** Kaskadenstufe, die das Feld tragen (Gate ≥ 7 Tage, sonst kein zweiter Faktor). Den gekappten nimmt **nur** der Kanon-Fallback, die Stelle, die auf gekappte Slots trifft. Ohne Kappung sind beide Zahlen gleich.
 
@@ -4314,7 +4550,7 @@ eedc nutzt eine **saisonale Kaskade** mit den jeweils vorhandenen Daten:
 
 Die aktive Stufe wird im Status-Banner und im KPI-Card-Header angezeigt.
 
-**Restzeit-Banner (v3.22.0):** Wenn die 7-Tage-Schwelle noch nicht erreicht ist, zeigt das Banner: „X von 7 Tagen, noch Y Tage" — Y berücksichtigt nur Tage mit gültiger Prognose UND IST > 0.5 kWh, also dieselbe Filterregel wie der Faktor selbst.
+**Status-Hinweis zum Lernfaktor** (Block «Tages-/Stundenprofil», `PvgStatusHinweise`): erscheint, wenn die eedc-Prognose der Route fehlt — der Kanon liefert keinen Wert (keine Koordinaten, keine PV, Open-Meteo-Abruf ausgefallen) **und** der Ersatzweg über den Lernfaktor ist inaktiv (`prognosen.py:697–747`, gelesen vom Sach-Lesedurchgang C5). Er nennt seine Grundmenge — wie viele der nötigen 7 Tage aus den letzten 30 vorliegen — aus dem Feld `lernfaktor_lerntage` der Route `/guete`; gezählt werden nur Tage mit Prognose und IST über 0,5 kWh, also dieselbe Filterregel wie der Faktor selbst. «noch Y Tage» rechnet der Client (`mindest_tage − tage`).
 
 **Persistierung:** Lernfaktor pro Quelle separat gecacht. Backfill-Kandidat-Felder (`pv_prognose_kwh`, Solcast-Tageswerte) schreibt der **Prefetch-Job** alle 45 Min in `TagesZusammenfassung` (v3.16.14) — unabhängig vom Seitenbesuch, sonst entstünde ohne Besuch kein Lernfaktor.
 
@@ -4322,7 +4558,31 @@ Die aktive Stufe wird im Status-Banner und im KPI-Card-Header angezeigt.
 
 Der nächtliche Aggregator (`aggregiere_korrekturprofil_anlage`, Aufrufer Scheduler und `POST …/korrekturprofil`)
 lernt je Anlage vier Profile; der Lookup nimmt die feinste Stufe, die ihr Gate erreicht. SOLL ist das **Lern-SOLL**
-(gekappt, unkorrigiert, N-547, siehe §6b), IST die Stundenzeile bzw. an einem Kanal-Tag die Mischzeile (S5-R1).
+(gekappt, unkorrigiert, N-547, siehe §6b), IST die Stundenzeile bzw. an einem Kanal-Tag die Mischzeile (S5-R1) — **PV-Module
+und Balkonkraftwerke ohne sonstige Erzeuger** (N-853, Entscheid Gernot 9.12.2026; dieselbe Stelle wie die Nachführung,
+`energie_profil/pv_ist_heute.pv_stunden_der_tage`, gelesen von `lade_ist_wetter_stunden` — Lernstunden und Stratifizierung — und
+`_lade_tagesist_skalar`). Die Regel greift nur an Tagen, an denen ein sonstiger Erzeuger **mit Zähler** (Kategorie
+`erzeugung_sonstiges`, BHKW, Windrad …) geliefert hat (sein `komponenten_kwh`-Schlüssel des Tages ≠ 0, `komponenten_der_tage`):
+
+```
+Kanal-Tag   IST(Stunde)   = Σ PV-Komponenten der Stunde (kat_summe["pv"], gerundet 0,001), wo der sonstige Erzeuger ≠ 0 trägt
+            PV-Spanne     = die der PV-Zähler (services/kanal/pv_stunden.py) — Marke eines Erfassungs-Stillstands aus den
+                            Fenstern OHNE die Zähler der sonstigen Erzeuger (stillstand.fenster_im_bereich(ohne_kategorien=…));
+                            ein Erzeuger, der durch eine Lücke der übrigen Zähler weiter liefert, verdeckt sie sonst
+                            (gemessen: Produktiv-Kopie 4.10.2026 19 Uhr, 29,327 kWh aus fünf Stunden als eine Stunde gelernt)
+Bestandstag keine PV-Stundenmenge ⇒ der Tag fällt aus den Stunden-Pools (Stufe 1–3);
+            Stufe 4: IST(Tag) = Σ pv_/bkw_ der Tageskomponenten (summe_pv_bkw_kwh = Güte-Ist pv_ist_je_tag) — nicht verteilt
+sonst       IST = pv_kw der Zeile wie bisher (ohne sonstigen Erzeuger, mit einem ohne Zähler oder ohne Lieferung)
+```
+
+**Benannte Grenzen:** an einem Bestandstag mit lieferndem sonstigem Erzeuger lernt die Anlage nur den Skalar (eedc schätzt die
+PV-Stunden nicht); ein Erfassungs-Stillstand über Mitternacht, in dem der Erzeuger nur am Vortag lieferte, trägt am Folgetag
+(ohne Lieferung) keine Marke. **Gespeicherte Faktoren:** die Daten-Migration `n853_korrekturprofil_sonstige_erzeuger_leeren`
+(`services/migrations/migrate_n853_korrekturprofil_leeren.py`) löscht einmal die Zeilen in `korrekturprofile` jeder Anlage mit
+einem Gerät «Sonstiges» der Kategorie Erzeuger mit zugeordnetem Feld `erzeugung_kwh` (HA-Sensor oder Quelle ≠ «Keine», grobes
+Kriterium ohne Kanal-Leser); der Lauf um 02:30 legt sie neu an — ohne Keep-Regel N-547 (eine neue Zeile hält nichts). Bis
+dahin rechnet die eedc-Prognose der Anlage ohne Korrekturprofil, mit dem Skalar-Lernfaktor (`services/lernfaktor.py::_get_lernfaktor_detail`,
+oben) — gemessen an der Produktiv-Kopie mit gestelltem BHKW 1,5 kW: 12,8 kWh (OpenMeteo 11,1 × 1,155), nach dem Lauf 9,9 kWh.
 
 ```
 Lookback           = 730 Tage vor dem Stichtag (Default heute)
@@ -4352,13 +4612,13 @@ neuen Datenpunkten erreicht ist (Keep-Regel N-547, §6b). Code-Orte (RF-85): `_t
 
 Die Korrektur (Kaskade oben) soll die OpenMeteo-Rohprognose **verbessern**. Ein Wächter prüft das je Anlage einmal am
 Tag (`services/prognose_korrektur_nutzen.korrektur_nutzen`, Tagescache; Regel im Layer
-`core/berechnungen/prognose_korrektur_nutzen.korrektur_aussetzen`) über die letzten 30 Tage vor heute, Zeitpunkt
-Day-Ahead:
+`core/berechnungen/prognose_korrektur_nutzen.korrektur_aussetzen`) über die letzten 30 Tage vor heute, Stand
+«Vortag» (Day-Ahead-Profile):
 
 ```
 je Tag (ohne Zählerlücken-Tage, IST > 0,5 kWh):  e_kaskade = (Σ Kaskaden-Reihe − IST) ÷ IST
                                                   e_roh     = (Σ lern_soll_stundenprofil_kwh − IST) ÷ IST
-gepaart nur Tage, an denen beide einen Fehler haben;  MAPE_kaskade, MAPE_roh wie im Genauigkeits-Tracking
+gepaart nur Tage, an denen beide einen Fehler haben;  MAPE = Ø |e| (Layer prognose_genauigkeit.mae_prozent)
 aussetzen,          wenn MAPE_kaskade > MAPE_roh + 2 Punkte
 wieder einschalten, wenn MAPE_kaskade ≤ MAPE_roh + 2 − 1 Punkte;  dazwischen bleibt der Zustand des Vortags
 nie aussetzen unter 14 gepaarten Tagen und nie ohne beide MAPE
@@ -4371,36 +4631,33 @@ ohne Stundenprofil der Tageswert ohne Skalar) — Tageswert, Stundenprofil, Rest
 zeigen dann OpenMeteo roh. Die Kaskade wird trotzdem gerechnet und eingefroren, damit der Wächter weiter misst und die
 Korrektur von selbst wieder einschaltet. **Das Lernen ist unberührt:** der Aggregator lernt weiter gegen das Lern-SOLL.
 Toleranz, Hysterese und Mindesttage sind Annahmen (Konzept 9.11.2026 §7, Zielmarke Z1 «nie dauerhaft schlechter als
-OpenMeteo roh»). Sichtbar: Live-Antwort `korrektur_status`, Genauigkeits-Antwort `korrektur_status` (Kopfzeile in
-*Auswertungen → Prognose*, Block ④, nur wenn ausgesetzt), HA-Attribute `korrektur_ausgesetzt`,
+OpenMeteo roh»). Sichtbar: Live-Antwort `korrektur_status`, Güte-Antwort `korrektur_status` (Satz unter «Nutzen der Korrektur» im Block
+«Prognosegüte» von *Auswertungen → Prognose*, nur wenn ausgesetzt, mit der eigenen Grundmenge des Wächters), HA-Attribute `korrektur_ausgesetzt`,
 `korrektur_mae_30_prozent`, `roh_mae_30_prozent` am Sensor `eedc_prognose_heute_kwh`.
 
-#### Genauigkeits-Tracking: MAPE + Bias (MPE) getrennt (v3.22.0, #151)
+#### Stände der Tageszeile: «Vortag», «Mittag», «Abend» (N-782, Päckchen CC)
 
-Über alle Tage mit gleichzeitig verfügbarer Prognose und IST werden zwei Kennzahlen pro Quelle (OM, eedc, Solcast) berechnet, auf **vorzeichenbehafteten relativen Fehlern**:
+Die Kennzahlen der Prognosegüte (Tagesfehler, Schieflage, Fehler ÷ Ertrag, Treffer — in kWh, Formeln §4.1f) rechnen je
+Quelle mit dem Prognosewert eines festen **Stands**. Die Kennzahlen MAPE/MPE je Quelle, die Asymmetrie-Diagnostik, die
+Ausreißer-Markierung (#296) und die Quellen-Empfehlung (`beste_quelle`) der früheren Genauigkeits-Antwort sind mit der
+vierten Stufe «App: Prognose-Seiten» entfallen (Route `/genauigkeit` trägt nur noch `guete`, `quellen_vergleich`,
+`quellen_nicht_gezaehlt`, `korrektur_nutzen_je_monat`, §4.1f); die Layer-Funktionen `mae_prozent`/`mbe_prozent` rechnen
+weiter für den Korrektur-Wächter (oben), `beste_quelle` hat keinen Aufrufer mehr. MAPE/MPE je Stunde und Wetterklasse
+zeigt weiter die Karte «Wetter-Stratifizierung» (`api/routes/korrekturprofil.py::_aggregiere_eintrag`, dort
+`err_rel = (IST − Prognose) ÷ IST`, also **plus = IST über der Prognose** — umgekehrt zur Schieflage).
 
-```
-err_rel(tag) = (Prognose_kWh - IST_kWh) / IST_kWh
+**Welcher Prognosewert.** Für eedc, OpenMeteo und Solcast liest der Stand «Vortag» den Zeitpunkt `day_ahead`, «Mittag»
+`mittag`, «Abend» `abend` der Tageszeile (`STAND_ZU_ZEITPUNKT`, Auswahl in
+`services/prognose_genauigkeit_service.prognosen_zum_zeitpunkt`); «Morgen» und alle Stände von SFML und NoxCast kommen aus
+der Mitschrift (§4.1d, `NUR_MITSCHRIFT`). Query `stand` der Güte-Routen; die alte Query `zeitpunkt` der Route `/genauigkeit`
+wirkt nur noch als Rückfall für `stand` (`day_ahead` → `vortag`):
 
-MAPE = Ø |err_rel|    # Mean Absolute Percentage Error — Streuung
-MPE = Ø  err_rel      # Mean Percentage Error — systematischer Versatz (Bias)
-```
-
-| Kennzahl | Aussage |
-|---|---|
-| **MAPE** | Wie weit liegen Prognose und IST im Schnitt auseinander, **unabhängig von der Richtung**? Maß für Streuung/Schwankungsbreite. |
-| **Bias (MPE)** | Liegt die Quelle im Mittel **über** (positiv) oder **unter** (negativ) dem IST? Bias ist neutral gefärbt — Vorzeichen ist Information, keine Wertung. |
-
-**Welcher Prognosewert (N-782, 9.11.2026; «Mittag» seit Päckchen CC).** `Prognose_kWh` ist je Quelle der Stand eines
-festen **Zeitpunkts** (Query `zeitpunkt`, Standard `day_ahead`; Auswahl in
-`services/prognose_genauigkeit_service.prognosen_zum_zeitpunkt`):
-
-| Quelle | Day-Ahead (Σ des first-write-Stundenprofils) | Mittag (first-write 12:00–13:59) | Abend (eingefrorener Tageswert) |
+| Quelle | Vortag = Day-Ahead (Σ des first-write-Stundenprofils) | Mittag (first-write 12:00–13:59) | Abend (eingefrorener Tageswert) |
 | --- | --- | --- | --- |
 | eedc | `pv_prognose_stundenprofil` — die angezeigte Kanon-Reihe | `pv_prognose_eedc_mittag_kwh` = `heute_rollend_kwh` (IST bis zur Messgrenze + nachgeführte Slots danach, N-835) | `pv_prognose_eedc_final_kwh` (ab N-782, älter NULL) |
 | OpenMeteo | `lern_soll_stundenprofil_kwh` — roh, **gekappt** | `pv_prognose_om_mittag_kwh` = `KanonTag.om_kwh` des Laufs — roh, **gekappt** | `pv_prognose_final_kwh`, Fallback `pv_prognose_kwh` — roh, **ungekappt** |
-| Solcast | `solcast_prognose_stundenprofil` | `solcast_mittag_kwh` (per Satellit nachgeführt) | `solcast_prognose_kwh` (letzter Schreiber, per Satellit nachgeführt) |
-| SFML (nur Wert, keine Kennzahl) | `sfml_prognose_stundenprofil` | `sfml_mittag_kwh` (nur die Live-Sicht schreibt) | `sfml_prognose_kwh` |
+| Solcast | `solcast_prognose_stundenprofil` | `solcast_mittag_kwh` (HA-Integration: per Satellit nachgeführt; eigener API-Schlüssel: Rest des Tages ab dem Abruf, N-863) | `solcast_prognose_kwh` (letzter Schreiber; HA-Integration: per Satellit nachgeführt; eigener API-Schlüssel: Rest des Tages ab dem letzten Abruf, N-863) |
+| SFML (Spalten der Tageszeile; die Güte liest SFML aus der Mitschrift, §4.1d) | `sfml_prognose_stundenprofil` | `sfml_mittag_kwh` (nur die Live-Sicht schreibt) | `sfml_prognose_kwh` |
 
 **Mittag** ist der Stand des ersten Laufs im Fenster 12:00 bis vor 14:00 lokal (`live_wetter._mittag_einfrieren`,
 `MITTAG_AB_STUNDE`/`MITTAG_BIS_STUNDE`, je Spalte first-write): der Prefetch läuft alle 45 Minuten und schreibt also bis
@@ -4410,22 +4667,16 @@ geschrieben, und ein gespeicherter Wert ≤ 0 liest sich als `None` (bis v4.3.6 
 nach Sonnenuntergang 0,0; seit N-835 ist es ohne Messung die ganze Tagesprognose). Er
 vergleicht, was die Quellen um die Tagesmitte wissen — eedc das gemessene IST des Vormittags bis zur Messgrenze plus die
 nachgeführte Prognose der Stunden danach, Solcast
-seine Satelliten-Nachführung, OpenMeteo den Modelllauf. Rückwärts leer («nicht erhoben»). Die bis v4.3.6 gespeicherten
+über die HA-Integration seine Satelliten-Nachführung (mit eigenem API-Schlüssel nur den Rest des Tages, N-863 unten), OpenMeteo den Modelllauf. Rückwärts leer («nicht erhoben»). Die bis v4.3.6 gespeicherten
 eedc-Mittagsstände (alte Regel «IST + Rest ab der Uhr», zu niedrig) leert das Update einmalig (Daten-Migration
 `n835_eedc_mittag_zuruecksetzen`, `services/migrations/migrate_n835_eedc_mittag.py`); die übrigen Mittag-Spalten bleiben.
 
-Ohne aufgezeichneten Stand `None` („nicht erhoben"), kein Rückfall auf den anderen Zeitpunkt; ein Profil mit Σ ≤ 0 gilt
-als nicht erhoben (Nullreihe = keine Daten). Ausreißer-Markierung (#296) und MAPE/Bias/Asymmetrie rechnen mit den Werten
-des gewählten Zeitpunkts. Bis N-782 war eedc hier `OM-Endwert × heutiger Skalar-Lernfaktor`, rückwirkend für alle
-Tage. Die HA-Abweichungs-Ampel (`eedc_mae_prozent`) nimmt den eedc-Day-Ahead-Stand; ohne Day-Ahead-Profile keine Reihe
-und keine Schwelle (P4). Benannte Grenze: OpenMeteo wechselt mit dem Zeitpunkt zwischen gekappter und ungekappter
+Ohne aufgezeichneten Stand `None` (keine Prognose, der Tag zählt nicht), kein Rückfall auf den anderen Zeitpunkt; ein Profil mit Σ ≤ 0 gilt
+als nicht erhoben (Nullreihe = keine Daten). Bis N-782 war eedc hier `OM-Endwert × heutiger Skalar-Lernfaktor`, rückwirkend für alle
+Tage. Die HA-Abweichungs-Ampel (`eedc_mae_prozent`) nimmt den eedc-Day-Ahead-Stand (Stand «Vortag»); ohne Day-Ahead-Profile keine Reihe
+und keine Schwelle (P4). Welche Tage zählen, bestimmt `vergleichstage.tage_ohne_tagesvergleich` (Zählerlücken wie HA,
+Abschnitt «Leser»; auf der PV-Achse ohne die Zähler sonstiger Erzeuger, Fund N-861). Benannte Grenze: OpenMeteo wechselt mit dem Zeitpunkt zwischen gekappter und ungekappter
 Größe (an Anlagen ohne AC-Grenze gleich).
-
-**Quellen-Empfehlung (Päckchen CC).** Die Antwort trägt je Zeitpunkt `beste_quelle` und `beste_quelle_mae_prozent`: die
-Quelle mit der kleinsten MAPE unter eedc, OpenMeteo und Solcast, die im Zeitraum mindestens **14 Tage** mit Tagesfehler
-haben (Layer `prognose_genauigkeit.beste_quelle`; SFML nicht — Tom-HA-Regel; bei gleicher MAPE eedc). Unter 14 Tagen
-`None`. Die Wahl trifft das Backend, der Client zeigt den Satz; ist Solcast vorn und nicht die gewählte Quelle
-(`prognose_quelle`, Einstellung), nennt er den Weg *Einstellungen → Stammdaten → Anlage* («PV-Prognose-Quelle»).
 
 **SOLL bis zur IST-Grenze (Päckchen CC).** Die Abweichungs-Ampel (`eedc_prognose_abweichung_heute_prozent`) summiert das
 SOLL über `core/berechnungen/prognose_nachfuehrung.soll_bisher_kwh` (Σ Slots bis einschließlich `ist_bisher_bis_slot`,
@@ -4433,22 +4684,6 @@ N-544). Im selben Modul steht der Nachführ-Faktor für «Rest heute» (`nachfue
 1,6)`, Backtest Winterborn 1.9.–8.11.2026) — verdrahtet im Kanon (Kasten «Heute nachgeführt» oben). Die Grenze ist seit
 N-784 an jedem Tag ein Backward-Index: an einem Kanal-Tag lag das IST bis dahin im Beginn-Raster (eine Stunde vor dem
 Prognose-Slot), und die Ampel verglich das IST mit dem SOLL bis eine Stunde vorher (5.11.2026 12:30: +95 % statt +16 %).
-
-#### Asymmetrie-Diagnostik (v3.23.3, #151 Variante B)
-
-MAPE und Bias (MPE) bleiben blind für Asymmetrie: eine Quelle, die in 50 % der Tage 30 % zu hoch und in 50 % der Tage 30 % zu niedrig liegt, hat MAPE = 30 % und Bias ≈ 0 % — sie sieht „im Mittel ausgewogen" aus, ist aber nicht mit einem einzigen Lernfaktor korrigierbar. Im Diagnostisch-Modus splittet das Backend die signed errors an 0:
-
-```
-darüber: nur Tage mit err_rel > 0
-  over_count       = Anzahl
-  over_avg_prozent = Ø err_rel * 100
-
-darunter: nur Tage mit err_rel ≤ 0
-  under_count       = Anzahl
-  under_avg_prozent = Ø |err_rel| * 100
-```
-
-Response-Schema `AsymmetrieEintrag` mit Feldern `over_count`, `over_avg_prozent`, `under_count`, `under_avg_prozent` — pro Quelle als `openmeteo_asymmetrie` / `eedc_asymmetrie` / `solcast_asymmetrie` zurückgegeben.
 
 #### VM/NM-Split an Solar Noon (v3.22.0)
 
@@ -4460,6 +4695,512 @@ Tageshälften (Vormittag/Nachmittag) werden nicht hart bei 12:00 Uhr Clockzeit g
 - **Gerade abgeschlossene Stunde (v3.23.0):** wird nicht als Lücke geflaggt — HA Long-Term Statistics schreibt die Stunden-Row erst am Ende der Stunde, das Zeitfenster zwischen Stundenwechsel und HA-Stats-Write (typisch ~5–60 Min) wird mit `<` (statt `<=`) toleriert.
 - **Echte Lücken (>1 h alt)** werden mit ⚠ markiert. Klick auf das Symbol öffnet einen Reparatur-Popover mit „Tag neu berechnen" (`POST /api/energie-profil/{anlage_id}/reaggregate-tag`) und einem Fallback-Link zur [Datenquellen-Zuordnung](HANDBUCH_EINSTELLUNGEN.md#7-datenquellen--feld-zentrische-zuordnung).
 - **Gebündelte Stunde (ab v4.0.51, Zählerlücken wie HA):** trägt eine IST-Stunde die Energie mehrerer realer Stunden (HA hatte davor keine Zeile), steht sie im Stundenvergleich **nicht** als Stichprobe (Slot leer, Stunde in `buendel_stunden`); ihre Energie zählt in der Tagessumme. Als unvollständig gilt der Tag nur bei einem **Mitternachtsbündel** der PV (Energie aus dem Vortag) oder bei verworfener PV, nicht bei jeder fehlenden Stunde.
+
+### 4.1d Mitschrift der Prognose-Stände
+
+**Service:** `services/prognose_staende.py` · **Tabelle:** `prognose_staende` (`models/prognose_stand.py`) · **Anstoß:**
+`services/scheduler.py::sensor_snapshot_job` · **Aufräumen:** `services/scheduler.py::api_cache_cleanup_job`
+
+eedc hält jede Stunde fest, was die eedc-Prognose, Open-Meteo und die Integrationen Solcast, Solar Forecast ML (SFML) und
+NoxCast in dieser Stunde als Ertrag des ganzen Tages für heute und für morgen nennen. Eine Vorhersage lässt sich nur an dem messen, was sie damals gesagt hat; ein Stand lässt sich nicht
+nachträglich herstellen. Deshalb wird ein Stand nie geändert und nie nachgefüllt — fehlt eine Stunde (eedc lief nicht, vor
+dem Update), fehlt ihr Stand. Leser: die Güte-Routen (Stand «Morgen» aller Quellen, alle Stände von SFML und NoxCast, §4.1f/§4.1i), die
+Route «heute» (Stand am Morgen, Lage-Satz, Linien der weiteren Quellen), «Stände eines Tages» und die Spanne für morgen (§4.1g).
+
+**Wann ein Stand entsteht.** Nachdem der Stundenlauf (`:05`) die abgelaufene Stunde geschrieben hat, stößt er den Schreiber
+an und wartet nicht auf ihn; es läuft höchstens ein Schreiber zur Zeit. Der Schreiber wartet einmal 1–30 s (wie vor einem
+Wetter-Abruf) und ruft dann je Anlage mit Koordinaten und aktiver PV (dieselbe Bedingung wie der Prefetch) **einen**
+Kanon-Lauf (`kanon_tagesprognose(…, days=4, skip_jitter=True, heute=stand_tag)`). `stand_tag` und `stunde` sind Tag und volle
+Stunde des Anstoßes, `zieltag` ist `stand_tag` oder der Tag danach, `erstellt_am` der Zeitpunkt des Schreibens. Liegt die
+Uhr nach der Wartezeit nicht mehr in der Stunde des Anstoßes, entsteht kein Stand. Ein zweiter Schreibversuch für denselben
+Schlüssel `(Anlage, Quelle, stand_tag, stunde, zieltag)` wird verworfen — der erste Stand gilt. Der Neustart-Lauf stößt nichts an.
+
+**Was eine Zeile trägt** (alle Werte sind Felder desselben Kanon-Laufs, keine eigene Rechnung):
+
+| Zeile | `kwh` | Zusatzfelder | `stundenprofil` (24 Backward-Slots, kWh) |
+| --- | --- | --- | --- |
+| `eedc`, heute | «PV-Prognose heute (nachgeführt)» `heute_rollend_kwh` | `grenze_slot` ← `ist_bisher_bis_slot` · `ist_bis_grenze_kwh` ← `ist_bisher_kwh` · `soll_bis_grenze_kwh` ← `soll_bisher_kwh` · `modell_tag_kwh` = Σ `tage[0].profil.stunden_kwh` (2 Stellen) · `rest_modell_kwh` · `faktor` ← `nachfuehr_faktor` | korrigiertes Profil, nicht nachgeführt (`stundenprofil_export_kwh`) |
+| `eedc`, morgen | `tage[1].eedc_kwh` | leer | — |
+| `openmeteo`, heute | `tage[0].om_kwh` (gekappt, ohne gelernte Korrektur) | leer | `tage[0].om_stundenprofil_kwh` |
+| `openmeteo`, morgen | `tage[1].om_kwh` | leer | — |
+
+- **Kein Wert ⇒ keine Zeile; 0,0 ist ein Wert.** Gibt der Kanon für einen Tag nichts (kein Wetter, alle Stunden 0, kein
+  Profil für `eedc` heute), entsteht die Zeile nicht; nichts wird ersetzt. Eine Tagessumme unter 0,05 kWh mit Stundenreihe
+  rundet der Kanon auf 0,0 — die wird geschrieben. `openmeteo` nur, wenn der Kanon den Tag als vollständig führt und eine
+  Stundenreihe trägt (dieselbe Bedingung, unter der der Prefetch `lern_soll_kwh` schreibt).
+- **Lese-Regel zu `ist_bis_grenze_kwh`.** `grenze_slot`, `ist_bis_grenze_kwh` und `soll_bis_grenze_kwh` sind gemeinsam
+  gesetzt oder gemeinsam leer. Ohne Messung am Tag nennt der Kanon ein Ist von 0,0 ohne Grenze — die Mitschrift schreibt
+  dann `NULL`, keine 0,0. Seit N-835 beginnt «heute (nachgeführt)» an der Grenze: Modell-Rest **nach der Grenze** =
+  `modell_tag_kwh − soll_bis_grenze_kwh`, ohne Grenze `modell_tag_kwh`. `rest_modell_kwh` ist dagegen der Modell-Rest **ab
+  der Minute des Schreibens** (`erstellt_am`), nicht ab `grenze_slot`.
+- **Profil** nur an Zeilen `zieltag = stand_tag`, und dort nur am **ersten Stand des Tages** je Quelle und an **jedem Stand der
+  Stunden 6, 7, 8**; sonst `NULL`.
+
+**Die Integrationen** (`staende_der_integrationen`). Mitgeschrieben wird jede Integration, die eedc erkennt — nicht nur die
+als Prognosequelle gewählte. Was sie nennt, wird unverändert übernommen (kein Wert ⇒ keine Zeile, eine gelieferte 0,0 ⇒
+Zeile); Zusatzfelder tragen diese Zeilen nicht.
+
+| Quelle | erkannt, wenn | `kwh` heute | `kwh` morgen | `stundenprofil` |
+| --- | --- | --- | --- | --- |
+| `solcast` über Home Assistant | `get_solcast_forecast(anlage)` liefert ein Ergebnis (Modus `ha_auto`/`ha_sensor` oder keine Konfiguration und Home Assistant erreichbar) — derselbe Weg wie der Prefetch | Eintrag von `tage_voraus` mit `datum = stand_tag`, Feld `kwh` | Eintrag mit `datum = stand_tag + 1` | `profil_fuer(stand_tag)` |
+| `solcast` mit API-Schlüssel (Modus `api`) | der Zwischenspeicher des Abrufs trägt ein Ergebnis (`solcast_api_zwischenspeicher`) | **keine Zeile** | Eintrag mit `datum = stand_tag + 1` | — |
+| `sfml` | `discover_prognose_sensoren("sfml")` findet Sensoren | Rolle `heute_kwh` | Rolle `morgen_kwh` | `prognose_adapter.sfml_profil_heute` mit `stand_tag` |
+| `noxcast` | `discover_prognose_sensoren("noxcast")` findet Sensoren (Erkennung unten) | «Erwartung heute» (`energy_expected_today`) | «Prognose morgen» (`energy_tomorrow`) | Attribut `hourly` von «Prognose heute» (`energy_today`), `prognose_adapter.noxcast_stundenprofil_aus_hourly` |
+
+- **Solcast über das Datum, nicht über `daily_kwh`/`tomorrow_kwh`.** Die zwei Felder meinen den Tag des Abrufs, und der
+  Zwischenspeicher reicht über Mitternacht (im freien Zugang 2 Stunden): um 00:05 trüge `daily_kwh` den Wert von gestern.
+  Sie tragen außerdem eine 0 von eedc, wo die Quelle den Tag nicht nennt (über Home Assistant bei nicht lesbarem
+  Morgen-Sensor). Ohne Eintrag für das Datum entsteht keine Zeile.
+- **Solcast mit API-Schlüssel:** die Mitschrift löst keinen Abruf aus — sie liest nur, was der letzte Abruf einer Sicht oder
+  des Prefetch im Zwischenspeicher hinterlassen hat (kein Kontingent, kein Fehler-Vermerk). Eine Zeile für heute gibt es in
+  diesem Modus nicht: der Tageswert für heute ist dort nach Sonnenaufgang der Rest des Tages (Absatz «Solcast über die API
+  mit eigenem Schlüssel» in §4.1c).
+- **SFML-Profil:** dieselbe Folge wie die Live-Sicht — Attribut `forecast` der Rolle `stundenprofil` für den Tag; trägt es
+  dort keinen Wert, das Attribut `hours` der Rolle `heute_kwh`. `hours` trägt kein Datum: es ist, was SFML gerade als heute
+  führt.
+- **NoxCast-Profil:** die 24 Schlüssel von `hourly` nennen den **Stundenbeginn** (ISO-Zeit mit Zonenversatz; gezählt wird
+  die Wanduhr des Schlüssels) ⇒ Backward-Slot = Stunde + 1 (`backward_slot_aus_period_start`); die Stunde 23:00 fällt auf
+  Slot 0 des Folgetags und wird verworfen (wie bei SFML `hours`). Eine andere Schlüsselzahl als 24 ⇒ kein Profil, die
+  Tageswerte bleiben; ein unlesbarer Schlüssel wird übersprungen.
+- **Erkennung NoxCast** (`services/prognose_discovery.py`, Integration `noxcast`): durch denselben Auflöser wie SFML und
+  Solcast, aber nur über die **Kennung in der Registry** (`unique_id` = `<Kennung des Eintrags>_<Kern>`, Kerne
+  `energy_today`, `energy_expected_today`, `energy_expected_remaining_today`, `energy_tomorrow`, `energy_day_after`); die
+  Stufen Anzeigename und Entity-ID sind für NoxCast leer, bis gemessen ist, ob sie Anlage und Fläche unterscheiden. Sensoren
+  je PV-Fläche (Registry-Feld `config_subentry_id` gesetzt) nehmen nicht teil. **Nicht erkannt** (mit Grund, Log `info`):
+  ohne lesbare Registry («Registry nicht lesbar»), wenn die Gesamt-Sensoren mehr als einen Eintrag (`config_entry_id`)
+  tragen («mehrere Systeme» — eedc weiß dann nicht, welches System zu welcher Anlage gehört) und wenn einer der vier
+  gelesenen Sensoren («Prognose heute», «Erwartung heute», «Erwartung Rest heute», «Prognose morgen») eine andere
+  `schema_version` als 1 oder keine trägt («andere Form»; «Prognose übermorgen» wird nicht geprüft, seine Form ist nicht
+  gemessen).
+- **Mehrere Anlagen:** die Erkennung gilt für das Home Assistant — jede Anlage mit Koordinaten und aktiver PV bekommt
+  dieselben Zeilen `sfml`, `noxcast` und `solcast` (über Home Assistant); an welcher Anlage eine solche Quelle zählt, regelt
+  §4.1f (Regel F-21).
+  Je Stundenlauf liest eedc jede Integration einmal: die Erkennung hält ihr Ergebnis 5 Minuten, Menge und Registry 15 Minuten,
+  das Solcast-Ergebnis 5 Minuten. Hat kurz vorher eine Sicht gelesen, ist ein Stand bis zu 5 Minuten älter als `erstellt_am`.
+- **Ein Fehler einer Quelle** (Home Assistant nicht erreichbar, Zeitüberschreitung, unlesbares Attribut) kostet nur ihre
+  Zeilen; `eedc` und `openmeteo` der Stunde werden geschrieben.
+
+**«Morgen» und «Vortag»** (Lesestellen `stand_morgen`, `stand_vortag`):
+
+```
+Morgen(Anlage, Quelle, Tag)  = die Zeile mit stand_tag = Tag, zieltag = Tag und der größten stunde ∈ {6, 7, 8}
+Vortag(Anlage, Quelle, T)    = die Zeile mit stand_tag = T − 1, zieltag = T und der größten stunde
+```
+
+«Morgen» ist der letzte Stand zwischen 06:00 und 08:59 Uhr. Kein Stand im Fenster bzw. am Vortag ⇒ kein Wert (nichts ersetzt).
+
+**Was die Mitschrift stehen lässt.** Kein Weg, der Messwerte neu bildet, verwirft oder löscht, fasst sie an —
+`aggregate_day`, «Daten vor der Änderung löschen», Werkbank «Werte verwerfen», «Rohdaten löschen». Die Zeilen fallen nur mit
+der Anlage (Fremdschlüssel) und nach **400 Tagen**: der Job «API-Cache Cleanup» (04:00) löscht Stände mit `stand_tag` älter
+als 400 Tage (der Tag genau 400 Tage zurück bleibt), mit einer Log-Zeile, ohne Eintrag im Aktivitäts-Protokoll. Ein Fehler
+des Schreibers erreicht den Stundenlauf nicht; er steht als Warnung im Log und höchstens einmal je Tag im
+Aktivitäts-Protokoll («Prognose-Mitschrift fehlgeschlagen», Kategorie `scheduler`).
+
+### 4.1e NoxCast als gewählte Quelle (Live-Sicht und Prognosen-Vergleich)
+
+Das Feld «PV-Prognose-Quelle für diese Anlage» bietet NoxCast als «NoxCast (pur, aus Home Assistant)» an
+(`components/forms/AnlageForm.tsx::bauePrognoseQuelleOptionen`): wählbar nur mit `status.noxcast.waehlbar` (Route unten),
+sonst gesperrt mit Grund; eine gespeicherte Wahl steht immer als Option. **Zulässige Werte** von `prognose_quelle`: `eedc`, `solcast`, `sfml`, `noxcast` — an einer Stelle
+(`services/prognose_router.py::ZULAESSIGE_PROGNOSEQUELLEN`). Anlegen und Ändern einer Anlage weisen jeden anderen Wert ab
+(HTTP 422; leer = nicht gesetzt bleibt erlaubt und gilt als `eedc`; Groß-/Kleinschreibung zählt). Ein gespeicherter
+unbekannter Wert wird weiter gelesen: eedc-Prognose mit dem Hinweis «Unbekannte Quelle '…'».
+
+**Wählbar** (`prognose_router.quelle_waehlbar`, Feld `waehlbar` der Route `GET /api/aussichten/prognose-quellen/status`,
+mit `anlage_id` für den Solcast-API-Schlüssel): `eedc` immer · `solcast` mit erreichbarem Home Assistant oder API-Schlüssel
+der Anlage · `sfml` und `noxcast` mit erreichbarem Home Assistant **und** erkannter Integration (§4.1d «Erkennung NoxCast»;
+`grund` nennt, warum nicht).
+
+**Was eedc liest, wenn NoxCast gewählt ist** — die Werte der Sensoren, nichts nachgerechnet, ohne Lernfaktor:
+
+| Live-Feld | NoxCast-Sensor (Kern der `unique_id`) |
+|-----------|---------------------------------------|
+| Tagesprognose heute (`pv_prognose_kwh`, Tag 0) | «Prognose heute» (`energy_today`, um 06:00 festgeschrieben) |
+| nachgeführter Tageswert (`pv_prognose_heute_rollend_kwh`) | «Erwartung heute» (`energy_expected_today`), eine Nachkommastelle |
+| verbleibender Ertrag (`pv_prognose_rest_kwh`) | «Erwartung Rest heute» (`energy_expected_remaining_today`), eine Nachkommastelle |
+| Tag 1 und Tag 2 | «Prognose morgen» (`energy_tomorrow`), «Prognose übermorgen» (`energy_day_after`) |
+| Stundenreihe je Tag (Kurve, VM/NM-Split) | Attribut `hourly` des Tages-Sensors, Stundenbeginn ⇒ Backward-Slot = Stunde + 1 (§4.1d «NoxCast-Profil») |
+
+`pv_prognose_nachfuehr_faktor`, `pv_prognose_rest_modell_kwh` und `pv_prognose_soll_bisher_kwh` stehen leer (sie gehören zur eedc-Nachführung). Fehlt einem Folgetag der
+Tageswert, gilt die Summe seiner Stunden; fehlt beides, steht «eedc» an dem Tag. **Rückfall:** ohne erreichbares Home
+Assistant «NoxCast braucht eine verbundene Home-Assistant-Instanz. eedc-Prognose aktiv.»; erkennt eedc NoxCast nicht
+(fehlt, mehrere Systeme, andere `schema_version`) oder liefert «Prognose heute» keinen Wert, «NoxCast liefert aktuell keine
+Daten, eedc-Prognose aktiv.» — dieselbe Regel wie bei SFML und Solcast (`live_wetter_antwort._pq_nach_abruf`).
+
+**Daten-Checker** (`prognosequelle_liefert_nicht`, Erzeuger `services/daten_checker/prognosequelle.py`, Kategorie
+Stammdaten, Hinweis): ist an der Anlage SFML, NoxCast oder Solcast über Home Assistant gewählt und liefert die Quelle für
+heute keinen Tageswert — SFML oder NoxCast nicht erkannt (bei NoxCast mit Grund: mehrere Systeme, andere Form, Registry
+nicht lesbar) oder «Prognose heute» ohne Wert, Solcast ohne Vorhersage oder ohne Tageswert —, nennt der Daten-Checker die
+Quelle und den Grund; der Knopf «Anlage bearbeiten» führt an das Feld «PV-Prognose-Quelle für diese Anlage». Dieselben
+Leser wie der Rückfall der Live-Sicht (`prognose_discovery.discover_prognose_sensoren` Rolle `heute_kwh`,
+`solcast_service.get_solcast_forecast` `daily_kwh`). Kein Befund: Quelle `eedc` · Solcast mit eigenem API-Schlüssel
+(`solcast_weg = "api"`; jeder Abruf zählt gegen das Kontingent) · ohne erreichbares Home Assistant — dann steht die
+Prüfung unter «nicht ausführbar» (Grund «Home Assistant nicht erreichbar»). Die Leser halten ihr Ergebnis wie in §4.1d
+(Erkennung 5 Minuten, Menge und Registry 15 Minuten); der Befund folgt einem Ausfall oder einer Behebung mit dieser
+Verzögerung.
+
+**Prognosen-Vergleich:** keine eigene NoxCast-Spalte; die Gesamtspalte «verbleibend» folgt bei gewählter NoxCast-Quelle
+«Erwartung heute» (`prognosen.py::_verbleibend`), ohne diesen Wert der bisherigen Folge (Solcast, eedc, OpenMeteo).
+Die Energieprofil-Tagesprognose und der HA-Export rechnen weiter mit der eedc-Prognose (die Tagesprognose nennt es im Feld
+`rechengrundlage`, §4.1h).
+
+### 4.1f Güte in kWh, Regel F-21, Nutzen der Korrektur (Felder der Güte-Antwort)
+
+Sichtbar in *Auswertungen → Prognose*, Blöcke «Prognosegüte», «Quellen-Vergleich», «Fehlerkalender» und «Nach Wetterlage
+und Monat», und im 7-Tage-Vergleich (zurückliegende Tage, Stand «Vortag»). Die Routen `GET
+/api/aussichten/prognosen/{id}/guete` und `GET /api/aussichten/prognosen/{id}/genauigkeit` (`api/routes/prognose_guete.py`,
+§4.1i) tragen `guete`, `quellen_vergleich`, `quellen_nicht_gezaehlt` und `korrektur_nutzen_je_monat`; die früheren Felder
+(MAPE/MPE, Asymmetrie, Ausreißer-Marke, `beste_quelle` mit Empfehlung, `tage[]`, Query `ausreisser_ausblenden`) sind
+mit der vierten Stufe entfallen — kein Client und kein Sensor las sie (der Export-Sensor zum Tagesfehler rechnet über den
+Service). Formeln im Layer `core/berechnungen/prognose_genauigkeit.py`, Sammler und Regel F-21 in
+`services/prognose_genauigkeit_service.py`.
+
+**Warum kWh statt Prozent.** Das Mittel der Tagesprozente wächst mit jedem trüben Tag (kleines Ist im Nenner) und ist
+zwischen Quellen mit verschiedenen Tagen nicht vergleichbar. Die Güte zählt deshalb in kWh gegen das gemessene Ist, für
+jede Quelle mit denselben Formeln über die gemeinsamen Tage ihrer Tabelle — SFML ohne Ausnahme.
+
+```
+je Tag d:  P = Prognose der Quelle zum Stand,  I = pv_ist_gemessen_je_tag (Σ pv_/bkw_, ohne sonstige Erzeuger)
+Tagesfehler      = Ø |P − I|                       (kWh, eine Stelle)
+Schieflage       = Ø (P − I)                       (kWh, eine Stelle; + = zu hoch)
+Fehler ÷ Ertrag  = Σ|P − I| ÷ ΣI × 100             (ganze Prozent; kein Wert bei ΣI = 0)
+Treffer          = Anteil der Tage mit |P − I| ≤ max(0,25 × I; 1,0 kWh)   (dazu die Zahl der Tage)
+Tage             = gemeinsame Tage der Tabelle;  unter 20: belastbar = false (die Zahlen stehen trotzdem da)
+```
+
+**Welche Tage.** Ein Tag zählt mit Tagesvergleich (nicht in `tage_ohne_tagesvergleich`) und Ist.
+Eine Zeile entsteht, wenn sie an mindestens einem solchen Tag einen Wert hat; **gemeinsame Tage** = die Tage, an denen
+jede Zeile der Tabelle einen Wert hat. Ohne jede Quellen-Zeile bleibt die Tabelle leer. Ein Tag mit Ist 0,0 zählt (der
+Lernfaktor und der Korrektur-Wächter lassen Tage mit Ist ≤ 0,5 kWh aus).
+
+**Vergleichsmenge je Tabelle** (Regelblatt: «Vergleichsmenge einer Tabelle = die Tage, an denen jede Zeile der Tabelle
+einen Wert hat»). Die Antwort trägt zwei Tabellen mit **eigenen** gemeinsamen Tagen, jede mit eigenem `tage` und eigenem
+`belastbar`:
+
+```
+guete              «Prognosegüte»: eedc, openmeteo («Wetterdienst ohne Korrektur»), wie_gestern, monatsmittel
+                   — gemeinsame Tage genau dieser Zeilen; Solcast, SFML, NoxCast ändern sie nicht
+quellen_vergleich  «Quellen-Vergleich»: jede gezählte Quelle (eedc, openmeteo, solcast, sfml, noxcast, Regel F-21)
+                   — gemeinsame Tage dieser Zeilen; eine Quelle mit wenigen Tagen kürzt nur diese Tabelle
+```
+
+Die Tage-Liste (`tage_liste[]`, Grund leer = zählt) folgt den Tagen der Prognosegüte; der Fehlerkalender färbt die
+Tage der Prognosegüte, an denen auch die Quelle der Kacheln einen Wert hat (Feld `quelle_in_prognoseguete`; für eine
+fremde Quelle nennt der Satz beide Zahlen); «Nach Wetterlage und Monat» gruppiert die Tage der Prognosegüte und, wenn der
+Block «Quellen-Vergleich» steht, in einer zweiten Gruppierung die Tage des Quellen-Vergleichs. Jeder Block nennt seine
+Grundmenge aus einem Feld der Antwort; der Client rechnet nichts. Bis zur Vergleichsmenge je Tabelle bildete die Route
+eine Tabelle mit einer Menge gemeinsamer Tage über alle Zeilen — eine Quelle mit wenigen Tagen Mitschrift kürzte
+Prognosegüte, Kalender und Lagen mit.
+
+**Tag ohne PV-Messung ist kein Ist** (Grundregel: ein fehlender Wert der Quelle ist keine
+0). Das Ist der neuen Felder liest `services/energie_profil/pv_ist_heute.py::pv_ist_gemessen_je_tag` — dieselbe Tagessumme
+und dieselbe Mischung wie `kanal_stunden.pv_ist_je_tag` (ein Rumpf, Parameter `summe`), aber ein Tag, dessen Komponenten
+keinen PV-Schlüssel (`pv_…`, `bkw_…`) mit Zahl tragen (etwa nur `waermepumpe_…`), hat **kein** Ist und zählt nicht, wie
+ein Tag ohne Komponenten (`core/berechnungen/energie.py::pv_ist_gemessen_kwh`). Ein Tag mit PV-Schlüssel und Wert 0 bleibt
+ein gemessenes Ist von 0 — an einem Kanal-Tag trägt die Bilanz jeden PV-Träger mit gedecktem Δ, an einem Tag der älteren
+Tagesart schreibt der Tagesabschluss den Schlüssel. **Zählerlücken wie Home Assistant:** gezählt wird der Ertrag, den
+Home Assistant führt — an den Tagen einer Lücke des PV-Zählers sind das 0 kWh; kein Baustein lässt solche Tage aus,
+markiert sie oder ersetzt die 0. Den Ausfall nennt der Daten-Checker: «PV-Zähler liefert keine Stundenwerte»
+(`pv_zaehler_ohne_stundenwerte`, `services/daten_checker/pv_zaehler_luecke.py`) für jeden ganzen Tag der letzten 90 Tage,
+an dem der Zähler für keine Stunde mit Sonne einen Wert hatte. «Kein Ist» gilt nur für den Tag ohne PV-Schlüssel.
+Dasselbe gilt für das Ist des Vortags («wie gestern»), den Nutzen der
+Korrektur und die Spanne (§4.1g). Der Lernfaktor, der Daten-Checker und die Reparatur lesen weiter
+`pv_ist_je_tag` (dort ist ein solcher Tag 0,0 und fällt an der Mindestmenge 0,5 kWh heraus).
+
+**Vergleichsgrößen ohne Prognosequelle** (Zeilen mit `art = "vergleich"`): «wie gestern» `P_d = I_{d−1}` (nur mit
+gültigem Ist des Vortags — vorhanden und mit Tagesvergleich; für den ersten Tag des Zeitraums liest eedc den Tag davor) ·
+«langjähriges Monatsmittel» `P_d = PVGIS-Monatsertrag ÷ Tage des Monats` aus der aktiven PVGIS-Prognose (ohne aktive
+Prognose entfällt die Zeile, `monatsmittel_fehlt = "keine_aktive_prognose"`). «Wetterdienst ohne Korrektur» ist die
+Zeile `openmeteo`.
+
+**Stände** (Query `stand`: `vortag`, `morgen`, `mittag`, `abend`; ohne Angabe der Stand zum `zeitpunkt`, `day_ahead` →
+`vortag`):
+
+| Quelle | Vortag | Morgen | Mittag | Abend |
+| --- | --- | --- | --- | --- |
+| eedc, OpenMeteo, Solcast | Day-Ahead-Spalte (§4.1c) | Mitschrift: letzter Stand 6–8 Uhr (§4.1d) | Mittags-Spalte | Abend-Spalte |
+| SFML, NoxCast | Mitschrift: letzter Stand des Vortags | wie links | Mitschrift: erster Stand 12 oder 13 Uhr | Mitschrift: letzter Stand des Tages |
+
+**Regel F-21 — an welcher Anlage eine Quelle des Home Assistant zählt** (`quellen_der_anlage`, eine Stelle; gesetzt
+nach Empfehlung). SFML, NoxCast und Solcast über Home Assistant gehören zum Home Assistant, nicht zu einer
+Anlage: an mehreren Anlagen liest eedc dieselbe Integration. Solcast mit eigenem API-Schlüssel (`solcast_config.modus =
+"api"`, `solcast_service.solcast_weg`) gehört zur Anlage mit dem Schlüssel; jede andere Solcast-Einstellung (keine,
+`ha_auto`, `ha_sensor`) liest die Integration. Eine Quelle des Home Assistant **zählt** an einer Anlage nur, wenn (a)
+diese Anlage die einzige ist, an die die Mitschrift schreibt (`prognose_staende.schreibt_mitschrift`; eine Demo-Anlage
+daneben zählt nicht mit, Merkmal `ist_demo_anlage`), oder (b) die Quelle dort die **gewünschte** Prognosequelle ist
+(`prognose_quelle` vor dem Rückfall — die Güte der gewählten Quelle bleibt, wenn Home Assistant nicht erreichbar ist).
+Die Entscheidung fällt **vor** der Bildung der gemeinsamen Tage: eine nicht gezählte Quelle ändert weder «Tage» noch
+einen Tagesfehler. Sie steht in `quellen_nicht_gezaehlt` mit Grund `nicht_gewaehlt` (Home Assistant führt die Quelle, an
+dieser Anlage ist sie nicht gewählt) oder `keine_mitschrift` (an diese Anlage schreibt die Mitschrift nicht).
+Benannte Grenzen: bei mehreren Anlagen zeigt eine Anlage höchstens eine Quelle des Home Assistant (die gewählte); die
+Mitschrift bleibt an allen Anlagen vollständig · wählen zwei Anlagen dieselbe Integration, zählt sie an beiden · im Fall
+(a) prüft eedc nicht, ob die Integration dasselbe Dach meint · fällt von zwei Anlagen eine weg, zählt die Mitschrift an
+der verbleibenden rückwirkend · mehrere NoxCast-Systeme bleiben «nicht erkannt». Eine Quelle, die es an der Installation nicht gibt (keine
+Mitschrift-Spur, nicht eingestellt, keine Spur in den Tageszeilen der letzten 400 Tage, `_quellen_der_installation`),
+trägt intern `nicht_vorhanden` und wird nicht genannt; an der einzigen Anlage (a) zählt eine Quelle des Home Assistant
+auch ohne Spur. **Dieselbe Regel gilt im Prognosen-Vergleich** (§4.1c, N-869): wo Solcast über Home Assistant an der
+Anlage nicht zählt, ruft die Route Solcast nicht ab und zeigt keine Solcast-Spalte. Der Vorab-Abruf schreibt die
+Solcast-Werte weiter in die Tageszeilen jeder Anlage (gezählt am 11.12.2026 an der Produktiv-Kopie); angezeigt und
+gezählt werden sie dort nicht, im Diagnose-Paket stehen sie weiter.
+
+**Nutzen der gelernten Korrektur je Monat** (`korrektur_nutzen_je_monat`): je Tag mit Tagesvergleich
+`Nutzen = |roh − I| − |korrigiert − I|` mit `roh` = Σ `lern_soll_stundenprofil_kwh`, `korrigiert` = Σ
+`pv_prognose_stundenprofil` (beide Stand Vortag); fehlt eine der drei Größen, zählt der Tag nicht. Je Kalendermonat des
+Zeitraums das Mittel (kWh je Tag, eine Stelle; + = die Korrektur brachte die Prognose näher ans Ist) und die Zahl der
+Tage. Unabhängig vom Wächter «Korrektur nur, wenn sie hilft» (`prognose_korrektur_nutzen.py`, unberührt).
+
+### 4.1g Spanne und Lage-Satz (Felder der Live-Antwort)
+
+Sichtbar auf *Cockpit → Aussicht*, Horizont «Heute» (Kopf, Band im Tagesverlauf, «Nächste Tage»), und in der Live-Kachel
+«Solar-Aussicht» (Lage-Wort unter «Heute», Spanne und Lage-Satz im Tooltip am ⓘ). Die Antwort von `GET /api/live/{id}/wetter`
+trägt **neben** den übrigen Feldern drei: `spanne_heute`, `spanne_morgen`, `lage_satz`
+(`api/routes/live_wetter_antwort.py::_spanne_und_lage`). Formeln im Layer `core/berechnungen/prognose_spanne.py` und
+`core/berechnungen/prognose_nachfuehrung.py::lage_satz`, Sammler `services/prognose_spanne_lage.py`. Ein Fehler im Sammler
+kostet nur die drei Felder (`None`), nie die Antwort.
+
+**Spanne — die Seite zeigt die Spanne der Quelle, die sie führt** (nach dem Rückfall):
+
+```
+eedc, heute:   je Tag d vor heute mit Tagesvergleich, gemessenem Ist I_d (§4.1f, kein Ist ohne PV-Schlüssel) und
+               V_d = Σ pv_prognose_stundenprofil > 0 (Stand des ersten Prefetch-Laufs nach Mitternacht):  r_d = I_d ÷ V_d
+               über die jüngsten 90 solchen Tage, mindestens 60 (sonst keine Spanne):
+               u = 10. Perzentil, o = 90. Perzentil von r (linear zwischen den Rängen, Rang (n − 1) × p ÷ 100)
+               Spanne = [V_T × u ; V_T × o]   V_T = Modell-Tageswert von heute (Σ des korrigierten Profils, nicht der
+                                               nachgeführte Wert); eine Stelle, unten nicht unter 0
+               Band je Stunde = Slot × u und Slot × o (zwei Stellen)
+eedc, morgen:  r_d = I_d ÷ letzter Stand des Vortags für d (Mitschrift, Quelle eedc, §4.1d), ab 60 solchen Tagen;
+               V = Modell-Tageswert für morgen; kein Band je Stunde
+Solcast:       p10 / p90 des Abrufs (heute: Tageswerte, morgen: Eintrag von tage_voraus), nur bei p90 > 0
+NoxCast:       Attribute p10 / p90 der Sensoren «Erwartung heute» und «Prognose morgen» (§4.1e)
+SFML:          liefert keine Spanne
+```
+
+**Was die eedc-Spanne sagt** (gesetzt nach Entscheid Gernot): das Verhältnis Ertrag ÷ Prognose lag an vier von fünf der
+letzten 90 Tage (genauer: der `tage` gezählten Tage, mindestens 60) zwischen `u` und `o`; die Spanne überträgt diese
+Breite auf die Prognose von heute bzw. morgen. Eine Aussage, dass der Ertrag des Tages mit vier zu fünf in der Spanne
+liegt, macht sie nicht. **Benannte Grenze:** am Tag selbst trifft die Spanne seltener — an der Mess-Anlage (Produktiv-Kopie
+vom 6.12.2026, eedc heute, Spanne je Tag aus den 90 Tagen davor) lag der Ertrag an 85 von 118 Tagen in der Spanne
+(72,0 %), im Herbstfenster 11.9.–5.12.2026 an 54 von 82 (65,9 %). Gezählt wird der Ertrag, den Home Assistant führt:
+Tage in einer Lücke des PV-Zählers gehen mit 0 kWh ein (§4.1f).
+
+Eine fremde Spanne mit unten über oben zeigt eedc nicht. **Kappung je Stunde** (gesetzt nach Empfehlung, Stufen-Blatt
+C3): wo das Profil der Prognose an der Wechselrichter-Grenze gekappt ist (Slot mit Abregelung > 0), steht das Band dieser
+Stunde höchstens auf der Grenze (dem gekappten Slot des Rohprofils) — beide Ränder, damit unten nie über oben liegt; die
+Spanne des Tages bleibt ungekappt (sie ist aus gemessenen Tagessummen gebildet, die Kappung steckt im Ist). `tage` nennt,
+aus wie vielen Tagen die eedc-Spanne gebildet ist.
+
+**Tagesspeicher der Faktoren** (`prognose_spanne_lage._faktoren_cache`, Muster des Lernfaktors `lernfaktor._lernfaktor_cache`):
+die Faktoren `u`, `o` und `tage` der eedc-Spanne (heute und morgen) hängen nur an vergangenen Tagen und werden je Anlage und
+Tag einmal gebildet. Verworfen wird der Speicher am Tageswechsel (Schlüssel = Tag) und mit dem Prozess — auch die
+Wiederherstellung eines Vollbackups startet eedc neu. Eine Reparatur oder Neuberechnung eines vergangenen Tages wirkt auf die
+Spanne deshalb ab dem nächsten Tag, wie beim Lernfaktor. Der Modell-Tageswert `V_T` und das Band je Stunde werden bei jeder
+Antwort neu gerechnet. Kein Wert ändert sich durch den Speicher.
+
+**Lage-Satz** (`lage_satz.satz`: `heller` · `wie_vorhergesagt` · `trueber`): `v = Ist ÷ Soll` mit Ist = gemessenes PV bis
+zur Messgrenze (`ist_bisher_kwh`) und Soll = Σ der Slots des Stands «Morgen» der Seiten-Quelle (letzter Stand der Stunden
+6–8, §4.1d) bis einschließlich Messgrenze. `v ≥ 1,2` ⇒ heller, `v ≤ 0,8` ⇒ trüber, sonst wie vorhergesagt. Kein Satz
+(`satz = null`, Grund in `grund`): ohne Stand «Morgen» mit Profil (`kein_morgen_stand`) · an einem Tag der älteren
+Tagesart mit lieferndem sonstigem Erzeuger — die Lesestelle des PV-Ist meldet ihn über `PvIstHeute.summe_kwh`
+(`ohne_pv_stunden`) · ohne Messgrenze oder Ist (`keine_messgrenze`) · Soll unter 1,0 kWh oder unter 20 % des Tageswerts
+des Stands «Morgen» (`soll_zu_klein`).
+
+### 4.1h Überschuss vor dem Auto, «nichts zu verschieben», Rechengrundlage der Energieprofil-Tagesprognose
+
+Sichtbar im Block «Heute steuern» (*Cockpit → Aussicht*, Horizont «Heute»); die Route «Heute steuern» (§4.1i) trägt beide
+Größen. Formeln im Layer `core/berechnungen/heute_steuern.py`. Kein Sensor liest die neuen Größen; jeder bestehende Wert
+bleibt gleich.
+
+**Wallbox-Anteil des Verbrauchsprofils** (`live_verbrauchsprofil_service._profil_from_db`, Schlüssel `wallbox_werktag` /
+`wallbox_wochenende`, kW je Backward-Slot, in der Antwort «Wallbox und E-Auto-Heimladung»): der Lerner liest zur Lernwoche
+zusätzlich `wallbox_kw` (Summe aus `ladung_wallbox` und `verbrauch_eauto`, Achse «wallbox»). Eine Stunde zählt für den
+Anteil nur, wenn sie fürs Verbrauchsprofil zählt **und** die Achse «wallbox» nicht gebündelt ist; trägt sie keinen
+Wallbox-Wert, zählt sie mit 0 — so hat der Anteil eines Slots denselben Nenner wie der Verbrauch des Slots.
+
+```
+Wallbox-Anteil[slot] = Σ Wallbox der zählenden Stunden des Slots ÷ Anzahl dieser Stunden    (3 Stellen)
+```
+
+Den Schlüssel gibt es nur, wo das Profil des Tagtyps besteht und die Lernwoche dieses Tagtyps mindestens einen Wallbox-Wert
+trägt; sonst ist das Ergebnis dasselbe wie ohne das Feld. Das Verbrauchsprofil selbst und seine Leser (Überschuss-Reihe,
+Fenster, Verbrauchsprognose-Sensoren, Live-Kachel) bewegen sich nicht. Die Lerner aus HA-Verlauf und MQTT lernen den Anteil
+nicht (benannte Grenze). Die Verbrauchsprognose führt ihn je Position wie die Verbrauchsreihe
+(`VerbrauchsprognoseHeute.wallbox_stunden_kwh`; ein Slot ohne Wert ist 0).
+
+**Überschuss vor dem Auto** (K3-6; `ueberschuss_vor_dem_auto_kwh`, Aufruf `verbrauchsprognose_heute.ueberschuss_vor_dem_auto`):
+der erwartete Überschuss, wenn das Auto heute nicht lädt.
+
+```
+Verbrauch ohne Auto[i] = max(0; Verbrauch[i] − Wallbox-Anteil[i])
+Überschuss vor dem Auto = Σ max(0; PV[i] − Verbrauch ohne Auto[i])      (1 Stelle)
+```
+
+`Verbrauch` ist die Verbrauchsprognose der Stunde, `PV` das Modell-Profil der PV; gepaart nach Position wie «Überschuss-Prognose
+heute», über die gemeinsame Länge. Ohne Verbrauchsprognose, ohne PV-Reihe oder ohne gelernten Wallbox-Anteil: kein Wert. Mit
+einem Anteil von 0 in jeder Stunde ist der Wert der Überschuss selbst. *Grund:* das Verbrauchsprofil enthält das Laden der
+letzten Tage; an Tagen ohne Ladung steht der Überschuss damit zu niedrig. Greift die Klemme `max(0; …)`, liegt in der
+Lernwoche eine Stunde mit mehr Wallbox als Hausverbrauch (Doppelzählung oder Lücke der Quelle) oder eine Stunde, die nur an
+der Achse «wallbox» gebündelt ist (sie fällt nur aus dem Anteil). eedc löst nicht: ein Lade-Fenster fürs Auto, ein Auto ohne
+Wallbox-Zähler, die Aufteilung zwischen Speicher und Auto.
+
+**«Heute gibt es nichts zu verschieben»** (K3-11; `nichts_zu_verschieben`):
+
+```
+nichts_zu_verschieben = (kein Fenster mit Ersparnis > 0) UND (erwarteter Überschuss < 3,0 kWh)
+```
+
+Die Schwelle ist die benannte Konstante `NICHTS_ZU_VERSCHIEBEN_SCHWELLE_KWH`, gezählt an der Größe «vor dem Auto».
+«Erwarteter Überschuss» ist der Überschuss vor dem Auto, wo es ihn gibt, sonst die Überschuss-Prognose heute. «Ersparnis» ist
+`ersparnis_cent_vs_jetzt` der Fenster mit Dauer bzw. `ersparnis_cent_vs_profil` des Heizfensters aus demselben Sensor-Lauf;
+ein Fenster ohne Ersparnis (`None`) zählt nicht. Ohne erwarteten Überschuss (kein Verbrauchsprofil) ist das Ergebnis leer —
+die Seite zeigt dann den Satz zur fehlenden Grundlage, nicht «nichts zu verschieben». eedc löst nicht, ob eine Empfehlung am
+Abend richtig war.
+
+**Rechengrundlage der Energieprofil-Tagesprognose** (K3-10; `GET /api/energie-profil/{id}/tagesprognose`, Feld
+`rechengrundlage`): `quelle` nennt, womit die PV-Hälfte gerechnet ist — `solcast` nur, wenn Solcast gewählt ist und liefert,
+sonst `eedc`; `gewaehlt` nennt die gewählte Prognosequelle (`prognose_router.resolve_prognose_quelle`, vor dem Rückfall).
+Mit SFML oder NoxCast gewählt rechnet die Tagesprognose wie bisher mit der eedc-Prognose; das Feld sagt es. Ohne PV-Prognose
+für den Tag fehlt das Feld. Kein anderer Wert der Antwort ändert sich. eedc löst nicht: SFML und NoxCast als Grundlage dieser
+Tagesprognose.
+
+### 4.1i Lese-Routen der Prognose-Seiten
+
+Leser: *Cockpit → Aussicht* (Horizont «Heute») und *Auswertungen → Prognose* (Stufe C4). Sechs Routen unter `/api/aussichten`; sie
+rechnen nichts Neues, sie lesen die Größen der Abschnitte §4.1c–§4.1h und der Export-Sensoren. Jede Tageszahl einer Antwort
+nennt ihre Grundmenge (Feld `grundmenge`).
+
+**Eine Lesart für Ist und Tage.** Die Güte-Routen und «staende» lesen das Tages-Ist nur über
+`pv_ist_heute.pv_ist_gemessen_je_tag` und die Tage über `tage_ohne_tagesvergleich` (§4.1f). Ein Tag in einer Lücke des PV-Zählers bleibt Ertrag 0 wie in Home Assistant; «kein Ist» heißt nur: der Tag trägt
+keinen PV-Schlüssel. Jede Quelle des Home Assistant folgt der Regel F-21 (§4.1f): eine nicht gezählte Quelle steht mit
+Grund in `quellen_nicht_gezaehlt`, nie als Zeile, Kachel, Stand oder Linie.
+
+| Route (`api/routes/…`) | liest | Tage |
+| --- | --- | --- |
+| `GET /prognosen/{id}/guete` (`prognose_guete.py`; `tage` 7–90, Standard 30; `stand`) | die Tabellen «Prognosegüte» (`guete`) und «Quellen-Vergleich» (`quellen_vergleich`), die Tage-Liste, den Nutzen der Korrektur (§4.1f) und `lernfaktor_lerntage` über das Fenster heute−`tage` … gestern | je Tabelle eigene gemeinsame Tage (`guete.tage`, `quellen_vergleich.tage`); belastbar ab 20 |
+| `GET /prognosen/{id}/guete/kalender` (`quelle`; ohne Angabe die gewünschte Quelle, wenn sie zählt, sonst eedc) | je Kalendertag Abweichung und Stufe der Quelle | Tage mit Abweichung = gemeinsame Tage der Prognosegüte desselben Stands und Fensters, an denen auch die Quelle einen Wert hat (`quelle_in_prognoseguete`) |
+| `GET /prognosen/{id}/guete/lagen` (`tage` Standard 90) | die Tabelle «Prognosegüte» je Wetterlage und je Monat, dazu der Quellen-Vergleich je Wetterlage und je Monat | Σ der Lagen = Σ der Monate = `guete.tage` bzw. `quellen_vergleich.tage` |
+| `GET /prognosen/{id}/staende` (`tag`, Standard heute) | die Mitschrift der gezählten Quellen für den Tag (Stände des Vortags und des Tages, §4.1d) und das Ist | — |
+| `GET /heute/{id}` (`aussicht_heute.py`) | Kopf und Tagesverlauf aus der Live-Sicht und dem Kanon desselben Aufrufs, Stand «Morgen» der Quelle; je nächstem Tag `wetter_symbol` (und `kopf.morgen_wetter_symbol`) aus `KanonTag.wetter_symbol` — das Tages-Symbol des Open-Meteo-Abrufs der ersten liefernden Orientierungsgruppe (`wetter_symbol_aus_tag`), kein eigener Abruf; «unknown» ⇒ `null` | — |
+| `GET /heute/{id}/steuern` | die Export-Sensoren eines Sensor-Laufs der Anlage; dazu `tagesachse` (Platz 1–24 mit `ab`/`bis` über `zeittarif.uhrzeit_des_slots`, Backward: Platz s deckt [s−1, s)) — welche Stunde von heute ein Platz der Stundenreihen in den Attributen trägt | — |
+
+**Kalender** (`kalender_tag` im Layer `core/berechnungen/prognose_genauigkeit.py`): je Tag der gemeinsamen Tage
+
+```
+Abweichung = P − I                                           (kWh, eine Stelle; + = zu hoch)
+Stufe      = treffer,     wenn |P − I| ≤ max(0,25 × I; 1,0 kWh)   (dieselbe Regel wie «Treffer», §4.1f)
+             zu_hoch,     sonst wenn P > I
+             zu_niedrig,  sonst
+```
+
+Ein Tag ohne Abweichung trägt einen Grund: `kein_ist` (keine Tageszeile oder kein PV-Schlüssel), `ohne_tagesvergleich`
+(Mitternachtsbündel oder verworfene PV), `keine_prognose` (die Quelle nennt zum Stand keinen Wert), `nicht_in_allen_zeilen`
+(eine Zeile der Prognosegüte hat an dem Tag keinen Wert — der Tag ist kein gemeinsamer Tag).
+
+**Wetterlage eines Tages** (`services/wetter/utils.py::klassifiziere_tag`; Einteilung wie die Stratifizierung): die Klasse
+(klar · diffus · wechselhaft), die `klassifiziere_stunde` den meisten Stunden des Tages mit Strahlung
+(`globalstrahlung_wm2 > 0` im Tagesprofil) gibt; Gleichstand zweier Klassen ⇒ wechselhaft; ohne klassifizierte Stunde
+`ohne_wetter`. Je Lage und je Monat dieselben Tabellen («Prognosegüte» bzw. «Quellen-Vergleich», §4.1f), gezählt über
+die Teilmenge der gemeinsamen Tage der jeweiligen Tabelle.
+
+**7-Tage-Vergleich** (Block «Tages-/Stundenprofil», `PrognoseVergleichTabellen.tsx`): die zurückliegenden Tage lesen
+`GET /prognosen/{id}/guete?tage=7&stand=vortag` (`tage_liste[]` mit Ertrag, Wert je Quelle, `wetter_symbol`,
+`temperatur_max_c`, alle aus vorhandenen Lesestellen), nicht mehr die entfallenen Felder der Prognose-Route; ein Tag ohne
+PV-Messwert zeigt beim Ertrag «—», gemessene 0 kWh stehen als 0,0. Die kommenden Tage kommen aus der Prognose-Route (§4.1c).
+
+**«staende»:** je gezählter Quelle die Stände mit Zieltag = `tag` (Stand-Tag Vortag oder Tag), Stunde und kWh; dazu
+`ist_kwh` (gemessenes Ist, §4.1f) mit `ist_grund` `kein_ist` oder `heute_laeuft` (für den heutigen Tag gibt es kein
+Tages-Ist) und `tagesvergleich` (der Tag steht nicht in `tage_ohne_tagesvergleich`). Dazu der **Treffer-Bereich** um
+das Ist (Stufe C5, 12.12.2026), aus derselben Regel wie «Treffer» (§4.1f) — Layer
+`core/berechnungen/prognose_genauigkeit.py::treffer_bereich_kwh`, die auch `ist_treffer` und `kalender_tag` über
+`treffer_toleranz_kwh` lesen:
+
+```
+Toleranz           = max(0,25 × I; 1,0 kWh)          (treffer_toleranz_kwh)
+treffer_unten_kwh  = I − Toleranz                    (ungerundet wie ist_kwh; bei I < 1 kWh unter 0)
+treffer_oben_kwh   = I + Toleranz
+beide null, wenn ist_kwh null ist oder der Tag keinen Tagesvergleich hat (die Güte zählt ihn nicht)
+```
+
+Das Diagramm «Stände eines Tages» zeichnet den Bereich als Band um die Ist-Linie; es rechnet ihn nicht selbst.
+
+**«heute»:** der Kopf trägt die Zahlen der Live-Sicht (`GET /api/live/{id}/wetter`) desselben Aufrufs — Prognose heute,
+Erwartet heute, Rest heute, Nachführ-Faktor, Spanne (§4.1g), Lage-Satz — und den Stand «Morgen» der Quelle der Seite
+(§4.1d). «Bis jetzt» steht zweimal: `bis_jetzt_kwh` wie die Live-Sicht (ohne Messgrenze 0,0), `bis_jetzt_gemessen_kwh`
+das Ist bis zur Messgrenze des Kanons, **leer**, solange es keine Messgrenze gibt. `spanne_bezug` sagt, worauf sich die
+Spanne bezieht: «der letzten 90 Tage» (eedc) oder «von der Quelle»; die Route sagt über den heutigen Tag nichts aus. Der
+Tagesverlauf je Backward-Slot: Ist bis zur Messgrenze (leer in einer gebündelten Stunde und am Tag der älteren Tagesart
+mit lieferndem sonstigem Erzeuger, `ohne_pv_stunden`), Prognose der Quelle der Seite (eedc: `pv_ertrag_kw`, sonst
+`pv_ml_prognose_kw` der Live-Sicht), Erwartung nach der Messgrenze (Prognose × Nachführ-Faktor, `slots_nachgefuehrt`),
+Profil des Stands «Morgen», Band der Spanne. Die nächsten drei Tage: der Wert der Quelle der Seite, wo sie so weit reicht,
+sonst eedc (`rueckfall`). Weitere gezählte Quellen erscheinen mit ihrem letzten Stand des Tages mit Stundenprofil.
+Nebenwirkung wie die Live-Sicht: der erste Aufruf des Tages schreibt die Tagesprognose (dieselbe erste Schreibung).
+
+**«steuern»:** ein Sensor-Lauf der Anlage wie der REST-Export (`calculate_anlage_sensors`, dann die Geräte in der Reihenfolge
+der Geräte mit der Verteilung der Geräte-Fenster, `ha_export/sensoren.py::geraete_sensoren_der_anlage`); jeder Wert ist der
+Export-Sensor (Schlüssel, Name, gerundeter Wert, Einheit, Attribute) — Speicher (SoC, voll; voll um, leer um, reicht bis
+Mitternacht), Überschuss (heute, letzte Stunde, verfügbar; Prognose heute, bestes Fenster ab), Abweichung (Prozent,
+auffällig) und je Gerät die Fenster mit Kosten und Ersparnis aus ihren Attributen. `modell` nennt das Verbrauchsmodell des
+Werts: A = 7-Tage-Profil der Live-Kachel, B = 8-Wochen-Profil der Speicher-Simulation, leer = gemessen.
+`an_home_assistant` = MQTT-Export an und der Sensor nicht abgewählt. Dazu der Überschuss vor dem Auto und «nichts zu
+verschieben» (§4.1h) aus demselben Lauf; das Kühlfenster trägt keine Ersparnis in Cent und zählt dort nicht.
+
+### 4.1j Sonnenbahn und Korrekturprofil (Stufe und Faktor je Stunde)
+
+Sichtbar in *Auswertungen → Prognose*, eigener Block «Sonnenbahn und Korrekturprofil» nach «Prognosegüte» (Park-Kennung
+`card:heatmap`); Route `GET /api/korrekturprofil/{anlage_id}/sonnenbahn` (`api/routes/korrekturprofil.py::sonnenbahn_endpoint`,
+Antwort aus `services/korrekturprofil_sonnenbahn.py::sonnenbahn_der_anlage`). **Keine neue Größe:** der Block zeigt, womit die
+eedc-Prognose rechnet; er rechnet nichts nach.
+
+**Stufe und Faktor je Stunde — ein Feld des Kanons, kein zweiter Nachschlag.** Die Kaskade läuft für alle 24 Slots eines Tages in
+`korrekturprofil_lookup.korrektur_je_stunde_fuer_tag` (Ergebnis je Slot `StundenKorrektur`: Wetterklasse und Treffer mit Stufe, Feld,
+Stunden bzw. Tagen). `korrekturfaktoren_fuer_tag` ruft sie und liefert wie bisher die 24 Faktoren — als `Tagesfaktoren` (eine Liste mit
+dem Anhang `je_stunde`), damit das Patch-Ziel der Tests und des Golden Master «prognose-kanon» bleibt. Der Kanon
+(`prognose_kanon._korrigierter_tag`) bildet daraus das Feld `KanonTag.korrektur_je_slot` (`SlotKorrektur` je Slot):
+
+```
+faktor_kaskade(Slot) = slot_faktor(Treffer.faktor, Rückfall)        core/berechnungen/prognose_korrektur.slot_faktor —
+                                                                   dieselbe Auswahl, mit der korrigiere_tagesprofil rechnet
+Rückfall             = Lernfaktor gekappt, sonst Lernfaktor          (services/lernfaktor.py; ohne beide: 1,0)
+faktor(Slot)         = 1,0, wenn die Korrektur ausgesetzt ist (§4.1c «Korrektur nur, wenn sie hilft»), sonst faktor_kaskade
+stufe(Slot)          = Stufe des Treffers: sonnenstand_wetter (≥ 10 Stunden im Feld) · stunde (Monat × Stunde, ≥ 50 Stunden
+                       im Monat) · sonnenstand (≥ 15) · skalar (≥ 7 Tage); ohne Treffer «rueckfall» bzw. «ohne»
+```
+
+Die Reihenfolge der Kaskade und ihre Schwellen stehen in `korrekturprofil_lookup` (`MIN_DATENPUNKTE_SONNENSTAND_WETTER`,
+`MIN_STUNDEN_STUNDE_SAISONBIN`, `MIN_DATENPUNKTE_SONNENSTAND`, `MIN_TAGE_SKALAR`); die Route liest sie von dort. Bitgleich: Tageswert,
+Stundenprofil und Kaskaden-Reihe des Kanons sind unverändert (Golden Master «prognose-kanon», «live-wetter», «ha-export-anlage»,
+«prognosen-vergleich» vor und nach dem Bau gleich). Kalt ruft die Route den Kanon wie jeder Kanon-Leser (Wetter-Abruf über den
+Zwischenspeicher), warm keinen.
+
+**Sonnenstand — welche Rechnung wo.** Alle Lagen kommen aus `services/wetter/solar_position.py`:
+
+```
+Felder des Profils, Nachschlag je Slot  solar_position_lokal(lat, lon, Datum, Stunde) — Slot-Mitte (Energie [h−1, h), Zeitpunkt
+                                        h − 0:30 in der Zone aus dem Längengrad, infer_timezone(lon)), wie Aggregator und Lookup
+Faktor-Marken der Stunden von heute     dieselbe Slot-Mitte (heute_stunden) — die Marke steht dort, wo der Lookup nachschlug
+Bahn heute und Vergleichsbahnen         solar_position(lat, lon, UTC-Zeitpunkt) alle 10 Minuten, dazu der Punkt, an dem die
+                                        Bahn 0° kreuzt; Vergleich 21.6. · 20.3. · 21.12. des laufenden Jahres
+Stundenpunkte der Bahn, Sonne jetzt     volle Stunden in der Zeitzone des Prozesses (wie Home Assistant, prozess_zeitzone)
+```
+
+In der MEZ-Zone ist die Uhr von Bahn und Marken dieselbe. Die Achse ist die Himmelsrichtung (Azimut, Nord 0°, Ost 90°), gewickelt
+um Süd (Nordhalbkugel) bzw. Nord (Südhalbkugel) — eine Einheitenumrechnung. **Horizontprofil** (`anlagen.horizont_daten`, PVGIS
+oder eigene Datei): n Höhen, gelesen wie PVGIS die Liste liest — gleichmäßig über 360°, beginnend bei Nord, im Uhrzeigersinn,
+dazwischen linear (`horizont_profil.richtungen`: Richtung_i = i × 360 / n). **Eine Stelle für Lesart, Senden und Einlesen:**
+`services/horizont_profil.py`. `wirksame_werte` lässt bei der alten 49er-Antwort von PVGIS (Abruf bis 12.12.2026, erster =
+letzter Punkt = Nord) den doppelten Endpunkt weg — beim Senden (`userhorizon_param`: PVcalc, seriescalc der Kappung, Optimum),
+in der Status-Antwort und an der Sonnenbahn; gespeichert bleibt die Liste unverändert. Seit 12.12.2026 speichert eedc nur
+48 Werte (7,5°, Abruf und jede Datei in diesem Raster) oder 360 Werte (1°, jede andere Datei linear umgerechnet, mit Schluss
+über Nord). `lies_datei` liest «Azimut Höhe» ab Nord, eine Höhe je Zeile (Upload-Format von PVGIS) und die Horizont-Ausgabe
+von PVGIS (Achse 0 = Süd: «0 = S» im Text oder sechs Spalten −180 … 180; JSON `outputs.horizon_profile`; Umrechnung
+`(A + 180) mod 360`); Mehrdeutiges (Richtungen unter 0° ohne PVGIS-Achse, nicht aufsteigend, «Zahl,Ziffer» ohne Semikolon,
+`.hor`) wird abgelehnt. Ein alter Upload (jede Länge außer 48, 360 und der alten 49er-Antwort) ist der Daten-Checker-Befund
+`horizontprofil_alte_datei`. **PV-Flächen** aus `pv_orientation.erzeuger_abrufe` je aktivem Erzeuger von heute (Ost-West als zwei Hälften, wie der Kanon sie abruft);
+ohne gepflegte Ausrichtung keine Marke, gerechnet wird mit Süd.
+
+**Felder:** je Feld (10° Richtung × 10° Höhe, Wetterklasse) Faktor und Stunden aus `korrekturprofile`; «wirkt» = Stunden ≥ Schwelle
+der Stufe. Die Saison-Tafel (Monat × Stunde) steht nur in der Tabelle; im Diagramm steht diese Stufe als Faktor über den Stunden von
+heute. **Grenzen:** keine Verschattungs-Rechnung, keine Ertragsaussage; die Faktoren sind auf 0,5 … 1,3 begrenzt (`an_grenze`);
+Südhalbkugel und hohe Breiten stürzen nicht ab, bekommen aber keinen eigenen Aufbau. Tests: `tests/test_korrekturprofil_sonnenbahn.py`,
+`tests/test_eedc_prognose_kaskade.py::test_sonnenbahn_stufe_und_faktor_je_slot_wie_gerechnet`.
 
 ### 4.2 Langfrist-Prognose (12 Monate)
 
@@ -5298,6 +6039,20 @@ spannen[achse]= n, nur für n > 1 (TagesEnergieProfil.spannen)
 komponenten_kwh = Σ derselben Geräte-Slots (R5)
 ```
 
+**Der Deckel prüft auf der PV-Achse nur die PV (seit 10.12.2026, Entscheid Gernot «Nur PV prüfen»).** Die Achse «pv»
+trägt PV-Module, Balkonkraftwerke **und** sonstige Erzeuger mit Zähler (Kategorie `erzeugung_sonstiges`: BHKW, Windrad —
+für die Bilanz gewollt). Die Schwelle kWp × 1,5 gilt nur der PV: der Zähler eines sonstigen Erzeugers wird weder je Slot
+noch in der Achsensumme geprüft, und die Achsensumme der Stunde ist die der PV-Zähler (`tages_tabelle._OHNE_DECKEL`,
+`_deckel_der_achsen`). Fällt die PV einer Stunde, fallen nur ihre Beiträge (`verworfen["pv"]`), die Menge des sonstigen
+Erzeugers bleibt, wie die Quelle sie liefert. Das Fenster der Achse ist weiter das längste ihrer Sensoren (auch des
+Erzeugers). Bis 10.12.2026 verwarf eine kleine PV neben einem BHKW, das allein über der Schwelle lag, jede Stunde des BHKW;
+lagen PV und BHKW zusammen darüber, fiel die ganze Stunde samt PV (gemessen an einer Kopie, 2,8 kWp, BHKW 2,5 kW: Ist der
+Prognose 4,1 statt 9,6 kWh). Ohne liefernden sonstigen Erzeuger rechnet der Deckel unverändert. Der Daten-Checker-Befund
+«Unmöglicher Stundenwert» (`counter_spike_tag`) folgt derselben Regel: an einem Bestandstag, an dem ein sonstiger Erzeuger
+geliefert hat, gibt es keine PV-Stundenmenge (`pv_ist_heute.pv_stunden_der_tage`), die PV-Achse dieses Tages bekommt keinen
+Befund; die Einspeisung wird wie bisher geprüft. Gespeicherte Tage
+ändern sich erst, wenn sie neu aufgebaut werden («Tag neu aufbauen», Werkbank).
+
 Die Slot-Tabelle selbst (`get_hourly_slots_for_day`, Phasen `_slot_fenster`, `_anker_vor_fenster`, `_slot_werte`):
 
 ```
@@ -5405,13 +6160,17 @@ Proben: `test_sensorwechsel_u2c_proben.py`; Wirkung `test_daten_checker_handgrif
 `core/berechnungen/monatswert_vergleich.py`; Rechenweg G2): Warnung mit «Monat öffnen».
 
 ```
-berührt      = Monate ab ab_ts jeder gültigen Fortsetzung («bleiben», «Zähler getauscht»)
-               je bis min(letzter abgeschlossener Monat, Monat von eingetragen_ts)                    (U3-K, B5)
+berührt      = Monate ab ab_ts jeder gültigen Fortsetzung («bleiben», «Zähler getauscht»), der Spur einer Übernahme (N6)
+               und der Spur des Nachholens (konsistenz.NACHGEHOLT, N-865)
+               je bis min(letzter abgeschlossener Monat, Monat von eingetragen_ts bzw. des Nachholens)  (U3-K, B5)
 gespeichert  = Monatsdaten.einspeisung_kwh / netzbezug_kwh (Regel N-739 «erfasst») bzw. InvestitionMonatsdaten.verbrauch_daten[feld]
 Quelle       = Kanal-Δ über den Kalendermonat, nur bei echter Deckung (kanal/feld_leser.kanal_feldwerte_je_fenster)
 Zeile        ⇔ berührt ∧ gespeichert ∧ Quelle ∧ |Quelle − gespeichert| ≥ 1 kWh (MONATSWERT_TOLERANZ_KWH = Import-Vorschau)
-               ∧ nicht geprueft_gegen[feld].wert = gespeichert («gespeicherten behalten»)
 ```
+
+«Gespeicherten behalten» im Formular (`geprueft_gegen`) wirkt hier nicht (Entscheid Gernot 11.12.2026): ein bestätigter Monat
+bleibt Warnung, Meldung und Details wie ohne Bestätigung — Hinweise des Daten-Checkers sind nicht quittierbar. Die Bestätigung
+gilt nur im Formular (Etikett «geprüft (weicht vom Sensor ab)»).
 
 Ein Wechsel ohne Grund berührt nichts (dort rechnet eedc wie vorher); an der Produktiv-Kopie (eine Wechsel-Zeile ohne Grund) 0
 Zeilen, ohne Berührt-Filter und Vergleich wären es die 41 gespeicherten Monate des Schlüssels. «Bis zum Monat des Eintrags» (Rechenweg)
@@ -5569,15 +6328,16 @@ Proben: `test_sensorwechsel_u3b_proben.py`, `test_sensorwechsel_u3k_proben.py`, 
 - **Monatswert aus der HA-Statistik** (R10, `get_sensor_monatswert`): Σ der Stundenänderungen ab dem letzten Stand **vor** dem Monat, mit Verwerfung des Rücksprungs; ohne Deckel — der Monat nennt HAs Zahl wie Tag und Kanal-Monat (Tabelle „Wo der Plausibilitätsdeckel gilt" oben). Trägt der Kalendermonat keine `sum`-Zeile, hat er keinen Monatswert (`None`, wie HA; kein Rückfall auf `state`) — der Sensor fehlt dann bei „Aus HA laden", Import und Monatsabschluss-Vorschlag (Anzeige «–»). Damit zählt die erste Stunde des Monats (N-563), und eine Lücke über die Monatsgrenze landet im Folgemonat. `intervalle` nennt die Zahl der Stützstellen-Paare hinter dem Wert; 0 heißt „eine einzige Zeile, nichts gemessen“.
 - **Stundenzeilen:** jeder Slot mit Zählerwert bekommt eine Zeile, auch ohne Leistungspunkt (dort keine `komponenten`, keine Spitze).
 - **Leser:** Stunde-gegen-Stunde-Auswertungen lassen Zeilen mit `spannen > 1` als Stichprobe aus; Tag-gegen-Tag-Auswertungen (Lernfaktor, Prognose-Genauigkeit, PR-Check) lassen beide Tage um ein Mitternachtsbündel mit Energie aus. Die Energie zählt in jeder Summe. Helfer: `core/berechnungen/spannen.py`.
+  - **PV-Achse ohne sonstige Erzeuger (Fund N-861, Gernot 10.12.2026):** auf der Achse «pv» bestimmt `vergleichstage.tage_ohne_tagesvergleich` die Tage ohne die Zähler der Kategorie `erzeugung_sonstiges` (BHKW, Windrad) — die Lücke über Mitternacht (`kanal_stunden.tage_mit_kanal_luecke_ueber_mitternacht(…, ohne_kategorien=…)`), den Erfassungs-Stillstand über Mitternacht (`stillstand.erster_tag_der_fenster_ueber_mitternacht(…, ohne_kategorien=…)`) und an den Kandidaten-Kanal-Tagen das Bündel aus den PV-Stunden ohne sonstige Erzeuger (`pv_ist_heute.pv_stunden_der_tage`: Wert, Spanne und Stillstands-Marke der PV-Zähler). Dieselbe Abgrenzung wie das Ist dieser Leser (`pv_ist_je_tag`) und wie Lernen und Nachführung (N-853). Leser derselben Menge: Güte-Route (`prognose_guete.py`, *Auswertungen → Prognose*), Abweichungs-Ampel (`prognose_genauigkeit_service.eedc_mae_prozent`), Korrektur-Wächter (`prognose_korrektur_nutzen`), Lernfaktor (`services/lernfaktor.py::_get_lernfaktor_detail`), Daten-Checker PV-Über-Erfassung. Die übrigen Achsen und die übrigen Aufrufer der drei Funktionen bleiben wie bisher (Vorgabe leer). Gemessen an der Produktiv-Kopie 6.12.2026 mit gestelltem BHKW 1,5 kW (Lücke nur am BHKW-Zähler 20./21.11.: kein Tag fällt mehr aus, MAPE eedc 49,6 → 49,0 %; Stillstand der übrigen Zähler 23.11. 14:00 – 24.11. 10:00 bei lieferndem BHKW: beide Tage fallen aus, 49,0 → 50,9 %); ohne sonstigen Erzeuger dieselben Tage.
   - **Je gelesener Achse, auch für die Geräte-Achsen** (Wärmepumpe, Wallbox): ein Leser prüft die Spanne der Achse, die er als Stunde liest (`zeile_gebuendelt(row, achse)`), nicht nur die der Bilanz. Hat allein der WP-Zähler eine Lücke, fällt die Zeile danach im Verbrauchsprofil (`live_verbrauchsprofil_service._profil_from_db`) nur aus der WP-Reihe (`wp_werktag`/`wp_wochenende` samt den Teilmengen Warmwasser/Kühlen) — der Hausverbrauch derselben Zeile bleibt Stichprobe, solange seine Achsen ungebündelt sind. Gemessen (`golden-master/funde-f-2026-11-23/test_mess_n2b_wp_buendel.py`, WP 0,8 kWh/h, Lücke nur am WP-Zähler 28.10. 08–13 Uhr): WP-Profil Slot 13 bis 23.11.2026 **1,867** (Bestandstag, Kanal-Tag mit HA-Lücke) bzw. **1,8** (Kanal-Tag über MQTT) statt **0,8**. Die übrigen Leser einer Geräte-Achse prüfen sie schon: PV-/Netz-Anteil der Heimladung je Stunde (Tag und Ladeblöcke; `wallbox`, `pv`, `netzbezug`) und der Tag-gegen-Tag-Vergleich (`vergleichstage`, je Achse). Stundenreihen der Anzeige (Cockpit → Tag, Wärme-Verlauf) zeigen das Bündel in der Stunde nach der Lücke wie HA — sie bilden keine Stichprobe. Probe: `test_funde_f.py::test_n2b_…`.
 - **Grundlast des Tages** (Spalte der Tage-Ansicht, `tage_werte.py`; Formel `core/berechnungen/grundlast.py::berechne_grundlast`): Median der Stunden-Verbrauchsleistung `verbrauch_kw` der Stunden 0–4 mit Wert > 0, auf 0,01 kW; eine Zeile, deren Verbrauchs-Achsen mehr als eine reale Stunde tragen, ist keine Stichprobe (`verbrauch_gebuendelt`). An einem Kanal-Tag aus den Mischzeilen `[00:00, 05:00)` des Kalendertags, sonst aus den Slots 0–4. Ohne eine Nachtstunde kein Wert (`None`, Anzeige «—»), eine Teilabdeckung bleibt stehen. Derselbe Filter wie die Monats-Kachel (`aktueller_monat/vergleich.py::_load_grundlast_nacht_kw`).
 - **Eingefrorener Stand (Erfassungs-Stillstand, N-799):** Fällt die Erfassung aus (HA-Host aus), holt HA die fehlenden Stunden mit unverändertem `sum` nach und schreibt die Menge des Ausfalls in die Stunde danach (n = 1, wie HA). Für die **Mengen** folgt eedc HA: die Energie steht in der Nachtragsstunde, jede Tages-, Monats- und Jahressumme bleibt gleich. Für die Leser, die Stunde gegen Stunde stellen, bekommt die Zeile **beim Lesen** eine Marke — gespeichert wird nichts.
   - **Regel (E-1, Layer `core/berechnungen/spannen.py::stillstand_fenster`):** ein **Fenster** sind k ≥ 2 aufeinanderfolgende Stunden, in denen **jeder** erfasste Bilanz-Zähler (PV, Einspeisung, Netzbezug, Batterie-Ladung, -Entladung — getrennt) eine Zeile mit unverändertem Stand hat, und die Stunde danach, in der jeder von ihnen eine Zeile hat und ≥ 2 Menge tragen. Eine fehlende Zeile beendet den Lauf (dafür gibt es das Lücken-Bündel). **Vorbedingung:** Netzbezug und ein weiterer Bilanz-Zähler sind erfasst; mit aktivem Speicher auch Ladung und Entladung. Alle Kontext-Bedingungen **blicken nur zurück** — ein festgestelltes Fenster ändert sich durch spätere Zeilen nicht mehr: *erfasst* = eine Zeile in den 30 Tagen vor Beginn des Laufs · **Grob-Sperre** = ein Zähler hat in den 30 Tagen vor der Nachtragsstunde ≥ 5 positive Δ, alle Vielfache von 0,1 kWh (ein grober Zähler friert in schwachen Stunden ein, ohne dass die Erfassung steht) · **Häufigkeits-Sperre** = mehr als fünf Fenster in den 60 Tagen vor der Nachtragsstunde (die ersten fünf einer Serie bleiben markiert; täglich einfrierende Erfassung). Gesperrte Fenster werden nicht markiert.
   - **Marke (E-2/E-3, beim Mischen eines Kanal-Tags, `services/kanal/stillstand.py` + `energie_profil/stillstand_marke.py`):** Nachtragszeile `spannen` n = k + 1 auf den Bilanz-Achsen (eine Nebenachse erbt, wenn ihr Zähler im Fenster ebenfalls stand), jede Zeile im Fenster n = 0. `zeile_gebuendelt` heißt «n ≠ 1»: Spitzen, Profile, Grundlast, Verbrauchsprognose, Heatmap, Speicher-Sizing, Netzladungs-Paarung lassen die Zeilen aus. Die Lesestelle merkt die Fenster je Monat und Prozess (verworfen bei jedem Schreiben in `kanal_statistik` der Anlage) und liest so weit nach vorn, wie ein Fenster lang sein kann (Rückblick 90 Tage + ein Monat) — ein Einzeltag nennt dieselben Nullzeilen wie jeder Bereich (F3).
   - **Fenster-Rechnung der drei Tagesspalten (E-4, `tagesbilanz.py::_fenster_beitrag`):** eine Zeile, die auf einer Verbrauchs-Achse n > 1 trägt, wird gepaart wie eine Stunde, wenn PV ≤ 0,1 kWh oder Verbrauch ≤ 0,1 kWh (dort ist die Paarung exakt). Sonst rechnet der Layer ihren Beitrag aus den Zähler-Mengen der Zeile: **Überschuss_w = min(PV_w, Einspeisung_w + Ladung_w) · Direktverbrauch_w = PV_w − Überschuss_w · Defizit_w = Verbrauch_w − Direktverbrauch_w** (= Netzbezug_w + Entladung_w, solange nicht begrenzt). Greift die Begrenzung (mehr ging ins Netz und in den Speicher, als die PV erzeugte), nennt die Bilanz die **Mindest-Netzladung** = Einspeisung_w + Ladung_w − PV_w. **Fehlerrichtung bekannt:** innerhalb des Fensters wird nicht saldiert — Überschuss und Defizit liegen höchstens zu hoch, der Direktverbrauch höchstens zu niedrig (gemessen an 727 normalen Tagen: Median +0,50 kWh je Tag, p95 +2,29); Netzladung im Fenster erhöht Überschuss und Defizit um denselben Betrag. PV = Direktverbrauch + Überschuss gilt weiter. Kennzeichen `TagesBilanz.stundenpaarung` mit drei Zuständen: `voll` (jede Zeile als Stunde gepaart) · `fenster` (Wert gerechnet, gekennzeichnet) · `nicht_rechenbar` — nur in zwei Lagen: (1) die Bilanz-Achsen der Zeile tragen **verschiedene n** (die Mengen gehören nicht zu einem gemeinsamen Fenster), eine **andere Achse als die PV** ist gebündelt und die **PV der Zeile liegt über 0,1 kWh**; (2) die n sind gleich und die Zeile wäre eine Fenster-Rechnung, aber **Ladung und Entladung liegen nicht getrennt** vor, obwohl die Zeile eine Batterie-Spalte trägt (Bestandstag mit saldierter Batterie; an einem Kanal-Tag kommen beide aus der Komposition der Stunde, `stunden_adapter.FELDER_SPEICHER_RICHTUNG`). **Wie bisher, ohne Kennzeichen** (Korrekturrunde S2, K1): eine Zeile, in der **nur die PV-Achse** gebündelt ist (Einspeisung, Netzbezug, Batterie mit n = 1 bzw. ohne n — ein Wechselrichter, der nachts keine Zeilen schreibt, ein Tageszähler; ohne gebildeten Verbrauch nicht gepaart), und eine Zeile mit verschiedenen n und PV ≤ 0,1 kWh. Nullzeilen (n = 0) tragen nichts bei. Der Satz zum Kennzeichen (`stundenpaarung.py`) nennt bei Fenster-Rechnung «keine Stundenwerte … aus den Zählerständen gerechnet», bei verschiedenen n «nur einzelne Zähler haben Stundenwerte geliefert, die übrigen haben nachgetragen», bei saldierter Batterie den Saldo.
-  - **Durchreichen (E-5):** `mische_bilanz` trägt das Kennzeichen; `ueberschuss_defizit_der_tage` liefert bei `fenster` die Werte (Monats-Rollup, `/tage`, HA-Sensor «Überschuss heute» zählen den Tag mit), bei `nicht_rechenbar` `(None, None)`; `tage-werte` zeigt die drei Spalten mit Kennzeichen, Grund-Satz (`services/energie_profil/stundenpaarung.py`) und `mindest_netzladung_kwh`, bei `nicht_rechenbar` «—»; `monatsbilanz_aus_tagen` und *Energieprofil → Monat* zählen `tage_mit_fenster_rechnung` (in den Summen) und `tage_ohne_stundenpaarung` (**nicht** in den drei Summen). Der Ladepreis eines Tages, dessen einzige Netzladung in einer gebündelten Zeile stand, ist «nicht bestimmbar (Erfassungslücke)» (`quelle = "erfassungsluecke"`, F5) statt «keine Netzladung». Der Tag-gegen-Tag-Vergleich lässt **jeden** Tag aus, den ein Fenster über Mitternacht berührt — seit N-799 S3 auch in einem Bereich, der mitten im Fenster endet (Monats-, Jahresgrenze; `stillstand.erster_tag_der_fenster_ueber_mitternacht(…, ueber_bis=True)` liest den Nachtragstag nach dem Bereich mit). Der Grund-Satz nennt die **Mindest-Netzladung** (ab 0,05 kWh, `stundenpaarung.mindest_satz`) und bei einem Fenster, das vor dem Tag beginnt, dass die Tage davor für diese Stunden nichts zeigen; der CSV-Export der Tagestabelle trägt dann die Spalte «Kennzeichen Überschuss/Defizit/Direktverbrauch».
+  - **Durchreichen (E-5):** `mische_bilanz` trägt das Kennzeichen; `ueberschuss_defizit_der_tage` liefert bei `fenster` die Werte (Monats-Rollup und `/tage` zählen den Tag mit; der HA-Sensor «Überschuss heute» liest seit N-864 die Zahl von `tage-werte` und zählt ihn ebenso), bei `nicht_rechenbar` `(None, None)`; `tage-werte` zeigt die drei Spalten mit Kennzeichen, Grund-Satz (`services/energie_profil/stundenpaarung.py`) und `mindest_netzladung_kwh`, bei `nicht_rechenbar` «—»; `monatsbilanz_aus_tagen` und *Energieprofil → Monat* zählen `tage_mit_fenster_rechnung` (in den Summen) und `tage_ohne_stundenpaarung` (**nicht** in den drei Summen). Der Ladepreis eines Tages, dessen einzige Netzladung in einer gebündelten Zeile stand, ist «nicht bestimmbar (Erfassungslücke)» (`quelle = "erfassungsluecke"`, F5) statt «keine Netzladung». Der Tag-gegen-Tag-Vergleich lässt **jeden** Tag aus, den ein Fenster über Mitternacht berührt — seit N-799 S3 auch in einem Bereich, der mitten im Fenster endet (Monats-, Jahresgrenze; `stillstand.erster_tag_der_fenster_ueber_mitternacht(…, ueber_bis=True)` liest den Nachtragstag nach dem Bereich mit). Der Grund-Satz nennt die **Mindest-Netzladung** (ab 0,05 kWh, `stundenpaarung.mindest_satz`) und bei einem Fenster, das vor dem Tag beginnt, dass die Tage davor für diese Stunden nichts zeigen; der CSV-Export der Tagestabelle trägt dann die Spalte «Kennzeichen Überschuss/Defizit/Direktverbrauch».
   - **Daten-Checker (E-10, N-799 S3):** Befund `erfassung_stillstand` (`services/daten_checker/erfassung_stillstand.py`, INFO, Auskunft «Was gilt», 90 Tage) — Quelle der Fenster ist die Lesestelle (`fenster_im_bereich(…, mit_gesperrten=True)`), der Satz je Tag hängt am **Kennzeichen** derselben Tagesbilanz (`bilanz_aus_stundenrows` über `stunden_der_tage`, dieselben Mischzeilen wie die Tagestabelle): `fenster` ⇒ «aus den Zählerständen gerechnet» (+ Mindest-Netzladung, + bei einem Fenster über 24 h die Richtung über mehrere Tage), `nicht_rechenbar` ⇒ Grund und «die drei Spalten bleiben leer», `voll` an einem Stillstand ⇒ «wie an jedem anderen Tag gerechnet». Echte Lücken-Bündel mit Kennzeichen nennt derselbe Befund («fehlten Stundenwerte»); gesperrte Fenster als Lage «regelmäßig» (ein Satz je Sperre). Ohne Fund eine OK-Zeile desselben Codes — Ziel des Links `befund=erfassung_stillstand` aus der Tagestabelle, auch für ältere Tage. Bestandstage: keine Stillstands-Erkennung über die Tabellenspalten (an Anlagen **mit Speicher** ist er nur saldiert gespeichert ⇒ die Vorbedingung «Ladung und Entladung erfasst» ist dort nicht erfüllbar; der Deckel verwirft eine Nachtragsmenge über der mit dem Fenster skalierten Schwelle, sie fehlt dann in der Spalte; ohne Marke trägt die Tagesbilanz kein Kennzeichen) — dort bleibt N-567; nennt der neue Befund einen Tag, lässt N-567 ihn aus.
-  - **Grenzen:** **G-1** ein nächtlicher Ausfall, nach dem nur ein Zähler Menge trägt (ohne Speicher, vor Sonnenaufgang wieder da), wird nicht erkannt · **G-2** der Stillstand eines einzelnen Zählers bei laufender übriger Erfassung ist aus Nullzeilen nicht von echten Nullen zu unterscheiden; Nebenachsen können versetzt nachliefern · **G-3** ein Lauf mit k = 1 bleibt wie bisher · **G-4** Bestandstage tragen keine Marke (am Schreibort liegen weder Nachbarstunden noch «erfasst» vor; Produktiv hat nur Kanal-Tage) · **G-5** die Schreiber der Kanal-Schicht (Kosten, Modus-Strom, Zellen-Stapel) sehen die Marke nicht — der Preis einer Nachtragsstunde bleibt Näherung ([KONZEPT-FLEX-TARIFE](KONZEPT-FLEX-TARIFE.md) [A-6]); der PV-Anteil der Heimladung sieht sie seit dem Nachtrag zu Fund-Päckchen G an allen Schreibern (abgeleiteter Kanal, Tageszeile am Kanal-Tag und im Bestandsweg; Abschnitt «PV-Anteil der Heimladung») · **G-6** das Diagnose-Paket liest die Tabellen roh, die Marken stehen nicht darin · am **Wechselrand** auf einen groben Zähler greift die Grob-Sperre erst 30 Tage nach dem Wechsel · ein Fenster, das länger ist als der Rückblick (90 Tage), wird abgeschnitten.
+  - **Grenzen:** **G-1** ein nächtlicher Ausfall, nach dem nur ein Zähler Menge trägt (ohne Speicher, vor Sonnenaufgang wieder da), wird nicht erkannt · **G-2** der Stillstand eines einzelnen Zählers bei laufender übriger Erfassung ist aus Nullzeilen nicht von echten Nullen zu unterscheiden; Nebenachsen können versetzt nachliefern · **G-3** ein Lauf mit k = 1 bleibt wie bisher · **G-4** Bestandstage tragen keine Marke (am Schreibort liegen weder Nachbarstunden noch «erfasst» vor; Produktiv hat nur Kanal-Tage) · **G-5** die Schreiber der Kanal-Schicht (Kosten, Modus-Strom, Zellen-Stapel) sehen die Marke nicht — der Preis einer Nachtragsstunde bleibt Näherung ([KONZEPT-FLEX-TARIFE](KONZEPT-FLEX-TARIFE.md) [A-6]); der PV-Anteil der Heimladung sieht sie seit dem Nachtrag zu Fund-Päckchen G an allen Schreibern (abgeleiteter Kanal, Tageszeile am Kanal-Tag und im Bestandsweg; Abschnitt «PV-Anteil der Heimladung») · **G-6** das Diagnose-Paket liest die Tabellen roh, die Marken stehen nicht darin · am **Wechselrand** auf einen groben Zähler greift die Grob-Sperre erst 30 Tage nach dem Wechsel · ein Fenster, das länger ist als der Rückblick (90 Tage), wird abgeschnitten · **G-7 (benannt 10.12.2026, Entscheid Gernot «Grenze benennen, schließen»)** liefert ein sonstiger Erzeuger mit Zähler (BHKW, Windrad) weiter, während alle übrigen Bilanz-Zähler stillstehen, erkennt die Regel kein Fenster (sie verlangt den Stillstand **aller** Bilanz-Zähler): *Cockpit → Tag*, die Tageswerte und der Monat zeigen die nachgetragene Menge der übrigen Zähler ohne Marke in einer Stunde, Überschuss, Defizit und Direktverbrauch werden für diese Stunden nicht aus den Zählerständen gerechnet. Nicht betroffen sind Nachführung, Prognose-Güte, Stand «Mittag» und Korrekturprofil — sie bestimmen den Stillstand ohne die Zähler sonstiger Erzeuger (`fenster_im_bereich(ohne_kategorien=…)`; Nachführung, Ist und Korrekturprofil seit 9.12.2026, die Auswahl der Vergleichstage `vergleichstage.tage_ohne_tagesvergleich` und mit ihr Lernfaktor, Korrektur-Wächter und PV-Über-Erfassung seit 10.12.2026, Fund N-861).
   - Der Deckel rechnet am Nachtrag mit dem Fenster seit der letzten Änderung — der Nachtrag bleibt Menge. Grenze: nach einer Nacht mit echten Nullen passiert ein Sprung bis Schwelle × (Nullstunden + 1) — am Tag (Bestands-Tagespfad, Lesart 1) ab dem Anker Vortag 22:00 (Winter ≈ 150 kWh bei 10 kWp); der Monatsleser deckelt seit S4 nicht (benannte Asymmetrie zum Bestandstag). Der Spike-Checker (§4.7 im Daten-Checker-Handbuch) liest dieselbe Regel. Proben: `test_n799_stillstand_layer.py`, `test_n799_stillstand_lesestelle.py`, `test_n799_s2_leser.py`.
 - **Daten-Checker:** Tage mit Regelmarke, an denen Σ Einspeisung > Σ PV + Σ Entladung + 0,5 kWh, erscheinen als Hinweis „Einspeisung über Erzeugung" (Entladung ins Netz ist erlaubt).
 - **Benannt:** Die Live-Tageskacheln (`live_history_service`) weichen von *Cockpit → Tag* um jedes Mitternachtsbündel ab. Preise einer gebündelten Stunde: s. [KONZEPT-FLEX-TARIFE](KONZEPT-FLEX-TARIFE.md) [A-6].
@@ -6489,6 +7249,7 @@ Geschätzt, verteilt oder überbrückt wird nichts. Eine Regel für jede Zuordnu
 | der Monat dieses Tags | Summe ab der ersten Stunde | ebenso in Monatssicht, «Aus HA laden» und Vorschlag | — |
 | vor der ersten Zeile | kein Wert | «—»; ein Feld, dessen Quellen dort alle verworfen sind (Platzhalter von «löschen», Marke der Werkbank), nimmt der Anlage die Kanal-Deckung nicht (`kanal/bilanz_leser.GRUND_BEWUSST_LEER`, `bilanz_adapter.BewusstLeer`) | — |
 | erste Zeile einer späteren Quelle derselben Entity (A → B → A mit «bleiben», danach Werkbank «Werte vor dem Sensorbeginn verwerfen») | die Statistik von A beginnt früher; die Stunde zählt gegen die Zeile davor | kein Beginn: die erste Stunde nach dem Verwerfen zeigt «—», Tag und Monat ohne sie (wie v4.3.1); nie der laufende `sum` von A als Menge | `test_sensorwechsel_wegb_k_proben.py` (R1, Lagen-Tabelle) |
+| Home Assistant führt später Zeilen vor der ersten Zeile (importierte Historie) | die Statistik beginnt früher; die Stunde des alten Beginns zählt ihren Zuwachs | ebenso nach dem nächtlichen Abgleich bzw. «Aus Home Assistant neu übernehmen» (Nachholen, N-865, Entscheid Gernot 10.12.2026); bis dahin zählt die alte erste Zeile ihr ganzes `sum`. Gespeicherte Monate bleiben (`monatswert_ueberholt`, Anlass «Nachholen»); nach «bleiben» kein Nachholen | `kanal/konsistenz.fruehere_zeilen_nachholen`; `test_kanal_konsistenz.py::test_n865_fruehere_ha_zeilen_holt_der_abgleich_nach` |
 | Lücke mitten in der Statistik | die Zeile nach der Lücke trägt die Menge der Lücke | Zählerlücke wie HA — gegen die Zeile vor der Lücke, kein Anfangsstand 0 | `test_kanal_lesen.py::test_anfangsstand_null_nur_am_beginn_der_statistik_luecke_mitten_drin_bleibt_zaehlerluecke` |
 | erste Zeile mit großem `sum` (importierte Statistik) | zählt ganz | zählt ganz (Tag, Monat, «Aus HA laden» = HA); über der Grenze (b) nennt `ha_zaehlerstand_springt` die erste Stunde an jedem Feld (Fund-Päckchen B; gemessen PV 1 000,4, Wallbox 5 000,7, Wärmepumpe 3 000,5); an einem PV-Feld nennt zusätzlich `drift_tag` den Tag (sein Tagesweg verwirft die Stunde als unplausibel); seit 4.3.3 auch an einer Wallbox (bis 4.3.2 ohne die erste Stunde, Grenze 4) | Bericht B1, Lage (a): 1 006,4 bzw. 1 007,6 ×3 = HA; Wallbox: Nachmessung N10 (erster Tag 5 000,0 wie HA) |
 | der erste Wert eines neuen Zählers springt | zählt ganz | zählt ganz; nach «Summe anpassen» in HA nennt `drift_komponente` den Tag, «Aus Home Assistant neu übernehmen» übernimmt ihn; «Tag neu aggregieren» nicht | `test_n791_reparatur_zaehler_ohne_leistungskurve.py` (123 923,3 → 13,7) |
@@ -6755,7 +7516,7 @@ Zwei Felderpaare, zwei Fragen:
 
 **Warum gekappt.** Die AC-Grenze des Wechselrichters ist keine Prognoseabweichung, sondern eine physikalische Schranke: oberhalb von ihr *kann* die Anlage nicht liefern. Ein ungekapptes SOLL schriebe diesen Deckel als dauerhaften Fehler in die Mittagsfaktoren.
 
-**Warum der Tageswert `pv_prognose_kwh` roh und UNgekappt bleibt.** Sein Leser Tages-SOLL im Energieprofil multipliziert ihn mit dem Legacy-Lernfaktor und erwartet die rohe Lage; das Genauigkeits-Tracking zeigt ihn im Zeitpunkt „Abend" als OpenMeteo-Rohwert (Fallback hinter `pv_prognose_final_kwh`) ohne Faktor. Bis N-782 multiplizierten auch Genauigkeits-Tracking und HA-Abweichungs-Ampel ihn mit dem Faktor. Beide Schreiber (Prefetch und Live) schreiben ihn roh (`KanonTag.roh_kwh` = `om_kwh + abregelung_om_kwh`, N-547).
+**Warum der Tageswert `pv_prognose_kwh` roh und UNgekappt bleibt.** Sein Leser Tages-SOLL im Energieprofil multipliziert ihn mit dem Legacy-Lernfaktor und erwartet die rohe Lage; die Prognosegüte zeigt ihn im Stand «Abend» als OpenMeteo-Rohwert (Fallback hinter `pv_prognose_final_kwh`) ohne Faktor. Bis N-782 multiplizierten auch Genauigkeits-Tracking und HA-Abweichungs-Ampel ihn mit dem Faktor. Beide Schreiber (Prefetch und Live) schreiben ihn roh (`KanonTag.roh_kwh` = `om_kwh + abregelung_om_kwh`, N-547).
 
 **Übergang ohne Bruch (kein Backfill).** Die neuen Felder entstehen ab dem Update; Bestandszeilen bleiben NULL. Damit der erste nächtliche Lauf nicht jeden Bin mit einem leeren Pool überschreibt, gilt je Bin: **der neue Wert ersetzt den alten erst, wenn er das Gate seiner Stufe mit NEUEN Datenpunkten erreicht** (Sonnenstand×Wetter 10 h, Sonnenstand 15 h, Stunde Σ 50 h je Monat, Skalar 7 Tage — dieselben Schwellen, die der Lookup anwendet). Beim Skalar gehören `tage_eingegangen` und `faktor_skalar` zum gehaltenen Wert, sonst fiele Stufe 4 aus. Die Marke je Bin steht in `Korrekturprofil.lern_basis_pro_bin` (`"alt"` | `"neu"`), der Beginn in `lern_umstellung_am`; nach **365 Tagen** endet die Regel (sonst bliebe ein saisonal nie wieder belegter Bin für immer auf seinem alten Wert).
 

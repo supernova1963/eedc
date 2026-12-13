@@ -5,17 +5,17 @@ Ausgelagert aus aussichten.py (Router-Split).
 Evaluierungs-Cockpit für PV-Prognosen.
 
 GET /api/aussichten/prognosen/{anlage_id}
-GET /api/aussichten/prognosen/{anlage_id}/genauigkeit
+GET /api/aussichten/prognosen/{anlage_id}/genauigkeit  (in prognose_guete.py, hier an den Router gehängt)
 """
 
 import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
-from typing import Literal, Optional, List
+from typing import Optional, List
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
@@ -23,16 +23,11 @@ from pydantic import BaseModel
 from backend.core.exceptions import bad_request, not_found
 from backend.core.berechnungen.anlagen_kwp import anlagen_kwp
 from backend.api.deps import get_db
-from backend.services.energie_profil.kanal_stunden import pv_ist_je_tag, stunden_der_tage, verworfen_der_tage
-from backend.core.berechnungen.prognose_genauigkeit import (
-    mae_prozent,
-    mbe_prozent,
-    relativer_tagesfehler_prozent,
-)
+from backend.services.energie_profil.kanal_stunden import verworfen_der_tage
+from backend.services.energie_profil.pv_ist_heute import PvIstHeute, pv_ist_heute
 from backend.models.anlage import Anlage
 from backend.models.investition import Investition
 from backend.services.prognose_auswahl import lade_aktive_prognose
-from backend.models.tages_energie_profil import TagesEnergieProfil, TagesZusammenfassung
 from backend.services.wetter.open_meteo import fetch_open_meteo_forecast
 from backend.services.wetter.utils import wetter_symbol_aus_tag
 from backend.services.wetter.models import WETTER_MODELLE
@@ -44,18 +39,22 @@ from backend.api.routes.live_wetter import _get_lernfaktor_detail
 from backend.services.pv_orientation import resolve_system_losses
 from backend.services.prognose_adapter import (
     StundenProfil,
-    ist_profil,
     sfml_profil,
+    sfml_profil_heute,
     sfml_stundenprofil_aus_hours,
     sfml_stundenprofile_aus_forecast,
     solcast_profil,
 )
 from backend.services.prognose_router import resolve_prognose_quelle
-from backend.services.prognose_genauigkeit_service import (
-    ZEITPUNKT_STANDARD,
-    Zeitpunkt,
-    prognosen_zum_zeitpunkt,
+# Teilung T3 (11.12.2026): Prognosen → Genauigkeit steht in `prognose_guete.py`. Re-Export der Namen für die
+# bestehenden Importeure; der Router hängt am Ende dieser Datei an `router` (Pfad, Reihenfolge, Tags wie vorher).
+from backend.api.routes.prognose_guete import (  # noqa: F401 — Re-Export
+    GenauigkeitsResponse,
+    get_prognosen_genauigkeit,
+    router as _guete_router,
 )
+from backend.api.routes.prognose_guete import QuelleNichtGezaehlt
+from backend.services.prognose_genauigkeit_service import nicht_gezaehlt_genannt, quellen_der_anlage
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +154,8 @@ class PrognosenVergleichResponse(BaseModel):
     eedc_prognose_basis: str = "eedc"  # "eedc" oder "solcast" (für EEDC-Diagnose)
     eedc_tageshaelften: List[Optional[TageshaelfteSchema]] = []
 
-    # Solcast (wenn konfiguriert)
+    # Solcast (wenn konfiguriert) — über Home Assistant nur, wo die Regel F-21 es an dieser Anlage zählt (N-869); sonst
+    # bleiben alle solcast_*-Felder leer, auch Status und Hinweis, und `quellen_nicht_gezaehlt` nennt den Grund.
     solcast_verfuegbar: bool = False
     solcast_quelle: Optional[str] = None
     solcast_status: Optional[str] = None  # "ok", "nicht_konfiguriert", "tageslimit", "auth_fehler", "ha_nicht_erreichbar", "fehler"
@@ -171,8 +171,8 @@ class PrognosenVergleichResponse(BaseModel):
     solcast_tage: List[SolcastTagSchema] = []
     solcast_tageshaelften: List[Optional[TageshaelfteSchema]] = []
 
-    # SFML / Tom-HA (nur HA-Add-on, wenn als Quelle gewählt) — echtes
-    # mehrtägiges Stundenprofil, KEIN Cross-Quellen-Ranking (#110 „A").
+    # SFML (Solar Forecast ML, über Home Assistant, wenn als Quelle gewählt) — echtes
+    # mehrtägiges Stundenprofil (#110 „A"); in der Güte zählt SFML wie jede Quelle (Stufe C4, O-10).
     sfml_verfuegbar: bool = False
     sfml_heute_kwh: Optional[float] = None
     sfml_morgen_kwh: Optional[float] = None
@@ -206,81 +206,9 @@ class PrognosenVergleichResponse(BaseModel):
     openmeteo_modell: Optional[str] = None
     aktuelle_stunde: Optional[int] = None
 
-
-class GenauigkeitsEintrag(BaseModel):
-    datum: str
-    openmeteo_kwh: Optional[float] = None
-    eedc_kwh: Optional[float] = None
-    solcast_kwh: Optional[float] = None
-    # Wurde längst mitgeschrieben (`TagesZusammenfassung.sfml_prognose_kwh`),
-    # aber nie ausgeliefert — die SFML-Spalte der Historie zeigte deshalb einen
-    # festen Gedankenstrich (Burkard #401). ⛔ Die Ausreißer-Markierung darunter
-    # bezieht SFML bewusst NICHT ein: das würde bestehende Markierungen
-    # rückwirkend verschieben, und das ist eine eigene Entscheidung, keine
-    # Nebenwirkung dieser Anzeige.
-    sfml_kwh: Optional[float] = None
-    ist_kwh: Optional[float] = None
-    # Repräsentatives Tages-Wettersymbol (aus Stundenprofil aggregiert, #296 #2)
-    wetter_symbol: Optional[str] = None
-    temperatur_max_c: Optional[float] = None
-    # Tag mit großer Abweichung (max |Prognose−IST| über alle Quellen > Schwelle).
-    # Wird NIE still weggerechnet (#296 #9) — nur markiert; Ausschluss aus MAE/MBE
-    # nur auf ausdrücklichen Wunsch (ausreisser_ausblenden=True).
-    ist_ausreisser: bool = False
-
-
-class AsymmetrieEintrag(BaseModel):
-    """Asymmetrie-Diagnostik: über vs. unter IST getrennt aggregiert.
-
-    Zeigt ob die Streuung symmetrisch (Rauschen) oder einseitig (systematische
-    Über-/Unterschätzung in bestimmten Wettersituationen) ist.
-    """
-    over_count: int = 0
-    over_avg_prozent: Optional[float] = None
-    under_count: int = 0
-    under_avg_prozent: Optional[float] = None
-
-
-class GenauigkeitsResponse(BaseModel):
-    """Response für Genauigkeits-Tracking.
-
-    Werte sind pro Tag durch den IST-Wert normiert ((Prognose−IST)/IST·100),
-    also streng genommen MAPE/MPE (Rainer-PN 2026-06-23). Feldnamen behalten
-    aus Kompatibilität das `_mae_/_mbe_`-Schema; die UI labelt MAPE/MPE.
-
-    MAPE = mittlerer absoluter prozentualer Fehler (mit abs()) — Streuung
-    MPE  = mittlerer prozentualer Fehler (ohne abs(), vorzeichenbehaftet) — systematischer Bias
-    Asymmetrie = MPE aufgeteilt in „darüber" / „darunter" (Rainer-Mockup #151)
-    Alle Werte in Prozent vom IST.
-    """
-    tage: List[GenauigkeitsEintrag] = []
-    openmeteo_mae_prozent: Optional[float] = None
-    openmeteo_mbe_prozent: Optional[float] = None
-    openmeteo_asymmetrie: Optional[AsymmetrieEintrag] = None
-    eedc_mae_prozent: Optional[float] = None
-    eedc_mbe_prozent: Optional[float] = None
-    eedc_asymmetrie: Optional[AsymmetrieEintrag] = None
-    solcast_mae_prozent: Optional[float] = None
-    solcast_mbe_prozent: Optional[float] = None
-    solcast_asymmetrie: Optional[AsymmetrieEintrag] = None
-    anzahl_tage: int = 0
-    # Anzahl als Ausreißer markierter Tage (>Schwelle Abweichung), #296 #9
-    anzahl_ausreisser: int = 0
-    # Schwelle in % (für UI-Text)
-    ausreisser_schwelle_prozent: float = 50.0
-    #: N-782: welcher Prognosestand je Quelle in `tage` und den Kennzahlen steht —
-    #: ``day_ahead`` (gespeicherte Stundenprofile), ``mittag`` (Stand ab 12:00, Päckchen CC) oder ``abend``
-    #: (eingefrorene Abendstände).
-    zeitpunkt: Zeitpunkt = ZEITPUNKT_STANDARD
-    #: Päckchen CC (Quellen-Empfehlung): die Quelle mit der kleinsten MAE zu diesem Zeitpunkt unter denen mit mindestens
-    #: 14 Tagen Werten (eedc, OpenMeteo, Solcast — SFML nicht, Tom-HA-Regel); ``None`` bei zu wenig Tagen.
-    beste_quelle: Optional[Literal["eedc", "openmeteo", "solcast"]] = None
-    beste_quelle_mae_prozent: Optional[float] = None
-    #: Päckchen CC: die in der Anlage gewählte Prognosequelle (``eedc``/``solcast``/``sfml``, Einstellung) — für den Satz
-    #: «kann als Quelle gewählt werden».
-    prognose_quelle: Optional[str] = None
-    #: Päckchen CC: Wächter «Korrektur nur, wenn sie hilft» — ``{ausgesetzt, mae_kaskade_prozent, mae_roh_prozent, tage}``.
-    korrektur_status: Optional[dict] = None
+    #: Regel F-21 (N-869): die Quellen des Home Assistant, die an dieser Anlage nicht gezeigt werden, mit Grund — dieselbe
+    #: Stelle wie Güte, Kalender, Lagen, Stände und «heute» (`prognose_genauigkeit_service.nicht_gezaehlt_genannt`).
+    quellen_nicht_gezaehlt: List[QuelleNichtGezaehlt] = []
 
 
 # =============================================================================
@@ -431,17 +359,34 @@ def _profil_zu_eintraegen(p: StundenProfil) -> list[StundenProfilEintrag]:
 
 
 @router.get("/prognose-quellen/status")
-async def get_prognose_quellen_status():
-    """Was die Auto-Erkennung für SFML und Solcast je Rolle findet.
+async def get_prognose_quellen_status(anlage_id: Optional[int] = None, db: AsyncSession = Depends(get_db)):
+    """Was die Auto-Erkennung für SFML, Solcast und NoxCast je Rolle findet — und ob die Quelle wählbar ist.
 
     ⚑ Der Pfad heißt bewusst NICHT ``/prognosen/…`` — darunter liegt
     ``/prognosen/{anlage_id}``, und FastAPI würde ein Wort dahinter als
     Anlagen-ID lesen. Ein eigener Zweig ist billiger als eine Reihenfolge-Wette.
 
-    Anlagenunabhängig: die Erkennung fragt die HA-Instanz, nicht die Anlage.
+    Die Erkennung ist anlagenunabhängig: sie fragt die HA-Instanz, nicht die Anlage. ``waehlbar`` (C3 K3-1, Feld der
+    Antwort statt Client-Wissen, Regel ``prognose_router.quelle_waehlbar``) braucht die Anlage nur für Solcast mit
+    eigenem API-Schlüssel — ohne ``anlage_id`` zählt nur der Weg über Home Assistant. ``eedc`` ist immer wählbar und
+    steht hier nicht.
     """
+    from backend.services.ha_state_service import get_ha_state_service
     from backend.services.prognose_discovery import discovery_status
-    return {i: await discovery_status(i) for i in ("sfml", "solcast")}
+    from backend.services.prognose_router import quelle_waehlbar
+
+    anlage = None
+    if anlage_id is not None:
+        anlage = await db.get(Anlage, anlage_id)
+        if anlage is None:
+            raise not_found("Anlage", anlage_id)
+    ha_erreichbar = get_ha_state_service().is_available
+    status = {i: await discovery_status(i) for i in ("sfml", "solcast", "noxcast")}
+    for integration, eintrag in status.items():
+        eintrag["waehlbar"] = quelle_waehlbar(
+            integration, ha_erreichbar=ha_erreichbar, erkannt=eintrag["gefunden"], anlage=anlage,
+        )
+    return status
 
 
 # ── Zwischenstände der Vergleichs-Route (RF-28) ──────────────────────────────
@@ -560,7 +505,15 @@ async def get_prognosen_vergleich(
     # Roh-Kurve weiter unten (R21-1).
     wetter_modell = anlage.wetter_modell or "auto"
 
-    wetter, solcast, ist_rows = await _parallele_abrufe(db, anlage, anlage_id, heute, wetter_modell)
+    # Regel F-21 (N-869): Solcast über Home Assistant gehört zu keiner Anlage. Zählt es hier nicht (nicht die Prognosequelle
+    # und nicht die einzige Anlage), wird es nicht abgerufen — keine Zahl, kein Band, kein Profil, kein Status — und die
+    # Antwort nennt den Grund. SFML und NoxCast liest diese Route nur als gewählte Quelle (`pq.ist_sfml`/`pq.ist_noxcast`).
+    quellen = await quellen_der_anlage(db, anlage)
+    solcast_zaehlt = quellen.get("solcast") is None
+
+    wetter, solcast, ist_rows = await _parallele_abrufe(
+        db, anlage, anlage_id, heute, wetter_modell, solcast_zaehlt=solcast_zaehlt,
+    )
     openmeteo_tage, openmeteo_heute_kwh, openmeteo_morgen_kwh, openmeteo_uebermorgen_kwh = (
         _openmeteo_tageswerte(wetter, anlage, pv_invs, system_losses)
     )
@@ -569,22 +522,24 @@ async def get_prognosen_vergleich(
         openmeteo_heute_kwh, openmeteo_morgen_kwh, openmeteo_uebermorgen_kwh,
     )
 
-    # ── SFML / Tom-HA: echtes mehrtägiges Stundenprofil (wenn als Quelle gewählt) ──
+    # ── SFML: echtes mehrtägiges Stundenprofil (wenn als Quelle gewählt) ──
     # Einzelquellen-Treue (#110 „A"): bei gewählter SFML-Quelle SFMLs eigene
-    # Kurvenform (evcc `forecast`, 3 Tage stündlich) statt GTI-Schmier. Nur
-    # HA-Add-on; KEIN Cross-Quellen-Genauigkeits-Ranking.
+    # Kurvenform (evcc `forecast`, 3 Tage stündlich) statt GTI-Schmier; mit
+    # verbundenem Home Assistant (Add-on oder Zugriffstoken).
     pq = resolve_prognose_quelle(anlage)
     sfml = await _sfml_spalte(pq, heute)
+    noxcast_erwartung = await _noxcast_erwartung_heute(pq)
 
-    ist = await _ist_heute(db, anlage_id, heute, now, ist_rows)
+    ist = await _ist_heute(db, anlage_id, heute, now, ist_rows.zeilen, tagessumme_kwh=ist_rows.summe_kwh)
 
     aktuelle_stunde = now.hour
-    verbleibend = _verbleibend(pq, ist.ist_heute_kwh, ist.ist_bis_slot, kanon, solcast, sfml)
+    verbleibend = _verbleibend(pq, ist.ist_heute_kwh, ist.ist_bis_slot, kanon, solcast, sfml,
+                               noxcast_erwartung=noxcast_erwartung)
     sc = _solcast_aufbereiten(solcast, heute)
     haelften = _tageshaelften(anlage, heute, kanon, sfml, sc.solcast_stundenprofil, solcast, ist.ist_stundenprofil)
 
     # ── Solcast-Status ermitteln ──
-    sc_status, sc_hinweis = get_solcast_status(anlage)
+    sc_status, sc_hinweis = get_solcast_status(anlage) if solcast_zaehlt else (None, None)
     # Wenn Solcast Daten da sind, ist der Status immer "ok"
     if solcast is not None:
         sc_status = "ok"
@@ -593,6 +548,7 @@ async def get_prognosen_vergleich(
     return _antwort(
         openmeteo_tage, kanon, sfml, ist, verbleibend, sc, haelften,
         solcast, sc_status, sc_hinweis, wetter_modell, aktuelle_stunde,
+        nicht_gezaehlt=[QuelleNichtGezaehlt(quelle=q, grund=g) for q, g in nicht_gezaehlt_genannt(quellen)],
     )
 
 
@@ -622,11 +578,18 @@ async def _fetch_wetter_mit_fallback(anlage, model_name, max_days):
     return {**primary, "tage": merged_tage}
 
 
-async def _parallele_abrufe(db: AsyncSession, anlage: Anlage, anlage_id: int, heute: date, wetter_modell: str):
+async def _kein_abruf() -> None:
+    """Platzhalter im ``gather`` für einen Abruf, der nicht stattfindet (Solcast, wo die Regel F-21 es nicht zählt)."""
+    return None
+
+
+async def _parallele_abrufe(db: AsyncSession, anlage: Anlage, anlage_id: int, heute: date, wetter_modell: str,
+                            solcast_zaehlt: bool = True):
     """Wetter (mit Modell-Kaskade), Solcast und die IST-Stunden von heute — parallel.
 
     Ein fehlgeschlagener Abruf wird geloggt und als ``None`` (IST: leere Liste)
-    weitergereicht; der Endpoint liefert, was verfügbar ist.
+    weitergereicht; der Endpoint liefert, was verfügbar ist. ``solcast_zaehlt=False``
+    (Regel F-21): Solcast wird nicht abgerufen und ist ``None``.
     """
     model_name, max_days = WETTER_MODELLE.get(wetter_modell, (None, 16))
 
@@ -639,9 +602,10 @@ async def _parallele_abrufe(db: AsyncSession, anlage: Anlage, anlage_id: int, he
             latitude=anlage.latitude, longitude=anlage.longitude,
             days=VERGLEICH_TAGE, skip_jitter=True, model=model_name,
         ),
-        get_solcast_forecast(anlage),
-        # HA-Bauform S5 (S5-R1): die IST-Stunden von heute aus `stunden_der_tage` (an einem Kanal-Tag die Mischzeilen).
-        stunden_der_tage(db, anlage_id, heute, heute, felder=("pv_kw",)),
+        get_solcast_forecast(anlage) if solcast_zaehlt else _kein_abruf(),
+        # HA-Bauform S5 (S5-R1): die IST-Stunden von heute aus `stunden_der_tage` (an einem Kanal-Tag die Mischzeilen);
+        # N-852: über `pv_ist_heute` ohne sonstige Erzeuger — dieselbe Stelle wie die Nachführung des Kanons.
+        pv_ist_heute(db, anlage_id, heute),
         return_exceptions=True,
     )
     # Exceptions → None/leeres Ergebnis (Endpoint liefert was verfügbar ist)
@@ -654,7 +618,7 @@ async def _parallele_abrufe(db: AsyncSession, anlage: Anlage, anlage_id: int, he
     if isinstance(ist_rows, BaseException):
         logger.warning(f"IST-Daten Abfrage fehlgeschlagen: {ist_rows}")
         ist_rows = None
-    ist_rows = ist_rows if ist_rows is not None else []
+    ist_rows = ist_rows if ist_rows is not None else PvIstHeute(heute)
     return wetter, solcast, ist_rows
 
 
@@ -832,6 +796,20 @@ def _kanon_tage(kanon_prog, eedc_tagesprofile: list, openmeteo_tagesprofile: lis
     return kanon_by_datum, eedc_tagessummen
 
 
+def _sfml_tagesprofile(forecast_attr, hours_attr, heute: date) -> list[list[float]]:
+    """Die drei SFML-Tagesprofile der Vergleichs-Route (Backward-kWh-Slots je Tag). Heute über die EINE Rückfall-Folge
+    der Live-Sicht und der Mitschrift (``prognose_adapter.sfml_profil_heute``: ``forecast``, trägt es für heute keinen
+    Wert, ``hours``); morgen und übermorgen aus ``forecast``, wie bisher.
+
+    Bis Stufe C3 Sitzung 6 stand hier eine zweite Fassung der Folge: ``forecast`` vorhanden, aber für heute leer ⇒ die
+    Spalte von heute blieb leer, während die Live-Sicht die Kurve aus ``hours`` zeigte."""
+    profil, _tage = sfml_profil_heute(forecast_attr, hours_attr, heute)
+    fc = sfml_stundenprofile_aus_forecast(forecast_attr, heute) if forecast_attr else None
+    if profil is None:   # kein Wert für heute: die Reihe wie bisher (Nullen aus ``forecast``, sonst aus ``hours``)
+        profil = fc[0] if fc is not None else (sfml_stundenprofil_aus_hours(hours_attr) if hours_attr else [])
+    return [profil, *(fc[1:3] if fc is not None else ([], []))]
+
+
 async def _sfml_discovery(pq, heute: date):
     """SFML-Werte und -Tagesprofile aus der HA-Discovery (nur bei gewählter SFML-Quelle).
 
@@ -850,16 +828,28 @@ async def _sfml_discovery(pq, heute: date):
                 sfml_heute_kwh = sfml_disc.wert("heute_kwh")
                 sfml_morgen_kwh = sfml_disc.wert("morgen_kwh")
                 sfml_uebermorgen_kwh = sfml_disc.wert("uebermorgen_kwh")
-                forecast_attr = sfml_disc.attribut("stundenprofil")
-                if forecast_attr:
-                    sfml_tagesprofile = sfml_stundenprofile_aus_forecast(forecast_attr, heute)
-                else:
-                    hours_attr = sfml_disc.attribut("heute_kwh")
-                    if hours_attr:
-                        sfml_tagesprofile = [sfml_stundenprofil_aus_hours(hours_attr), [], []]
+                sfml_tagesprofile = _sfml_tagesprofile(
+                    sfml_disc.attribut("stundenprofil"), sfml_disc.attribut("heute_kwh"), heute,
+                )
         except Exception as e:
             logger.debug(f"SFML-Discovery (Prognosen-Tab) fehlgeschlagen: {e}")
     return sfml_tagesprofile, sfml_heute_kwh, sfml_morgen_kwh, sfml_uebermorgen_kwh
+
+
+async def _noxcast_erwartung_heute(pq) -> Optional[float]:
+    """C3 K3-1: bei gewählter NoxCast-Quelle ihr nachgeführter Wert «Erwartung heute» (eine Nachkommastelle) — die
+    Gesamtspalte folgt ihm wie die Live-Sicht (gelesen, nicht aus Slots projiziert). Sonst, ohne Erkennung oder ohne
+    Wert ``None``. Eine NoxCast-Spalte trägt die Route nicht."""
+    if not pq.ist_noxcast:
+        return None
+    try:
+        from backend.services.prognose_discovery import discover_prognose_sensoren
+        disc = await discover_prognose_sensoren("noxcast")
+        wert = disc.wert("heute_erwartung_kwh") if disc.gefunden else None
+    except Exception as e:
+        logger.debug(f"NoxCast-Discovery (Prognosen-Tab) fehlgeschlagen: {e}")
+        return None
+    return round(wert, 1) if wert is not None else None
 
 
 async def _sfml_spalte(pq, heute: date) -> _SfmlSpalte:
@@ -890,8 +880,10 @@ async def _sfml_spalte(pq, heute: date) -> _SfmlSpalte:
     )
 
 
-async def _ist_heute(db: AsyncSession, anlage_id: int, heute: date, now: datetime, ist_rows) -> _IstHeute:
-    """IST-Ertrag heute über den zentralen Adapter (samt verworfener PV der Tageszeile)."""
+async def _ist_heute(db: AsyncSession, anlage_id: int, heute: date, now: datetime, ist_rows,
+                     tagessumme_kwh: Optional[float] = None) -> _IstHeute:
+    """IST-Ertrag heute über den zentralen Adapter (samt verworfener PV der Tageszeile). ``ist_rows`` und
+    ``tagessumme_kwh``: aus ``pv_ist_heute`` (N-852 — an einem Bestandstag mit sonstigem Erzeuger die Summe der PV-Zähler)."""
     # ── IST-Ertrag heute (zentraler Adapter) ──
     # Issue #135: pv_kw kann None sein (kein Zähler gemappt / Datenlücke). None-
     # Stunden fließen NICHT in die Summe ein und bleiben im Profil als Lücke
@@ -906,8 +898,7 @@ async def _ist_heute(db: AsyncSession, anlage_id: int, heute: date, now: datetim
     _kanal = [heute] if any(ist_beginn_raster(r) for r in ist_rows) else []
     # M-1 Hinweis H-1 (E-S5-2): ohne Marke `{}` wie vor S5 (die Lesestelle liefert nur Tage mit Marke).
     _tz_heute_verworfen = (await verworfen_der_tage(db, anlage_id, heute, heute, kanal=_kanal)).get(heute) or {}
-    ist_p = ist_profil(ist_rows, datum=heute,
-                       verworfen=_tz_heute_verworfen)
+    ist_p = PvIstHeute(heute, list(ist_rows), tagessumme_kwh).profil(verworfen=_tz_heute_verworfen)
     ist_stundenprofil = _profil_zu_eintraegen(ist_p)
     ist_heute_kwh = ist_p.tageswert_kwh  # roh/ungerundet — für verbleibend-Rechnung
     ist_unvollstaendig = ist_p.unvollstaendig
@@ -922,8 +913,11 @@ async def _ist_heute(db: AsyncSession, anlage_id: int, heute: date, now: datetim
 
 def _verbleibend(
     pq, ist_heute_kwh: float, ist_bis_slot: Optional[int], kanon: _KanonSpalten, solcast, sfml: _SfmlSpalte,
+    noxcast_erwartung: Optional[float] = None,
 ) -> _Verbleibend:
-    """Verbleibend je Quelle und für die Gesamtspalte (gewählte Quelle mit Fallback-Kaskade)."""
+    """Verbleibend je Quelle und für die Gesamtspalte (gewählte Quelle mit Fallback-Kaskade).
+
+    ``noxcast_erwartung``: NoxCasts eigener nachgeführter Wert (C3 K3-1), nur bei gewählter NoxCast-Quelle."""
     # ── Verbleibend = Tagesprojektion (IST bisher + Reststunden der Quelle) ──
     # Einheitliches Verfahren für ALLE Spalten (#296 #3/#5/#6):
     #   • #6: nicht mehr „Tagesprognose − IST" je Quelle vs. „IST + Reststunden"
@@ -951,6 +945,8 @@ def _verbleibend(
         verbleibend_kwh = _projektion(sfml_arr)
     elif pq.ist_solcast and verbleibend_solcast_kwh is not None:
         verbleibend_kwh = verbleibend_solcast_kwh
+    elif pq.ist_noxcast and noxcast_erwartung is not None:
+        verbleibend_kwh = noxcast_erwartung
     elif pq.ist_eedc and verbleibend_eedc_kwh is not None:
         verbleibend_kwh = verbleibend_eedc_kwh
     else:
@@ -1076,7 +1072,7 @@ def _solcast_tageshaelften(
 def _antwort(
     openmeteo_tage: list, kanon: _KanonSpalten, sfml: _SfmlSpalte, ist: _IstHeute, verbleibend: _Verbleibend,
     sc: _SolcastSpalte, haelften: _Tageshaelften, solcast, sc_status, sc_hinweis, wetter_modell: str,
-    aktuelle_stunde: int,
+    aktuelle_stunde: int, nicht_gezaehlt: Optional[list] = None,
 ) -> PrognosenVergleichResponse:
     """Die Response — Feld für Feld in der Reihenfolge, in der sie bis RF-28 im Rumpf der Route stand."""
     lf_result = kanon.lf_result
@@ -1140,207 +1136,10 @@ def _antwort(
         solcast_letzter_abruf=datetime.now().isoformat(),
         openmeteo_modell=wetter_modell,
         aktuelle_stunde=aktuelle_stunde,
+        quellen_nicht_gezaehlt=nicht_gezaehlt or [],
     )
 
 
-@router.get("/prognosen/{anlage_id}/genauigkeit", response_model=GenauigkeitsResponse)
-async def get_prognosen_genauigkeit(
-    anlage_id: int,
-    tage: int = Query(default=30, ge=7, le=90, description="Anzahl Tage für Genauigkeit"),
-    ausreisser_ausblenden: bool = Query(
-        default=False,
-        description="Ausreißer-Tage (große Abweichung) aus MAE/MBE ausschließen (#296 #9, Default aus)",
-    ),
-    zeitpunkt: Zeitpunkt = Query(
-        default=ZEITPUNKT_STANDARD,
-        description="Welcher Prognosestand je Quelle: day_ahead (gespeicherte Stundenprofile, Stand bis 00:45) "
-                    "oder abend (eingefrorene Abendstände) — N-782",
-    ),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Genauigkeits-Tracking: Prognose vs. IST für die letzten N Tage.
-
-    Die Prognosewerte je Quelle und Zeitpunkt kommen aus
-    ``prognose_genauigkeit_service.prognosen_zum_zeitpunkt`` (N-782): die eedc-Spalte ist die
-    Prognose, die eedc an dem Tag gezeigt hat — nicht mehr OpenMeteo × heutiger Lernfaktor.
-    Tage-Liste, MAE/MBE, Asymmetrie und Ausreißer-Markierung rechnen mit den Werten des gewählten
-    Zeitpunkts.
-    """
-    # Direktaufrufe ohne Parameter (Tests) bekommen das Query-Objekt — alles außer "abend"/"mittag" ist Day-Ahead.
-    zeitpunkt = zeitpunkt if zeitpunkt in ("abend", "mittag") else ZEITPUNKT_STANDARD
-    result = await db.execute(select(Anlage).where(Anlage.id == anlage_id))
-    anlage = result.scalar_one_or_none()
-    if not anlage:
-        raise not_found("Anlage")
-
-    von = date.today() - timedelta(days=tage)
-    result = await db.execute(
-        select(TagesZusammenfassung).where(
-            TagesZusammenfassung.anlage_id == anlage_id,
-            TagesZusammenfassung.datum >= von,
-            TagesZusammenfassung.datum < date.today(),
-        ).order_by(TagesZusammenfassung.datum)
-    )
-    tage_daten = result.scalars().all()
-
-    # ── Repräsentatives Tages-Wettersymbol je Tag (#296 #2) ──
-    # TagesZusammenfassung trägt keinen WMO-Code; er liegt nur stündlich im
-    # TagesEnergieProfil. Pro Tag: mittlere Bewölkung + Tagessumme Niederschlag +
-    # Code der Mittagsstunde → SoT-Helper wetter_symbol_aus_tag (gleiche Symbole
-    # wie der Forecast-Pfad, damit Rück- und Vorausschau konsistent aussehen).
-    tep_result = await db.execute(
-        select(TagesEnergieProfil).where(
-            TagesEnergieProfil.anlage_id == anlage_id,
-            TagesEnergieProfil.datum >= von,
-            TagesEnergieProfil.datum < date.today(),
-        )
-    )
-    _bew: dict = {}
-    _nieder: dict = {}
-    _codes: dict = {}
-    for row in tep_result.scalars().all():
-        if row.bewoelkung_prozent is not None:
-            _bew.setdefault(row.datum, []).append(row.bewoelkung_prozent)
-        if row.niederschlag_mm is not None:
-            _nieder[row.datum] = _nieder.get(row.datum, 0.0) + row.niederschlag_mm
-        if row.wetter_code is not None:
-            _codes.setdefault(row.datum, []).append((row.stunde, row.wetter_code))
-    wetter_pro_tag: dict = {}
-    for d in set(_bew) | set(_nieder) | set(_codes):
-        codes = _codes.get(d)
-        # Code der Stunde, die am nächsten an der Mittagsstunde (13 Uhr) liegt.
-        mittag_code = min(codes, key=lambda c: abs(c[0] - 13))[1] if codes else None
-        bews = _bew.get(d)
-        bew = sum(bews) / len(bews) if bews else None
-        wetter_pro_tag[d] = wetter_symbol_aus_tag(mittag_code, bew, _nieder.get(d))
-
-    eintraege = []
-    om_signed = []  # vorzeichenbehaftete relative Fehler (Prognose - IST) / IST * 100
-    eedc_signed = []
-    sc_signed = []
-    # Ausreißer-Schwelle: ein Tag, an dem irgendeine Quelle > 50 % daneben lag,
-    # gilt als Ausreißer (Sensor-Aussetzer, Datenlücke …). Bewusst KEIN stiller
-    # Cap (#296 #9) — die Tage bleiben sichtbar, MAE/MBE schließt sie nur auf
-    # Wunsch aus.
-    AUSREISSER_SCHWELLE = 50.0
-    anzahl_ausreisser = 0
-
-    # ⭐ Zählerlücken wie HA (§2): Tage um ein Mitternachtsbündel (D und D+1) und
-    # Tage mit verworfener PV bleiben sichtbar, gehen aber nicht in MAE/MBE —
-    # ihr Tageswert ist um die Energie der Lücke verschoben (wie im HA-Dashboard).
-    from backend.services.energie_profil.vergleichstage import tage_ohne_tagesvergleich
-    ohne_vergleich = await tage_ohne_tagesvergleich(
-        db, anlage_id, "pv", von=von, bis=date.today() - timedelta(days=1),
-    )
-
-    # PV-IST über den SoT-Helper `summe_pv_bkw_kwh` — Whitelist und v>0-Filter
-    # gehören zentral nach `core/berechnungen/energie.py` (ADR-001, BKW-Drift-
-    # Klasse 2026-05-19, Rainer-PN). Frontend-Pendant: `PV_KOMPONENTEN_PREFIXE`
-    # in `frontend/src/lib/constants.ts`.
-    # HA-Bauform S5 (§3 (A) 11–15): an einem Kanal-Tag aus `kanal_tage` — `pv_ist_je_tag`, die eine Stelle.
-    ist_je_tag = await pv_ist_je_tag(db, anlage_id, tage_daten)
-    for tz in tage_daten:
-        ist_kwh = ist_je_tag.get(tz.datum)
-
-        # N-782: die Werte des gewählten Zeitpunkts je Quelle — Day-Ahead aus den gespeicherten
-        # first-write-Stundenprofilen, Abend aus den eingefrorenen Tageswerten (Prognose-Kanon §6:
-        # OpenMeteo `pv_prognose_final_kwh`, Fallback rollend). Bis N-782 stand hier für eedc
-        # `forecast_kwh × lernfaktor` mit dem HEUTIGEN Skalar, rückwirkend für alle Tage.
-        prog = prognosen_zum_zeitpunkt(tz, zeitpunkt)
-        forecast_kwh = prog.openmeteo_kwh
-        eedc_kwh = prog.eedc_kwh
-        solcast_kwh = prog.solcast_kwh
-
-        # Vorzeichenbehaftete relative Tagesfehler je Quelle (nur bei brauchbarem IST)
-        # ⭐ Seit 21.09.2026 aus dem Layer (`relativer_tagesfehler_prozent`): die
-        # Abweichungs-Ampel des HA-Exports (S3/P6) braucht dieselbe Rechnung als
-        # Schwelle, und zwei Fassungen hiessen zwei mittlere Fehler unter einem
-        # Namen. Die Bedingung `IST > 0,5 kWh` steckt jetzt in der Funktion — sie
-        # galt hier fuer alle drei Quellen gemeinsam und gilt dort ebenso.
-        om_err = relativer_tagesfehler_prozent(forecast_kwh, ist_kwh)
-        eedc_err = relativer_tagesfehler_prozent(eedc_kwh, ist_kwh)
-        sc_err = relativer_tagesfehler_prozent(solcast_kwh, ist_kwh)
-
-        abweichungen = [abs(e) for e in (om_err, eedc_err, sc_err) if e is not None]
-        ist_ausreisser = bool(abweichungen) and max(abweichungen) > AUSREISSER_SCHWELLE
-        if ist_ausreisser:
-            anzahl_ausreisser += 1
-
-        eintraege.append(GenauigkeitsEintrag(
-            datum=tz.datum.isoformat(),
-            openmeteo_kwh=round(forecast_kwh, 1) if forecast_kwh is not None else None,
-            eedc_kwh=round(eedc_kwh, 1) if eedc_kwh is not None else None,
-            solcast_kwh=round(solcast_kwh, 1) if solcast_kwh is not None else None,
-            sfml_kwh=round(prog.sfml_kwh, 1) if prog.sfml_kwh is not None else None,
-            ist_kwh=round(ist_kwh, 1) if ist_kwh is not None else None,
-            wetter_symbol=wetter_pro_tag.get(tz.datum),
-            temperatur_max_c=round(tz.temperatur_max_c) if tz.temperatur_max_c is not None else None,
-            ist_ausreisser=ist_ausreisser,
-        ))
-
-        # Auf Wunsch Ausreißer-Tage aus der MAE/MBE-Aggregation ausschließen (#296 #9).
-        if ausreisser_ausblenden and ist_ausreisser:
-            continue
-        if tz.datum in ohne_vergleich:
-            continue
-        if om_err is not None:
-            om_signed.append(om_err)
-        if eedc_err is not None:
-            eedc_signed.append(eedc_err)
-        if sc_err is not None:
-            sc_signed.append(sc_err)
-
-    _mae = mae_prozent    # Layer-SoT (21.09.2026) — die Namen bleiben, der Rechner ist einer
-    _mbe = mbe_prozent
-
-    def _asymmetrie(xs) -> AsymmetrieEintrag:
-        """Splittet signed errors an 0 in „darüber" (Prognose > IST) und „darunter"."""
-        over = [x for x in xs if x > 0]
-        under = [x for x in xs if x < 0]
-        return AsymmetrieEintrag(
-            over_count=len(over),
-            over_avg_prozent=round(sum(over) / len(over), 1) if over else None,
-            under_count=len(under),
-            under_avg_prozent=round(sum(under) / len(under), 1) if under else None,
-        )
-
-    return GenauigkeitsResponse(
-        tage=eintraege,
-        openmeteo_mae_prozent=_mae(om_signed),
-        openmeteo_mbe_prozent=_mbe(om_signed),
-        openmeteo_asymmetrie=_asymmetrie(om_signed),
-        eedc_mae_prozent=_mae(eedc_signed),
-        eedc_mbe_prozent=_mbe(eedc_signed),
-        eedc_asymmetrie=_asymmetrie(eedc_signed),
-        solcast_mae_prozent=_mae(sc_signed),
-        solcast_mbe_prozent=_mbe(sc_signed),
-        solcast_asymmetrie=_asymmetrie(sc_signed),
-        anzahl_tage=len(eintraege),
-        anzahl_ausreisser=anzahl_ausreisser,
-        ausreisser_schwelle_prozent=AUSREISSER_SCHWELLE,
-        zeitpunkt=zeitpunkt,
-        **await _empfehlung_und_status(db, anlage, eedc_signed, om_signed, sc_signed),
-    )
-
-
-async def _empfehlung_und_status(db: AsyncSession, anlage, eedc_signed, om_signed, sc_signed) -> dict:
-    """Päckchen CC: Quellen-Empfehlung (Layer ``beste_quelle``), gewählte Quelle und Wächter-Stand für Block ④."""
-    from backend.core.berechnungen.prognose_genauigkeit import beste_quelle
-    from backend.services.prognose_korrektur_nutzen import korrektur_nutzen
-
-    # eedc zuerst: bei gleicher MAE empfiehlt eedc keinen Wechsel.
-    beste = beste_quelle({"eedc": eedc_signed, "openmeteo": om_signed, "solcast": sc_signed})
-    nutzen = await korrektur_nutzen(db, anlage.id, date.today())
-    return {
-        "beste_quelle": beste[0] if beste else None,
-        "beste_quelle_mae_prozent": beste[1] if beste else None,
-        # die GEWÄHLTE Quelle (Einstellung), nicht die nach einem Rückfall wirksame — der Satz nennt die Einstellung.
-        "prognose_quelle": getattr(anlage, "prognose_quelle", None) or "eedc",
-        "korrektur_status": {
-            "ausgesetzt": nutzen.ausgesetzt,
-            "mae_kaskade_prozent": nutzen.mae_kaskade_prozent,
-            "mae_roh_prozent": nutzen.mae_roh_prozent,
-            "tage": nutzen.tage,
-        },
-    }
+# GET /prognosen/{anlage_id}/genauigkeit (`prognose_guete.py`) — hier angehängt, damit die Route wie vor der Teilung
+# als letzte dieses Routers unter `/api/aussichten` steht.
+router.include_router(_guete_router)

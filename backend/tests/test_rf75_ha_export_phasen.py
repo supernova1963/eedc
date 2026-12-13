@@ -275,6 +275,7 @@ async def test_p4_menge_der_letzten_drei_monate_und_zwei_stunden(db, monkeypatch
     menge, k = aufrufe[0]
     assert menge == je_tag
     assert k["dauer_h"] == 2
+    assert k["verwendung"] == "waermepumpe"   # N-851
     sv = _sv(werte, "wp_warmwasser_fenster_ab")
     assert sv.zusatz_attribute["herkunft"] == "gemessen"
     assert f"aus {tage} Tagen" in sv.berechnung
@@ -304,7 +305,7 @@ async def test_p4_ohne_fenster_kein_sensor(db, monkeypatch):
 
 async def test_p7_beginn_ist_die_vorstunde_des_slots(db, monkeypatch):
     """N-544: Slot ``h`` beginnt ``(h−1):00`` — Slot 1 ⇒ 00:00, Slot 24 ⇒ 23:00; Heizzeit ab dem laufenden Slot."""
-    from backend.api.routes.ha_export import investition_sensoren
+    from backend.api.routes.ha_export import geraete_fenster
 
     anlage = await _anlage(db)
     inv = await _geraet(db, anlage, "waermepumpe", {}, {})
@@ -314,8 +315,10 @@ async def test_p7_beginn_ist_die_vorstunde_des_slots(db, monkeypatch):
 
     def _verteilung(kosten, reihe, stunden):
         gefragt.append(stunden)
-        return SimpleNamespace(stunden=[1, 7, 24], ersparnis_cent=12.4)
-    monkeypatch.setattr(investition_sensoren, "verteile_auf_guenstigste", _verteilung)
+        # Seit 10.12.2026 trägt die Verteilung die zugeteilte Menge je Stunde (`Verteilung.mengen`) — aus ihr rechnet
+        # das Heizfenster, was es vom Überschuss nimmt.
+        return SimpleNamespace(stunden=[1, 7, 24], ersparnis_cent=12.4, mengen=(1.5, 1.5, 1.0))
+    monkeypatch.setattr(geraete_fenster, "verteile_auf_guenstigste", _verteilung)
 
     werte = await _rechne(db, inv, ctx)
 
@@ -328,12 +331,12 @@ async def test_p7_beginn_ist_die_vorstunde_des_slots(db, monkeypatch):
 
 
 async def test_p7_ohne_verteilung_kein_sensor(db, monkeypatch):
-    from backend.api.routes.ha_export import investition_sensoren
+    from backend.api.routes.ha_export import geraete_fenster
 
     anlage = await _anlage(db)
     inv = await _geraet(db, anlage, "waermepumpe", {}, {})
     for ergebnis in (None, SimpleNamespace(stunden=[], ersparnis_cent=0.0)):
-        monkeypatch.setattr(investition_sensoren, "verteile_auf_guenstigste", lambda *a, _e=ergebnis: _e)
+        monkeypatch.setattr(geraete_fenster, "verteile_auf_guenstigste", lambda *a, _e=ergebnis: _e)
         werte = await _rechne(db, inv, _ctx(stunde=0))
         assert "wp_heizfenster_stunden" not in _keys(werte), ergebnis
 
@@ -360,7 +363,8 @@ async def test_p8_menge_der_letzten_drei_monate_frist_spitze(db, monkeypatch):
 
     menge, k = aufrufe[-1]
     assert menge == 135.0 / tage
-    assert k == {"dauer_h": 2, "frist_slot": 14}, "Frist = Spitzen-Slot (33 °C um 14:00)"
+    # N-851: der Preis der Verwendung «waermepumpe» (bis 4.3.7 ohne `verwendung` ⇒ Haushaltstarif).
+    assert k == {"dauer_h": 2, "frist_slot": 14, "verwendung": "waermepumpe"}, "Frist = Spitzen-Slot (33 °C um 14:00)"
     assert _sv(werte, "wp_kuehlfenster_ab").zusatz_attribute["temperatur_max_um"] == "14:00"
 
 
@@ -397,7 +401,7 @@ async def test_p8_spitze_in_der_laufenden_stunde_zaehlt_noch(db, monkeypatch):
 
 async def test_p8_ohne_kuehlstrom_monate_wird_der_zaehler_nicht_befragt(db, monkeypatch):
     """Erstes Kriterium zuerst: ohne einen einzigen Kühlstrom-Monat fragt P8 `hat_kuehl_zaehler` gar nicht."""
-    from backend.api.routes.ha_export import investition_sensoren
+    from backend.api.routes.ha_export import geraete_fenster
 
     anlage = await _anlage(db)
     inv = await _geraet(db, anlage, "waermepumpe", {}, {})
@@ -409,7 +413,7 @@ async def test_p8_ohne_kuehlstrom_monate_wird_der_zaehler_nicht_befragt(db, monk
     def _spion(*a, **k):
         gefragt.append(a)
         return True
-    monkeypatch.setattr(investition_sensoren, "hat_kuehl_zaehler", _spion)
+    monkeypatch.setattr(geraete_fenster, "hat_kuehl_zaehler", _spion)
 
     werte = await _rechne(db, inv, _ctx(stunde=6))
 

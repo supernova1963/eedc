@@ -15,6 +15,7 @@ from backend.api.deps import get_db
 from backend.api.routes.strompreise import lade_tarife_fuer_anlage
 from backend.models.anlage import Anlage
 from backend.models.investition import Investition
+from backend.services.ha_export_fenster import FensterVerteilung
 from backend.services.ha_sensors_export import get_all_sensor_definitions
 from backend.services.mqtt_client import MQTTClient
 from backend.api.routes.ha_export.anlage_sensoren import calculate_anlage_sensors
@@ -23,6 +24,44 @@ from backend.api.routes.ha_export.investition_sensoren import calculate_investit
 from backend.api.routes.ha_export.schemas import AnlageExport, FullExportResponse, HAYamlSnippet, InvestitionExport, SensorExportItem
 
 router = APIRouter()
+
+
+async def geraete_sensoren_der_anlage(db: AsyncSession, anlage, kontext: dict, strompreis) -> list[tuple]:
+    """Die Geräte-Sensoren einer Anlage in der Reihenfolge der Geräte (``Investition.id``): erst alle Geräte rechnen, dann
+    die Geräte-Fenster in fester Reihenfolge verteilen (``FensterVerteilung.aufloesen``) — ``[(inv, Sensorwerte)]``.
+
+    ``kontext`` ist das Ausgabe-Dict desselben ``calculate_anlage_sensors``-Laufs (Fenster-Kontext), ``strompreis`` der
+    heutige allgemeine Tarif (SoT ``lade_tarife_fuer_anlage``; der Aufrufer lädt ihn — die Tarif-Ladung bleibt in den
+    Funktionen, die der Wächter P8 freistellt). Leser: der REST-Export (``get_all_sensors``) und die Route «Heute
+    steuern» (K3-9, ``aussicht_heute.py``, Tarif aus ``kontext["strompreis"]``); der MQTT-Weg
+    (``ha_mqtt_sync.publish_anlage_sensors``) führt dieselbe Folge mit seiner Abwahl.
+    """
+    # Investitionen dieser Anlage laden
+    result = await db.execute(
+        select(Investition).where(Investition.anlage_id == anlage.id).order_by(Investition.id)
+    )
+    investitionen = result.scalars().all()
+
+    # Phase 2a: Emob-Pool-Kontext der Anlage einmalig bauen, damit die
+    # per-Device-E-Auto-Sensoren bei evcc-Setups den km-anteiligen
+    # Wallbox-Pool sehen (statt leerer E-Auto-IMD).
+    emob_ctx = await _load_emob_pool_ctx(db, investitionen)
+
+    # #398: der aktuelle Betriebsmodus je Wärmepumpe, einmal je Anlage
+    # erhoben (eigener 60-s-Takt im Service, s. `betriebsmodus_live.py`).
+    from backend.services.betriebsmodus_live import lade_betriebsmodus_live
+    modus_map = await lade_betriebsmodus_live(db, anlage)
+
+    # Die Geräte-Fenster teilen sich den Überschuss (10.12.2026): erst alle Geräte rechnen, dann die Fenster in
+    # fester Reihenfolge verteilen (`FensterVerteilung.aufloesen`), dann antworten — in der Reihenfolge der Geräte.
+    verteilung = FensterVerteilung(kontext.get("fenster"))
+    gerechnet = [(inv, await calculate_investition_sensors(
+        db, inv, strompreis, emob_ctx, modus_map,
+        fenster_ctx=kontext.get("fenster"),
+        verteilung=verteilung,
+    )) for inv in investitionen]
+    verteilung.aufloesen()
+    return gerechnet
 
 
 @router.get("/sensors", response_model=FullExportResponse)
@@ -64,12 +103,6 @@ async def get_all_sensors(db: AsyncSession = Depends(get_db)):
             ))
             total_sensors += len(sensors)
 
-        # Investitionen dieser Anlage laden
-        result = await db.execute(
-            select(Investition).where(Investition.anlage_id == anlage.id)
-        )
-        investitionen = result.scalars().all()
-
         # Strompreis für Investitions-Berechnungen — SoT statt Handquery
         # (N-200, dieselbe Begründung wie in `calculate_anlage_sensors`:
         # die Handquery verlor `gueltig_bis` und den `verwendung`-Filter und
@@ -77,21 +110,9 @@ async def get_all_sensors(db: AsyncSession = Depends(get_db)):
         # als allgemeinen Netzbezugspreis).
         strompreis = (await lade_tarife_fuer_anlage(db, anlage.id))["allgemein"]
 
-        # Phase 2a: Emob-Pool-Kontext der Anlage einmalig bauen, damit die
-        # per-Device-E-Auto-Sensoren bei evcc-Setups den km-anteiligen
-        # Wallbox-Pool sehen (statt leerer E-Auto-IMD).
-        emob_ctx = await _load_emob_pool_ctx(db, investitionen)
+        gerechnet = await geraete_sensoren_der_anlage(db, anlage, _kontext, strompreis)
 
-        # #398: der aktuelle Betriebsmodus je Wärmepumpe, einmal je Anlage
-        # erhoben (eigener 60-s-Takt im Service, s. `betriebsmodus_live.py`).
-        from backend.services.betriebsmodus_live import lade_betriebsmodus_live
-        modus_map = await lade_betriebsmodus_live(db, anlage)
-
-        for inv in investitionen:
-            inv_sensors = await calculate_investition_sensors(
-                db, inv, strompreis, emob_ctx, modus_map,
-                fenster_ctx=_kontext.get("fenster"),
-            )
+        for inv, inv_sensors in gerechnet:
             inv_sensor_items = [
                 SensorExportItem.von_sensorwert(sv)
                 for sv in inv_sensors

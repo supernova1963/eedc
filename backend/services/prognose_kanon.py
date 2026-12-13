@@ -58,6 +58,7 @@ from sqlalchemy import select
 from backend.core.berechnungen.prognose_korrektur import (
     KorrigiertesTagesprofil,
     korrigiere_tagesprofil,
+    slot_faktor,
 )
 from backend.core.berechnungen.prognose_korrektur_nutzen import KorrekturNutzen
 from backend.models.investition import Investition
@@ -121,6 +122,16 @@ class KanonTag:
     #: auch wenn der Wächter die Korrektur aussetzt und `profil` dann die Rohreihe trägt. Persistiert als
     #: `pv_prognose_kaskade_stundenprofil`, damit der Wächter weiter gegen die Kaskade messen kann. `None` ohne Stundenprofil.
     kaskade_stundenprofil_kwh: Optional[list] = None
+    #: «App: Prognose-Seiten» C5 («Nächste Tage»): das Wetter-Symbol des Tages, wie es der Abruf der ersten liefernden
+    #: Orientierungsgruppe trägt (`SolarPrognoseTag.wetter_symbol`, gebildet von `wetter_symbol_aus_tag`) — Wetter hängt
+    #: am Standort, nicht an der Ausrichtung. Kein eigener Abruf, keine eigene Regel; `None`, wenn keine Gruppe den Tag
+    #: lieferte oder der Abruf kein Symbol trägt.
+    wetter_symbol: Optional[str] = None
+    #: «App: Prognose-Seiten» C5 («Sonnenbahn und Korrekturprofil», Entscheid Gernot E2): je Slot (24, Backward) die
+    #: Stufe der Kaskade und der Faktor, mit dem dieser Slot von `profil` gerechnet wurde — aus denselben Nachschlägen
+    #: wie die Rechnung (`Tagesfaktoren.je_stunde`), kein zweiter Lookup. `None` im OpenMeteo-Schätzpfad (kein
+    #: Stundenprofil) und wenn die Faktoren ohne Ergebnisse kamen (Attrappe in Tests/Golden Master).
+    korrektur_je_slot: Optional[list] = None
 
     @property
     def roh_kwh(self) -> Optional[float]:
@@ -494,6 +505,8 @@ class _Einsammlung:
     wetter_bew: Optional[list]
     wetter_nieder: Optional[list]
     wetter_code: Optional[list]
+    #: Das Tages-Symbol der ersten liefernden Gruppe (`KanonTag.wetter_symbol`).
+    wetter_symbol: Optional[str] = None
 
 
 @dataclass
@@ -597,7 +610,7 @@ async def _kanon_tag(db, anlage, kx: _KanonKontext, offset: int) -> Optional[Kan
         return None
 
     if not om_vollstaendig:
-        return _unvollstaendiger_tag(datum_iso, ein.groups_present, kx.gruppen)
+        return _unvollstaendiger_tag(datum_iso, ein.groups_present, kx.gruppen, ein.wetter_symbol)
 
     return await _korrigierter_tag(db, anlage, kx, datum, datum_iso, ein, s, kappen, om_vollstaendig)
 
@@ -605,7 +618,7 @@ async def _kanon_tag(db, anlage, kx: _KanonKontext, offset: int) -> Optional[Kan
 def _einsammeln(gruppen, by_datum: list[dict], gewichte, offset: int, datum_iso: str) -> _Einsammlung:
     """Je Gruppe den Prognosetag einsammeln — Stunden, Tageswert, kWp-Gewicht, Wetter."""
     groups_present = 0
-    wetter_bew = wetter_nieder = wetter_code = None
+    wetter_bew = wetter_nieder = wetter_code = wetter_symbol = None
 
     # Erst einsammeln, dann kappen: die AC-Grenze eines Wechselrichters gilt
     # für **alle** seine Strings gemeinsam, und die können in verschiedenen
@@ -637,11 +650,13 @@ def _einsammeln(gruppen, by_datum: list[dict], gewichte, offset: int, datum_iso:
             wetter_bew = getattr(tag, "stunden_bewoelkung", None)
             wetter_nieder = getattr(tag, "stunden_niederschlag", None)
             wetter_code = getattr(tag, "stunden_wetter_code", None)
+        if wetter_symbol is None:
+            wetter_symbol = getattr(tag, "wetter_symbol", None)
 
     return _Einsammlung(
         roh_stunden=roh_stunden, roh_tageswert=roh_tageswert, roh_gewicht=roh_gewicht,
         vorhanden=vorhanden, groups_present=groups_present,
-        wetter_bew=wetter_bew, wetter_nieder=wetter_nieder, wetter_code=wetter_code,
+        wetter_bew=wetter_bew, wetter_nieder=wetter_nieder, wetter_code=wetter_code, wetter_symbol=wetter_symbol,
     )
 
 
@@ -741,7 +756,7 @@ def _ungekappte_gruppe(s: _TagesSlots, stunden_kw: list, tages_kwh: float, gew: 
             s.roh_slots[h] += gewichtet
 
 
-def _unvollstaendiger_tag(datum_iso: str, groups_present: int, gruppen) -> KanonTag:
+def _unvollstaendiger_tag(datum_iso: str, groups_present: int, gruppen, wetter_symbol: Optional[str] = None) -> KanonTag:
     """Teil-Fan-out (#306): der Tag trägt das Flag, aber keine Zahl."""
     # Ein Teil-Fan-out liefert KEINEN Tageswert — er lieferte bis hier
     # einen um die fehlenden Gruppen untergewichteten, und der ist keine
@@ -781,6 +796,7 @@ def _unvollstaendiger_tag(datum_iso: str, groups_present: int, gruppen) -> Kanon
         profil=None,
         om_stundenprofil_kwh=None,
         om_vollstaendig=False,
+        wetter_symbol=wetter_symbol,
     )
 
 
@@ -803,10 +819,9 @@ async def _korrigierter_tag(
         # N-551: `om_slots` sind die **gekappten** Slots ⇒ der Rückfall für
         # Stunden ohne Korrekturprofil ist der auf der gekappten Basis
         # gelernte Faktor (sonst der bisherige Roh-Faktor).
-        kaskade = korrigiere_tagesprofil(
-            s.om_slots, faktoren,
-            fallback_faktor=kx.skalar_gekappt if kx.skalar_gekappt is not None else kx.skalar,
-        )
+        rueckfall = kx.skalar_gekappt if kx.skalar_gekappt is not None else kx.skalar
+        kaskade = korrigiere_tagesprofil(s.om_slots, faktoren, fallback_faktor=rueckfall)
+        korrektur_je_slot = _korrektur_je_slot(faktoren, rueckfall, kx.korrektur_ausgesetzt)
         # Päckchen CC: Wächter «Korrektur nur, wenn sie hilft» — ausgesetzt ⇒ Faktor 1,0 (die gekappte Rohreihe).
         # Die Kaskade ist trotzdem gerechnet; sie reist als `kaskade_stundenprofil_kwh` zur Persistenz.
         profil = (
@@ -821,7 +836,7 @@ async def _korrigierter_tag(
     else:
         # OpenMeteo-Schätzpfad (Tagessumme ohne Hourly): Tages-Ertrag ×
         # Skalar, kein Profil (bisheriges Verhalten, eedc_prognose_service).
-        profil = kaskade = None
+        profil = kaskade = korrektur_je_slot = None
         # ⚠ **Hier bleibt der ROHE Faktor** (N-551): `pv_ertrag_sum` ist der
         # ungekappte OpenMeteo-Tagesertrag — dieselbe Basis, auf der der
         # Skalar gelernt wurde. Der gekappte Faktor gehört nur dorthin, wo
@@ -851,7 +866,61 @@ async def _korrigierter_tag(
         ),
         grenzen_kw=(s.grenzen_kw or None) if kappen else None,
         kaskade_stundenprofil_kwh=list(kaskade.stundenprofil_export_kwh) if kaskade is not None else None,
+        wetter_symbol=ein.wetter_symbol,
+        korrektur_je_slot=korrektur_je_slot,
     )
+
+
+#: Stufen-Schlüssel des Feldes `KanonTag.korrektur_je_slot` neben denen der Kaskade (`PROFIL_TYP_*`): der Slot fiel auf
+#: den Legacy-Lernfaktor zurück (`_get_lernfaktor`/`_get_lernfaktor_gekappt`) bzw. rechnet ohne jede Korrektur (1,0).
+STUFE_RUECKFALL = "rueckfall"
+STUFE_OHNE = "ohne"
+
+
+@dataclass(frozen=True)
+class SlotKorrektur:
+    """Stufe und Faktor EINES Slots (`KanonTag.korrektur_je_slot`).
+
+    ``faktor`` = der Faktor, mit dem `profil` diesen Slot rechnet (ausgesetzte Korrektur ⇒ 1,0); ``faktor_kaskade`` =
+    der Faktor der Kaskaden-Reihe (`kaskade_stundenprofil_kwh`), gleich ``faktor``, solange nichts ausgesetzt ist.
+    ``stufe`` = `PROFIL_TYP_*` des Treffers, sonst `STUFE_RUECKFALL`/`STUFE_OHNE`; ``bin_key``/``datenpunkte`` wie
+    `KorrekturfaktorResult` (Feld bzw. Zelle und deren Stunden bzw. Tage), ``klasse`` = Wetterklasse des Nachschlags.
+    """
+
+    stunde: int
+    stufe: str
+    faktor: float
+    faktor_kaskade: float
+    klasse: Optional[str] = None
+    bin_key: Optional[str] = None
+    datenpunkte: Optional[int] = None
+
+
+def _korrektur_je_slot(faktoren, rueckfall: Optional[float], ausgesetzt: bool) -> Optional[list[SlotKorrektur]]:
+    """Das Feld `KanonTag.korrektur_je_slot` aus den Ergebnissen derselben Nachschläge (`Tagesfaktoren.je_stunde`).
+
+    Der Faktor je Slot kommt aus `slot_faktor` — derselben Auswahl, mit der `korrigiere_tagesprofil` rechnet. `None`,
+    wenn die Faktoren keine Ergebnisse tragen (Attrappe).
+    """
+    je_stunde = getattr(faktoren, "je_stunde", None)
+    if je_stunde is None:
+        return None
+    slots: list[SlotKorrektur] = []
+    for e in je_stunde:
+        r = e.ergebnis
+        f_kaskade = slot_faktor(r.faktor if r is not None else None, rueckfall)
+        if r is not None:
+            stufe = r.stufe
+        else:
+            stufe = STUFE_RUECKFALL if rueckfall is not None else STUFE_OHNE
+        slots.append(SlotKorrektur(
+            stunde=e.stunde, stufe=stufe,
+            # ausgesetzt ⇒ `profil` ist `korrigiere_tagesprofil(om_slots, [None] * 24, fallback_faktor=None)`, also 1,0.
+            faktor=slot_faktor(None, None) if ausgesetzt else f_kaskade,
+            faktor_kaskade=f_kaskade, klasse=e.klasse,
+            bin_key=r.bin_key if r is not None else None, datenpunkte=r.datenpunkte if r is not None else None,
+        ))
+    return slots
 
 
 async def _prognose_mit_heute(
@@ -863,7 +932,7 @@ async def _prognose_mit_heute(
     ist_bis_slot: Optional[int] = None
     heute_tag = tage[0] if tage else None
     if heute_tag is not None:
-        from backend.services.prognose_adapter import ist_profil
+        from backend.services.energie_profil.pv_ist_heute import pv_ist_heute
         now = datetime.now(_BERLIN_TZ)
         # „Bereits erzeugt" ist GEMESSEN und hängt an keiner Prognose. Es steht
         # deshalb vor der Profil-Weiche: sonst nimmt ein ausgefallener
@@ -871,12 +940,10 @@ async def _prognose_mit_heute(
         # ausgefallener — dem Anwender eine Zahl mit, die eedc selbst gemessen
         # hat. Das gilt genauso für den OpenMeteo-Schätzpfad (Tageswert ohne
         # Stundenprofil), der den IST-Wert bis hierher ebenfalls verlor.
-        # HA-Bauform S5 (S5-R1): die IST-Stunden von heute aus `stunden_der_tage` (an einem Kanal-Tag die Mischzeilen,
-        # PV wie Cockpit → Tag) — dieselbe Stelle wie *Prognosen → Vergleich*.
-        from backend.services.energie_profil.kanal_stunden import stunden_der_tage
-
-        ist_zeilen = await stunden_der_tage(db, anlage.id, heute, heute, felder=("pv_kw",))
-        ist_p = ist_profil(ist_zeilen, datum=heute)
+        # HA-Bauform S5 (S5-R1): die IST-Stunden von heute aus `stunden_der_tage` (an einem Kanal-Tag die Mischzeilen).
+        # N-852: über `pv_ist_heute` — PV-Module und Balkonkraftwerke ohne sonstige Erzeuger (die Prognose kennt nur
+        # sie) — dieselbe Stelle wie *Prognosen → Vergleich*.
+        ist_p = (await pv_ist_heute(db, anlage.id, heute)).profil()
         ist_roh = ist_p.tageswert_kwh or 0.0
         ist_bisher = round(ist_roh, 1)
         # N-544: bis wohin reicht diese Summe? Der hoechste Slot, der einen

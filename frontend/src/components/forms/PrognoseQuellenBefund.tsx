@@ -20,22 +20,37 @@
 import { Alert } from '../ui'
 import type { PrognoseQuellenStatus } from '../../api/aussichten'
 import { mitAnzahl, plural } from '../../lib/plural'
+import { PROGNOSE_QUELLEN_NAME } from '../../lib/constants'
 
-const LABEL: Record<string, string> = { sfml: 'Solar Forecast ML', solcast: 'Solcast' }
+/** Die Quellen, die eedc in Home Assistant sucht (Stufe C4: mit NoxCast). */
+const ERKANNTE_QUELLEN = ['sfml', 'solcast', 'noxcast']
 
 export default function PrognoseQuellenBefund({ quelle, status }: {
   quelle: string
   status: Record<string, PrognoseQuellenStatus> | null
 }) {
-  if (quelle !== 'sfml' && quelle !== 'solcast') return null
+  if (!ERKANNTE_QUELLEN.includes(quelle)) return null
   const s = status?.[quelle]
   if (!s) return null
-  const name = LABEL[quelle] ?? quelle
+  const name = PROGNOSE_QUELLEN_NAME[quelle] ?? quelle
 
   // Hat Home Assistant selbst gesagt, welche Entitäten zur Integration gehören?
   // Wenn nicht, gilt wieder die alte Namensliste — und nur dann ist „heißt deine
   // Entität anders?" überhaupt der richtige Rat.
   const ueberNamen = s.menge_quelle !== 'integration_entities'
+
+  // C5 (Lesedurchgang Punkt 2): mit Grund (nur NoxCast) SIND Sensoren da — eedc kann sie nur nicht verwenden. Dann steht
+  // der Grund im Klartext der Antwort (`grund_text`), und die Sätze zu fehlenden oder anders benannten Entitäten entfallen.
+  if (!s.gefunden && s.grund_text) {
+    return (
+      <div className="mt-2">
+        <Alert type="warning">
+          <span className="font-medium">{name} ist in Home Assistant vorhanden, eedc kann es aber nicht verwenden:</span>{' '}
+          {s.grund_text}.
+        </Alert>
+      </div>
+    )
+  }
 
   if (!s.gefunden) {
     return (

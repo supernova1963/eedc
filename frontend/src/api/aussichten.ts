@@ -5,6 +5,8 @@
  */
 
 import { api } from './client'
+import type { SensorExportItem } from './ha'
+import type { GueteTag, QuelleNichtGezaehlt } from './prognoseGuete'
 
 // =============================================================================
 // Tages-Prognose Types (Prognosen → Vergleich, `openmeteo_tage`)
@@ -271,8 +273,8 @@ export interface PrognosenVergleich {
   solcast_tage: SolcastTag[]
   solcast_tageshaelften: (Tageshaelfte | null)[]
 
-  // SFML / Tom-HA (bei verbundener HA-Instanz, wenn als Quelle gewählt) — echtes
-  // mehrtägiges Stundenprofil, KEIN Cross-Quellen-Ranking (#110 „A")
+  // SFML (bei verbundener HA-Instanz, wenn als Quelle gewählt) — echtes mehrtägiges
+  // Stundenprofil; in der Prognosegüte zählt SFML wie jede Quelle (Stufe C4, O-10)
   sfml_verfuegbar?: boolean
   sfml_heute_kwh?: number | null
   sfml_morgen_kwh?: number | null
@@ -302,6 +304,10 @@ export interface PrognosenVergleich {
   solcast_letzter_abruf: string | null
   openmeteo_modell: string | null
   aktuelle_stunde: number | null
+
+  /** Regel F-21: Quellen des Home Assistant, die an dieser Anlage nicht gezeigt werden, mit Grund — dann tragen die
+   *  Solcast-Felder oben nichts (`solcast_verfuegbar` falsch). Seit «App: Prognose-Seiten» C4 (N-869). */
+  quellen_nicht_gezaehlt?: QuelleNichtGezaehlt[]
 }
 
 /** Ergebnis der Sensor-Auto-Erkennung je Rolle — damit sichtbar wird, WAS
@@ -333,75 +339,217 @@ export interface PrognoseQuellenStatus {
   menge_quelle: 'integration_entities' | 'praefix'
   rolle_quelle: 'unique_id' | 'name' | 'muster'
   anzahl_entities: number
-}
-
-export interface GenauigkeitsEintrag {
-  datum: string
-  openmeteo_kwh: number | null
-  eedc_kwh: number | null
-  solcast_kwh: number | null
-  sfml_kwh?: number | null
-  ist_kwh: number | null
-  // Repräsentatives Tages-Wettersymbol (aus Stundenprofil aggregiert, #296 #2)
-  wetter_symbol?: string | null
-  temperatur_max_c?: number | null
-  // Tag mit großer Abweichung — markiert, nie still weggerechnet (#296 #9)
-  ist_ausreisser?: boolean
-}
-
-export interface AsymmetrieEintrag {
-  over_count: number
-  over_avg_prozent: number | null
-  under_count: number
-  under_avg_prozent: number | null
-}
-
-export interface GenauigkeitsResponse {
-  tage: GenauigkeitsEintrag[]
-  openmeteo_mae_prozent: number | null
-  openmeteo_mbe_prozent: number | null
-  openmeteo_asymmetrie: AsymmetrieEintrag | null
-  eedc_mae_prozent: number | null
-  eedc_mbe_prozent: number | null
-  eedc_asymmetrie: AsymmetrieEintrag | null
-  solcast_mae_prozent: number | null
-  solcast_mbe_prozent: number | null
-  solcast_asymmetrie: AsymmetrieEintrag | null
-  anzahl_tage: number
-  anzahl_ausreisser?: number
-  ausreisser_schwelle_prozent?: number
-  // N-782: welcher Prognosestand je Quelle in `tage` und den Kennzahlen steht
-  zeitpunkt?: GenauigkeitsZeitpunkt
-  // Päckchen CC: Quellen-Empfehlung — die Quelle mit der kleinsten MAPE zu diesem Zeitpunkt (≥ 14 Tage Werte), im Backend gewählt
-  beste_quelle?: 'eedc' | 'openmeteo' | 'solcast' | null
-  beste_quelle_mae_prozent?: number | null
-  // Päckchen CC: die in der Anlage gewählte Prognosequelle (Einstellung)
-  prognose_quelle?: string | null
-  // Päckchen CC: Wächter «Korrektur nur, wenn sie hilft» (letzte 30 Tage, Day-Ahead)
-  korrektur_status?: KorrekturStatus | null
-}
-
-/** Päckchen CC: Stand des Wächters «Korrektur nur, wenn sie hilft» — `ausgesetzt` ⇒ eedc zeigt die Rohprognose. */
-export interface KorrekturStatus {
-  ausgesetzt: boolean
-  mae_kaskade_prozent: number | null
-  mae_roh_prozent: number | null
-  tage: number
+  /** Warum eine vorhandene Integration «nicht erkannt» ist (nur NoxCast), sonst `null`. */
+  grund?: string | null
+  /** Derselbe Grund in Anwender-Sprache (`prognose_discovery.GRUND_TEXT`, derselbe Text wie im Daten-Checker) — die
+   *  Oberfläche zeigt nur ihn, nie das Kürzel `grund`. */
+  grund_text?: string | null
+  /** Ob die Quelle im Feld «PV-Prognose-Quelle» wählbar ist (Regel `prognose_router.quelle_waehlbar`, C3 K3-1). */
+  waehlbar?: boolean
 }
 
 /**
- * Zeitpunkt des Genauigkeits-Trackings (N-782): `day_ahead` = gespeicherte
- * Stundenprofile (eedc/OpenMeteo/Solcast bis 00:45, SFML beim ersten Aufruf der
- * Live-Sicht), `mittag` = Stand beim ersten Lauf ab 12:00 (Päckchen CC),
- * `abend` = nach Sonnenuntergang eingefrorene Tageswerte.
+ * Die zurückliegenden Tage des 7-Tage-Vergleichs (Auswertungen → Prognose, «Tages-/Stundenprofil») — die Tage der
+ * Güte-Route (`…/guete?tage=7&stand=vortag`, Feld `tage_liste`) mit Wettersymbol und Höchsttemperatur, dazu der Stand
+ * der Lerntage für den Status-Hinweis. Seit «App: Prognose-Seiten» Stufe C4 (O-10) statt der alten Felder der Route
+ * `/genauigkeit` (`tage[]`); `ist_kwh` ist `null` nur ohne PV-Messwert (die Tabelle zeigt «—»), gemessene 0 kWh stehen als 0.
  */
-export type GenauigkeitsZeitpunkt = 'day_ahead' | 'mittag' | 'abend'
+export interface VergleichsTag extends GueteTag {
+  wetter_symbol: string | null
+  temperatur_max_c: number | null
+}
+
+/** Tage, aus denen der Lernfaktor (Stufe «gesamt») lernt: Tage der letzten `fenster_tage` mit mehr als 0,5 kWh
+ *  Prognose und Ertrag und mit Tagesvergleich; er braucht `mindest_tage` davon. */
+export interface LerntageStand {
+  tage: number
+  mindest_tage: number
+  fenster_tage: number
+}
+
+export interface VergleichsTageAntwort {
+  tage_liste: VergleichsTag[]
+  lernfaktor_lerntage: LerntageStand | null
+}
 
 // =============================================================================
 // API Functions
 // =============================================================================
 
+// =============================================================================
+// «Heute» (Cockpit → Aussicht, Horizont «Heute») — Route K3-9 `GET /aussichten/heute/{id}`
+// =============================================================================
+// Jede Zahl kommt fertig aus der Route (der Client rechnet nichts); ein fehlendes
+// Feld ist `null` und lässt die Unterzeile bzw. den Satz entfallen.
+
+/** Die Spanne eines Tages der Quelle der Seite (K3-5): `tage` und das Band je
+ *  Stunde nur bei eedc, das Band nur für heute. */
+export interface SpanneTag {
+  quelle: string
+  unten_kwh: number
+  oben_kwh: number
+  tage?: number | null
+  stunden_unten_kwh?: (number | null)[] | null
+  stunden_oben_kwh?: (number | null)[] | null
+}
+
+/** Der Lage-Satz (K3-7): `satz` oder `null` mit `grund`. */
+export interface LageSatz {
+  quelle: string
+  satz: 'heller' | 'wie_vorhergesagt' | 'trueber' | null
+  grund: 'kein_morgen_stand' | 'ohne_pv_stunden' | 'keine_messgrenze' | 'soll_zu_klein' | null
+  ist_kwh: number | null
+  soll_kwh: number | null
+  bis_slot: number | null
+  morgen_stand_kwh: number | null
+  morgen_stand_stunde: number | null
+}
+
+export interface HeuteKopf {
+  quelle: string | null
+  quelle_hinweis: string | null
+  prognose_heute_kwh: number | null
+  erwartet_heute_kwh: number | null
+  bis_jetzt_kwh: number | null
+  /** «Bis jetzt»: leer, solange es keine Messgrenze gibt. */
+  bis_jetzt_gemessen_kwh: number | null
+  messgrenze_slot: number | null
+  rest_heute_kwh: number | null
+  nachfuehr_faktor: number | null
+  morgen_kwh: number | null
+  morgen_quelle: string | null
+  /** Wetter-Symbol von morgen (= `naechste_tage[0].wetter_symbol`); `null` ohne Symbol. */
+  morgen_wetter_symbol?: string | null
+  morgen_stand_kwh: number | null
+  morgen_stand_stunde: number | null
+  spanne_heute: SpanneTag | null
+  spanne_morgen: SpanneTag | null
+  /** «der letzten 90 Tage» (eedc) oder «von der Quelle». */
+  spanne_bezug: string | null
+  lage_satz: LageSatz | null
+}
+
+export interface HeuteSlot {
+  slot: number
+  zeit: string
+  ist_kwh: number | null
+  prognose_kwh: number | null
+  erwartung_kwh: number | null
+  morgen_kwh: number | null
+  band_unten_kwh: number | null
+  band_oben_kwh: number | null
+}
+
+export interface HeuteQuellenLinie {
+  quelle: string
+  stand_stunde: number
+  kwh: number
+  stundenprofil: (number | null)[]
+}
+
+export interface HeuteNaechsterTag {
+  datum: string
+  kwh: number | null
+  quelle: string | null
+  rueckfall: boolean
+  /** Wetter-Symbol des Tages vom Wetterdienst (Open-Meteo, über den Kanon); `null`, wenn keines bekannt ist. */
+  wetter_symbol?: string | null
+}
+
+export interface HeuteAntwort {
+  anlage_id: number
+  verfuegbar: boolean
+  grund: string | null
+  /** Die Uhr der Antwort (ISO, Ortszeit der Installation) — Linie «Jetzt». */
+  stand?: string | null
+  kopf: HeuteKopf | null
+  /** Tag der älteren Tagesart mit lieferndem sonstigem Erzeuger: Fläche «Ist» leer, kein Lage-Satz. */
+  ohne_pv_stunden: boolean
+  tagesverlauf: HeuteSlot[]
+  quellen_linien: HeuteQuellenLinie[]
+  naechste_tage: HeuteNaechsterTag[]
+  quellen_nicht_gezaehlt: { quelle: string; grund: string }[]
+  grundmenge: Record<string, string>
+}
+
+// «Heute steuern» (Horizont «Heute», Stufe C4, O-4) — Route K3-9 `GET /aussichten/heute/{id}/steuern`.
+// Jeder Wert ist ein Export-Sensor desselben Sensor-Laufs wie REST und MQTT (gerundet wie dort); der Client rechnet nichts.
+
+/** Ein Export-Sensor mit seinen Attributen (`attribute`: wie MQTT sie publiziert). */
+export interface SteuerSensor extends Omit<SensorExportItem, 'value'> {
+  /** Wie die Route ihn trägt — die Schalt-Sensoren («Überschuss verfügbar», «Speicher voll» …) als `true`/`false`. */
+  value: number | string | boolean | null
+  attribute: Record<string, unknown>
+}
+
+/** Ein Wert des Sensor-Laufs: Sensor, Verbrauchsmodell (`null` = gemessen) und ob er an Home Assistant geht. */
+export interface SteuerWert {
+  sensor: SteuerSensor
+  modell: 'A' | 'B' | null
+  an_home_assistant: boolean
+}
+
+/** Ein Geräte-Fenster: Kosten und Ersparnis aus seinen Attributen; ohne `ersparnis_attribut` (Kühlfenster) kein Betrag. */
+export interface SteuerFenster {
+  wert: SteuerWert
+  kosten_cent: number | null
+  ersparnis_cent: number | null
+  ersparnis_attribut: 'ersparnis_cent_vs_jetzt' | 'ersparnis_cent_vs_profil' | null
+}
+
+export interface SteuerGeraet {
+  investition_id: number
+  bezeichnung: string | null
+  typ: string | null
+  fenster: SteuerFenster[]
+}
+
+export interface SteuernAntwort {
+  anlage_id: number
+  /** Die Uhr des Sensor-Laufs (ISO, Ortszeit der Installation). */
+  stand: string
+  /** Der MQTT-Export ist an — sonst geht kein Wert an Home Assistant. */
+  export_aktiviert: boolean
+  speicher: SteuerWert[]
+  ueberschuss: SteuerWert[]
+  abweichung: SteuerWert[]
+  /** K3-6 (Modell A, kein Sensor): der erwartete Überschuss, wenn das Auto heute nicht lädt. */
+  ueberschuss_vor_dem_auto_kwh: number | null
+  erwarteter_ueberschuss_aus: string | null
+  /** K3-11: `null` ohne erwarteten Überschuss (keine Grundlage). */
+  nichts_zu_verschieben: boolean | null
+  nichts_zu_verschieben_schwelle_kwh: number
+  fenster: SteuerGeraet[]
+  /** Modell → Beschreibung (N-392): A = Überschuss und Fenster, B = Speicher-Simulation. */
+  modelle: Record<string, string>
+  /** Tagesleiste (12.12.2026): welche Stunde von heute ein Platz der Stundenreihen in den Attributen trägt (Plätze
+   *  1 … 24, Backward-Slot) — die Sicht legt die Plätze nicht selbst auf Uhrzeiten. */
+  tagesachse?: AchsenStunde[]
+}
+
+/** Ein Platz der Stundenreihen und seine Stunde von heute (`ab`/`bis` ISO, wie die Fenster-Attribute). */
+export interface AchsenStunde {
+  platz: number
+  ab: string
+  bis: string
+}
+
 export const aussichtenApi = {
+  /**
+   * «Heute» (K3-9): Kopf, Tagesverlauf, weitere Quellen, nächste Tage.
+   */
+  async getHeute(anlageId: number): Promise<HeuteAntwort> {
+    return api.get<HeuteAntwort>(`/aussichten/heute/${anlageId}`)
+  },
+
+  /**
+   * «Heute steuern» (K3-9): Speicher, Überschuss, Fenster je Gerät, «nichts zu verschieben». Die Route rechnet je Aufruf
+   * einen vollen Sensor-Lauf — beim Öffnen abrufen, nicht im Takt.
+   */
+  async getHeuteSteuern(anlageId: number): Promise<SteuernAntwort> {
+    return api.get<SteuernAntwort>(`/aussichten/heute/${anlageId}/steuern`)
+  },
+
   /**
    * Holt die Langfrist-PV-Prognose (Monate).
    */
@@ -431,13 +579,10 @@ export const aussichtenApi = {
   },
 
   /**
-   * Holt das Genauigkeits-Tracking (Prognose vs. IST).
+   * Die zurückliegenden Tage des 7-Tage-Vergleichs (Stand «Vortag») und die Lerntage — aus der Güte-Route.
    */
-  async getPrognosenGenauigkeit(
-    anlageId: number, tage: number = 30, ausreisserAusblenden: boolean = false,
-    zeitpunkt: GenauigkeitsZeitpunkt = 'day_ahead',
-  ): Promise<GenauigkeitsResponse> {
-    return api.get<GenauigkeitsResponse>(`/aussichten/prognosen/${anlageId}/genauigkeit?tage=${tage}&ausreisser_ausblenden=${ausreisserAusblenden}&zeitpunkt=${zeitpunkt}`)
+  async getVergleichsTage(anlageId: number): Promise<VergleichsTageAntwort> {
+    return api.get<VergleichsTageAntwort>(`/aussichten/prognosen/${anlageId}/guete?tage=7&stand=vortag`)
   },
 
   /**

@@ -5,11 +5,21 @@ Background-Scheduler für periodische Tasks.
 Verwendet APScheduler für Cron-basierte Job-Ausführung.
 """
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
 from backend.services.activity_service import log_activity
+from backend.services.scheduler_tagesjobs import (  # noqa: F401 — Re-Export (kraftstoffpreis_startup_recovery für main.py)
+    energie_profil_archiv_nachzug_job,
+    korrekturprofil_aggregation_job,
+    connector_daily_poll_job,
+    pvgis_aktualitaet_job,
+    kraftstoffpreis_job,
+    wetter_luecken_job,
+    kraftstoffpreis_startup_recovery,
+)
 
 try:
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -60,6 +70,59 @@ def publish_takt_trigger(interval_minuten: int):
         stunden_ausdruck = "0" if stunden >= 24 else f"*/{stunden}"
         return CronTrigger(hour=stunden_ausdruck, minute=0, second=5)
     return IntervalTrigger(minutes=interval_minuten)
+
+
+def zweiter_publish_faellig(takt_minuten: int, stunde: int) -> bool:
+    """Stößt der Stundenlauf (H:05) einen zweiten Publish an? (Entscheid Gernot 9./10.12.2026)
+
+    Der Publish zur vollen Stunde läuft fünf Minuten, bevor der Stundenlauf die abgelaufene Stunde schreibt; jeder Sensor
+    aus gemessenen Stunden stünde sonst bis zum nächsten Publish eine Stunde zurück. Deckungsgleich mit
+    ``publish_takt_trigger``: es gibt den zweiten Publish nur in einer Stunde, in der eedc zur vollen Stunde veröffentlicht hat.
+
+    * Takt ≤ 5 ⇒ nein (der nächste Takt-Publish kommt spätestens um H:10:05).
+    * Takt teilt 60 (6 · 10 · 12 · 15 · 20 · 30 · 60) ⇒ ja.
+    * Takt ist ein voller Stundenschritt, der den Tag teilt (120 … 1440) ⇒ ja genau in den Stunden des Rasters
+      (``stunde % (takt // 60) == 0``; bei 1440 nur Stunde 0).
+    * jeder andere Takt (etwa 25 oder 90: freier Abstand ohne Uhr) ⇒ nein.
+
+    ``takt_minuten`` ist derselbe Wert, mit dem der Job registriert wird (``max(5, mqtt_publish_interval)``).
+    """
+    if takt_minuten <= 5:
+        return False
+    if 60 % takt_minuten == 0:
+        return True
+    if takt_minuten % 60 == 0 and 1440 % takt_minuten == 0:
+        return stunde % (takt_minuten // 60) == 0
+    return False
+
+
+#: Die Aufgabe des zweiten Publish nach dem Stundenlauf (Referenz gehalten, damit sie nicht eingesammelt wird; höchstens eine).
+_ZWEITER_PUBLISH: Optional[asyncio.Task] = None
+#: Riegel: höchstens ein Lauf von ``mqtt_auto_publish_job`` zur Zeit (Takt-Lauf und zweiter Lauf) — beide schrieben sonst
+#: nebeneinander das Gedächtnis der zuletzt gesendeten Werte.
+_PUBLISH_LAEUFT = False
+
+
+def zweiter_publish_anstossen() -> Optional[asyncio.Task]:
+    """Vom Stundenlauf NACH seiner Sitzung gerufen: den Publish-Job als eigene Aufgabe anstoßen, nicht abwarten — weder
+    Dauer noch Fehler des Publish erreichen den Stundenlauf (antwortet der Broker nicht, kostet jede Nachricht bis zu
+    10 s). Ohne Zeile im Aktivitäts-Protokoll, wenn kein Sensor fehlschlägt.
+
+    Returns die Aufgabe (Proben warten darauf) oder ``None``, wenn die vorige noch läuft.
+    """
+    global _ZWEITER_PUBLISH
+    if _ZWEITER_PUBLISH is not None and not _ZWEITER_PUBLISH.done():
+        return None
+    _ZWEITER_PUBLISH = asyncio.get_running_loop().create_task(mqtt_auto_publish_job(protokoll_bei_erfolg=False))
+    _ZWEITER_PUBLISH.add_done_callback(_zweiter_publish_ende)
+    return _ZWEITER_PUBLISH
+
+
+def _zweiter_publish_ende(aufgabe: asyncio.Task) -> None:
+    """Fehler der angestoßenen Aufgabe protokollieren (der Job fängt seine eigenen; das hier fängt den Rest)."""
+    if not aufgabe.cancelled() and aufgabe.exception() is not None:
+        e = aufgabe.exception()
+        logger.warning(f"Zweiter Publish nach dem Stundenlauf fehlgeschlagen: {type(e).__name__}: {e}")
 
 
 class EEDCScheduler:
@@ -677,6 +740,20 @@ async def sensor_snapshot_job() -> None:
             offene_anstossen()
         except Exception as e:
             logger.debug(f"Korrektur-Läufe nicht angestoßen: {type(e).__name__}: {e}")
+        # Zweiter Publish (Entscheid Gernot 9./10.12.2026): hat eedc zur vollen Stunde veröffentlicht, jetzt — nach der
+        # Sitzung oben, die Stunde ist geschrieben — noch einmal; angestoßen, nicht abgewartet.
+        try:
+            from backend.core.config import settings as app_settings
+            if zweiter_publish_faellig(max(5, app_settings.mqtt_publish_interval), zeitpunkt.hour):
+                zweiter_publish_anstossen()
+        except Exception as e:
+            logger.debug(f"Zweiter Publish nach dem Stundenlauf nicht angestoßen: {type(e).__name__}: {e}")
+        # Prognose-Mitschrift («App: Prognose-Seiten» C2, F-7): nach der Sitzung oben anstoßen, nicht abwarten.
+        try:
+            from backend.services.prognose_staende import staende_anstossen
+            staende_anstossen(zeitpunkt)
+        except Exception as e:
+            logger.debug(f"Prognose-Mitschrift nicht angestoßen: {type(e).__name__}: {e}")
 
         if total_snapshots > 0:
             logger.info(
@@ -999,192 +1076,6 @@ async def kanal_konsistenz_job() -> None:
         )
 
 
-async def energie_profil_archiv_nachzug_job() -> None:
-    """Zieht den Wetter-Grenztag aus dem Archiv nach (täglich um 02:20, N-388).
-
-    Details, Messung und der Grund für den Vorflug stehen im Modul-Docstring
-    von ``services/energie_profil/archiv_nachzug.py``.
-    """
-    try:
-        from backend.services.energie_profil.archiv_nachzug import (
-            archiv_grenztag,
-            archiv_nachzug_all,
-        )
-
-        datum = archiv_grenztag()
-        results = await archiv_nachzug_all()
-        ok = sum(1 for r in results.values() if r["status"] == "ok")
-        uebersprungen = sum(
-            1 for r in results.values() if r["status"] == "uebersprungen"
-        )
-        # Zweiter Schritt (N-388, Nachtrag 05.09.): Wetterzeile der über-
-        # sprungenen Grenztage und — einmal je Anlage — der Altbestand.
-        from backend.services.energie_profil.archiv_nachzug import wetter_nachzug_all
-        wetter = await wetter_nachzug_all(results)
-        altbestand = sum(
-            (e.get("altbestand") or {}).get("tage", 0) for e in wetter.values()
-        )
-        nachgeholt = sum(
-            1 for e in wetter.values() if (e.get("grenztag") or {}).get("status") == "ok"
-        )
-        logger.info(
-            "Wetter-Archiv-Nachzug %s: %d/%d Anlagen nachgezogen, %d übersprungen"
-            " (%d davon per Wetterzeile nachgeholt), Altbestand %d Tage",
-            datum, ok, len(results), uebersprungen, nachgeholt, altbestand,
-        )
-        await log_activity(
-            kategorie="scheduler",
-            aktion="Wetter-Archiv-Nachzug",
-            erfolg=True,
-            details=(
-                f"{datum}: {ok}/{len(results)} Anlagen nachgezogen"
-                + (f", {uebersprungen} übersprungen" if uebersprungen else "")
-                + (f", {nachgeholt} per Wetterzeile nachgeholt" if nachgeholt else "")
-                + (f", Altbestand: {altbestand} Tage berichtigt" if altbestand else "")
-            ),
-        )
-    except Exception as e:
-        logger.warning(
-            "Wetter-Archiv-Nachzug fehlgeschlagen: %s: %s", type(e).__name__, e
-        )
-        await log_activity(
-            kategorie="scheduler",
-            aktion="Wetter-Archiv-Nachzug fehlgeschlagen",
-            erfolg=False,
-            details=f"{type(e).__name__}: {e}",
-        )
-
-
-async def korrekturprofil_aggregation_job() -> None:
-    """Aggregiert das Korrekturprofil pro Anlage (täglich um 02:30).
-
-    Iteriert über alle Anlagen mit Koordinaten und ruft den Aggregator auf.
-    Idempotent — bestehende Profile werden überschrieben, der Live-Cache via
-    Lookup-Service automatisch invalidiert.
-    """
-    try:
-        from sqlalchemy import select
-
-        from backend.core.database import get_session
-        from backend.models.anlage import Anlage
-        from backend.services.korrekturprofil_aggregator import (
-            aggregiere_korrekturprofil_anlage,
-        )
-
-        ok = 0
-        skipped = 0
-        async with get_session() as db:
-            anlagen_result = await db.execute(
-                select(Anlage).where(
-                    Anlage.latitude.isnot(None),
-                    Anlage.longitude.isnot(None),
-                )
-            )
-            anlagen = list(anlagen_result.scalars().all())
-            for anlage in anlagen:
-                try:
-                    res = await aggregiere_korrekturprofil_anlage(anlage, db)
-                    if res.get("status") == "ok":
-                        ok += 1
-                    else:
-                        skipped += 1
-                except Exception as ex:
-                    logger.warning(
-                        "Korrekturprofil-Aggregation Anlage %s fehlgeschlagen: %s: %s",
-                        anlage.id,
-                        type(ex).__name__,
-                        ex,
-                    )
-        logger.info(
-            "Korrekturprofil-Aggregation: %d ok, %d übersprungen", ok, skipped
-        )
-        await log_activity(
-            kategorie="scheduler",
-            aktion="Korrekturprofil-Aggregation",
-            erfolg=True,
-            details=f"{ok} ok, {skipped} übersprungen",
-        )
-    except Exception as e:
-        logger.warning(
-            "Korrekturprofil-Aggregation fehlgeschlagen: %s: %s",
-            type(e).__name__,
-            e,
-        )
-        await log_activity(
-            kategorie="scheduler",
-            aktion="Korrekturprofil-Aggregation fehlgeschlagen",
-            erfolg=False,
-            details=f"{type(e).__name__}: {e}",
-        )
-
-
-async def connector_daily_poll_job() -> None:
-    """Täglicher Connector-Poll (#300): Zählerstände aller Connector-Anlagen.
-
-    Liest einmal täglich (03:30) die kumulativen kWh-Zählerstände über den
-    gemeinsamen Fetch-Pfad (`fetch_and_store_snapshot` — gleiche Logik wie
-    der manuelle „Aktuelle Daten anfordern"-Endpoint) und speichert sie als
-    Snapshot. Läuft unabhängig vom MQTT-Inbound.
-
-    Damit füllen sich Monatsabschluss-Vorschlag und /connectors/monatswerte
-    (beide rechnen die Monats-Differenz read-seitig aus den Snapshots) auch
-    ohne MQTT-Setup. Koexistenz mit der Connector-MQTT-Bridge ist harmlos:
-    die Bridge publisht nur auf MQTT-Topics und schreibt keine
-    meter_snapshots; zusätzliche Snapshots ändern die Monats-Differenz nicht
-    (sie nutzt die Randwerte des Monats).
-    """
-    try:
-        from sqlalchemy import select
-        from backend.core.database import get_session
-        from backend.models.anlage import Anlage
-        from backend.services.connectors.fetch_service import (
-            fetch_and_store_snapshot,
-            hat_geraete_connector,
-        )
-
-        ok = 0
-        fehler = 0
-        fehler_beispiele: list[str] = []
-
-        async with get_session() as db:
-            result = await db.execute(select(Anlage))
-            anlagen = result.scalars().all()
-
-            for anlage in anlagen:
-                if not hat_geraete_connector(anlage.connector_config):
-                    continue
-                try:
-                    await fetch_and_store_snapshot(anlage)
-                    ok += 1
-                except Exception as e:
-                    # Lesefehler ist im Service bereits als Activity geloggt —
-                    # hier nur zählen, damit eine Anlage die Schleife nicht abbricht.
-                    fehler += 1
-                    if len(fehler_beispiele) < 3:
-                        fehler_beispiele.append(
-                            f"Anlage {anlage.id}: {type(e).__name__}: {e}"
-                        )
-
-        if ok or fehler:
-            fehl = f", {fehler} fehlgeschlagen" if fehler else ""
-            grund = f" — z. B. {'; '.join(fehler_beispiele)}" if fehler_beispiele else ""
-            logger.info(f"Connector-Tagesabruf: {ok} Anlagen ok{fehl}{grund}")
-            await log_activity(
-                kategorie="scheduler",
-                aktion="Connector-Tagesabruf",
-                erfolg=fehler == 0,
-                details=f"{ok} Anlagen ok{fehl}{grund}",
-            )
-    except Exception as e:
-        logger.warning(f"Connector-Tagesabruf fehlgeschlagen: {type(e).__name__}: {e}")
-        await log_activity(
-            kategorie="scheduler",
-            aktion="Connector-Tagesabruf fehlgeschlagen",
-            erfolg=False,
-            details=f"{type(e).__name__}: {e}",
-        )
-
-
 async def prognose_prefetch_job() -> None:
     """Prefetcht Solar- und Wetterprognosen für alle Anlagen (alle 45 Min)."""
     try:
@@ -1208,9 +1099,31 @@ async def api_cache_cleanup_job() -> None:
             )
     except Exception as e:
         logger.warning(f"API-Cache Cleanup fehlgeschlagen: {type(e).__name__}: {e}")
+    # Prognose-Mitschrift (C2, F-11): Stände älter als 400 Tage — derselbe Job, eigener Fehler-Fang, kein Protokoll-Eintrag.
+    try:
+        from backend.services.prognose_staende import aufraeumen_lauf
+        await aufraeumen_lauf()
+    except Exception as e:
+        logger.warning(f"Prognose-Mitschrift aufräumen fehlgeschlagen: {type(e).__name__}: {e}")
 
 
-async def mqtt_auto_publish_job() -> None:
+async def mqtt_auto_publish_job(protokoll_bei_erfolg: bool = True) -> None:
+    """Riegel um den Publish-Lauf: läuft schon ein Lauf (Takt-Lauf oder zweiter Lauf nach dem Stundenlauf), entfällt
+    dieser. ``protokoll_bei_erfolg=False`` (der zweite Lauf, Entscheid Gernot 10.12.2026): keine Zeile «MQTT
+    Auto-Publish» im Aktivitäts-Protokoll, wenn kein Sensor fehlschlug; sonst die Zeile wie beim Takt-Lauf.
+    Der Zeitplaner ruft den Job ohne Argument."""
+    global _PUBLISH_LAEUFT
+    if _PUBLISH_LAEUFT:
+        logger.debug("MQTT Auto-Publish entfällt: ein Lauf ist noch nicht fertig")
+        return
+    _PUBLISH_LAEUFT = True
+    try:
+        await _mqtt_auto_publish_lauf(protokoll_bei_erfolg)
+    finally:
+        _PUBLISH_LAEUFT = False
+
+
+async def _mqtt_auto_publish_lauf(protokoll_bei_erfolg: bool) -> None:
     """
     Publiziert EEDC-KPIs für alle Anlagen via MQTT nach Home Assistant.
 
@@ -1261,12 +1174,13 @@ async def mqtt_auto_publish_job() -> None:
         # Fehlergründe mitloggen — sonst ist „X fehlgeschlagen" wieder nichtssagend (#655).
         grund = f" — z. B. {'; '.join(fehler_beispiele)}" if fehler_beispiele else ""
         logger.info(f"MQTT Auto-Publish: {published_total} Sensoren für {anlagen_count} Anlagen{fehl}{grund}")
-        await log_activity(
-            kategorie="ha_export",
-            aktion="MQTT Auto-Publish",
-            erfolg=failed_total == 0,
-            details=f"{published_total} Sensoren für {anlagen_count} Anlagen{fehl}{grund}",
-        )
+        if protokoll_bei_erfolg or failed_total:
+            await log_activity(
+                kategorie="ha_export",
+                aktion="MQTT Auto-Publish",
+                erfolg=failed_total == 0,
+                details=f"{published_total} Sensoren für {anlagen_count} Anlagen{fehl}{grund}",
+            )
     except Exception as e:
         logger.error(f"MQTT Auto-Publish fehlgeschlagen: {type(e).__name__}: {e}")
         await log_activity(
@@ -1287,205 +1201,6 @@ def get_scheduler() -> EEDCScheduler:
     if _scheduler is None:
         _scheduler = EEDCScheduler()
     return _scheduler
-
-
-async def pvgis_aktualitaet_job() -> None:
-    """Zieht die Solarprognose nach, wenn sie nicht mehr zur Anlage passt (#363).
-
-    Ausgelöst wird ausschließlich durch eine ABWEICHUNG (Nennleistung,
-    Ausrichtung, Neigung, Standort, Horizontprofil, Strahlungsdatensatz) —
-    bewusst nicht durch das Alter der Prognose: PVGIS rechnet auf einem festen
-    Klimamittel, ein turnusmäßiger Abruf liefert dieselbe Zahl. Die Regel steht
-    als SoT in `services/pvgis_aktualitaet.py`, dort auch die Messung.
-
-    Die eingestellten Systemverluste werden übernommen, nicht auf den Default
-    zurückgesetzt. Die alte Prognose bleibt als inaktive Zeile in der Historie
-    und ist über die Einstellungs-Seite wieder aktivierbar — ein Neuabruf
-    verwirft nichts.
-
-    Läuft täglich statt beim Start: ein blockierender HTTP-Aufruf im Startpfad
-    hat das Add-on schon einmal in eine Neustart-Schleife gebracht (v3.45.7).
-    """
-    try:
-        from backend.api.routes.pvgis import speichere_pvgis_prognose
-        from backend.core.database import get_session
-        from backend.models.anlage import Anlage
-        from backend.services.pvgis_aktualitaet import pruefe_prognose
-        from sqlalchemy import select
-
-        async with get_session() as db:
-            anlagen = (await db.execute(select(Anlage))).scalars().all()
-
-            for anlage in anlagen:
-                try:
-                    abweichung = await pruefe_prognose(db, anlage.id)
-                    if abweichung is None:
-                        continue
-
-                    await speichere_pvgis_prognose(
-                        anlage_id=anlage.id,
-                        system_losses=abweichung.system_losses,
-                        db=db,
-                    )
-                    await db.commit()
-
-                    # Eine automatisch geänderte SOLL-Zahl muss nachvollziehbar
-                    # bleiben — der Grund steht im Aktivitätsprotokoll, nicht nur
-                    # im Log (#363).
-                    await log_activity(
-                        kategorie="scheduler",
-                        aktion="Solarprognose aktualisiert",
-                        erfolg=True,
-                        details=f"Anlage {anlage.id}: {abweichung.text}",
-                        db=db,
-                    )
-                    logger.info(
-                        "PVGIS-Aktualität: Anlage %d neu abgerufen (%s)",
-                        anlage.id, abweichung.text,
-                    )
-                except Exception as e:
-                    # Ein nicht erreichbares PVGIS darf den Lauf nicht abbrechen:
-                    # die bestehende Prognose bleibt gültig, der nächste Tag
-                    # versucht es erneut.
-                    logger.warning(
-                        "PVGIS-Aktualität Anlage %d: %s: %s",
-                        anlage.id, type(e).__name__, e,
-                    )
-    except Exception as e:
-        logger.warning("PVGIS-Aktualitäts-Job fehlgeschlagen: %s: %s", type(e).__name__, e)
-
-
-async def kraftstoffpreis_job() -> None:
-    """
-    Aktualisiert Kraftstoffpreise für alle Anlagen aus EU Oil Bulletin.
-
-    Wöchentlich: Lädt aktuelle XLSX, befüllt fehlende Tage in TagesZusammenfassung
-    und fehlende Monate in Monatsdaten (Monatsdurchschnitt).
-    """
-    try:
-        from backend.core.database import get_session
-        from backend.models.anlage import Anlage
-        from backend.services.kraftstoff_preis_service import (
-            backfill_kraftstoffpreise,
-            backfill_monatsdaten_kraftstoffpreise,
-        )
-        from sqlalchemy import select
-
-        async with get_session() as db:
-            result = await db.execute(select(Anlage))
-            anlagen = result.scalars().all()
-
-            gesamt_tage = 0
-            gesamt_monate = 0
-            for anlage in anlagen:
-                land = anlage.standort_land or "DE"
-                try:
-                    info_t = await backfill_kraftstoffpreise(anlage.id, land, db)
-                    gesamt_tage += info_t.get("aktualisiert", 0)
-                    info_m = await backfill_monatsdaten_kraftstoffpreise(anlage.id, land, db)
-                    gesamt_monate += info_m.get("aktualisiert", 0)
-                except Exception as e:
-                    logger.warning("Kraftstoffpreis-Backfill Anlage %d: %s", anlage.id, e)
-
-            if gesamt_tage > 0 or gesamt_monate > 0:
-                await log_activity(
-                    kategorie="scheduler",
-                    aktion="Kraftstoffpreis-Update",
-                    erfolg=True,
-                    details=f"{gesamt_tage} Tage + {gesamt_monate} Monate für {len(anlagen)} Anlagen",
-                    db=db,
-                )
-                logger.info("Kraftstoffpreis-Job: %d Tage, %d Monate aktualisiert",
-                            gesamt_tage, gesamt_monate)
-    except Exception as e:
-        logger.warning("Kraftstoffpreis-Job fehlgeschlagen: %s: %s", type(e).__name__, e)
-
-
-async def wetter_luecken_job() -> None:
-    """Füllt fehlende Monats-Wetterwerte aller Anlagen — nur Lücken.
-
-    Gernots Freigabe-Bedingung für das Paket „Die Wetterreihe geradeziehen":
-    *„nur wenn sichergestellt ist, dass zukünftig kein Monat ohne diese Daten
-    entstehen kann."* Ohne ihn stünde ein Monat, dessen Vormonats-Vorbelegung
-    weggefallen ist, ohne Klick leer da.
-
-    ⛔ **Er überschreibt nichts.** Das Umlegen einer ganzen Reihe bleibt die
-    angeordnete Aktion in der Reparatur-Werkbank (``WETTER_BACKFILL``).
-
-    ⛔ **Er schreibt nie ein langjähriges Mittel.** Liefert kein messendes
-    Archiv, bleibt die Lücke und der Daten-Checker nennt sie — ein
-    PVGIS-TMY-Wert machte ein schwaches Jahr unsichtbar.
-    """
-    try:
-        from backend.core.database import get_session
-        from backend.models.anlage import Anlage
-        from backend.services.wetter.luecken import schliesse_wetter_luecken
-        from sqlalchemy import select
-
-        async with get_session() as db:
-            anlagen = (await db.execute(select(Anlage))).scalars().all()
-
-            gefuellt = 0
-            monate = 0
-            offen = 0
-            for anlage in anlagen:
-                try:
-                    r = await schliesse_wetter_luecken(db, anlage)
-                    # N14: je Anlage committen — sonst hielte die Sitzung die
-                    # Schreibsperre über die Abrufe der nächsten Anlage.
-                    await db.commit()
-                    gefuellt += r.felder_gefuellt
-                    monate += r.monate_gefuellt
-                    offen += len(r.ohne_messende_quelle)
-                except Exception as e:
-                    logger.warning(
-                        "Wetter-Lückenschluss Anlage %d: %s: %s",
-                        anlage.id, type(e).__name__, e,
-                    )
-            if gefuellt or monate:
-                await db.commit()
-                await log_activity(
-                    kategorie="scheduler",
-                    aktion="Wetterwerte-Lückenschluss",
-                    erfolg=True,
-                    details=(
-                        f"{monate} Monat(e), {gefuellt} Feld(er) für "
-                        f"{len(anlagen)} Anlagen"
-                        + (f"; {offen} Monat(e) ohne messende Quelle" if offen else "")
-                    ),
-                    db=db,
-                )
-                logger.info(
-                    "Wetter-Lückenschluss: %d Monate, %d Felder gefüllt", monate, gefuellt
-                )
-    except Exception as e:
-        logger.warning("Wetter-Lückenschluss fehlgeschlagen: %s: %s", type(e).__name__, e)
-
-
-async def kraftstoffpreis_startup_recovery() -> None:
-    """Holt beim Start einen verpassten Kraftstoffpreis-Lauf nach.
-
-    **Warum es das braucht (Discussion #394, gruaGit, 2026-08-23):** Der
-    Cron-Trigger hat keine Misfire-Recovery. Läuft die Box um 06:00 nicht —
-    Update, Neustart, abgeschaltete Nacht —, fällt der Lauf ersatzlos aus, und
-    eine Monatszeile ohne Marktpreis bleibt bis zum nächsten Morgen leer. Beim
-    Wochen-Takt davor war das eine Woche. Derselbe Grund wie bei
-    ``sensor_snapshot_startup_recovery``, nur eine Zeitebene höher.
-
-    **Bewusst NICHT im ``start_scheduler()``-Zweig aufgerufen** (main.py): ohne
-    APScheduler gibt es überhaupt keinen Cron, dann ist der Startlauf der
-    einzige Weg. Dieselbe Begründung wie beim Community-Nachsenden.
-
-    Kostet ohne offene Zeilen keinen einzigen Request — beide Backfills zählen
-    erst und laden dann.
-    """
-    import asyncio
-
-    try:
-        await asyncio.sleep(90)  # dem Start nicht in die Quere kommen
-        await kraftstoffpreis_job()
-    except Exception as e:
-        logger.debug("Kraftstoffpreis-Startlauf fehlgeschlagen: %s: %s", type(e).__name__, e)
 
 
 def start_scheduler() -> bool:

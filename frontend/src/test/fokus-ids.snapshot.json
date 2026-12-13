@@ -20,12 +20,17 @@
     "uebersicht"
   ],
   "src/v4/AuswertungenPrognoseV4.tsx": [
+    "fehlerkalender",
     "genauigkeit",
+    "guete-lagen",
     "mehrjahr",
     "profil",
     "pvgis",
     "pvstrings",
-    "sonnenangebot"
+    "quellen-vergleich",
+    "sonnenangebot",
+    "sonnenbahn",
+    "staende"
   ],
   "src/v4/AuswertungenRoiV4.tsx": [
     "amortisation",
@@ -41,6 +46,10 @@
     "degradation",
     "details",
     "finanzen",
+    "heute-kopf",
+    "heute-steuern",
+    "heute-tage",
+    "heute-verlauf",
     "kpi",
     "monatswerte",
     "saison",

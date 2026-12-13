@@ -107,3 +107,28 @@ describe('AnlageForm — Koordinaten aus der Adresse', () => {
     expect(feld(container, 'latitude').value).toBe('50.93')
   })
 })
+
+// Stufe C4 («App: Prognose-Seiten», O-10): eine gespeicherte Wahl «noxcast» steht im Feld als eigene Option — vorher
+// kannte das Feld nur eedc, Solcast und SFML, und der Erklärtext darunter war der von SFML.
+describe('AnlageForm — gespeicherte Prognosequelle NoxCast', () => {
+  it('zeigt NoxCast als gewählte Quelle, auch ohne Home Assistant, mit dem eigenen Erklärtext', () => {
+    const { container } = render(
+      <AnlageForm anlage={{ ...anlage('2023-06-01'), prognose_quelle: 'noxcast' } as Anlage} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Steuerungen/ }))   // der Abschnitt ist eingeklappt
+    const feld = container.querySelector('select[name="prognose_quelle"]') as HTMLSelectElement
+    expect(feld.value).toBe('noxcast')
+    expect(feld.selectedOptions[0].textContent).toBe('NoxCast (pur) — nur mit verbundenem Home Assistant')
+    expect(container.textContent).toContain('NoxCast-Prognose direkt aus der Integration in Home Assistant')
+    expect(container.textContent).not.toContain('Solar Forecast ML direkt aus der HA-Integration')
+    // Gernot 12.12.2026: ohne Verbindung steht SFML nicht in der Liste, der Satz unter dem Feld sagt es; die gespeicherte
+    // Wahl bleibt auch nach einem Wechsel als Option stehen.
+    const werte = () => Array.from(feld.options).map(o => o.value)
+    expect(werte()).toEqual(['eedc', 'solcast', 'noxcast'])
+    expect(screen.getByTestId('prognose-quelle-fehlt')).toHaveTextContent(
+      'SFML erscheint hier, sobald eedc mit Home Assistant verbunden ist und die Integration erkennt.')
+    fireEvent.change(feld, { target: { name: 'prognose_quelle', value: 'eedc' } })
+    expect(feld.value).toBe('eedc')
+    expect(werte()).toEqual(['eedc', 'solcast', 'noxcast'])
+  })
+})

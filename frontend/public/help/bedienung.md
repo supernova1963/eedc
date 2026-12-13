@@ -319,6 +319,8 @@ auf einer durchgehenden Zeitachse:
 
 **Wetter-Widget** — aktuelle Außentemperatur, Wolkenbedeckung und Stunden-Prognose als kleine Kachel.
 
+**Solar-Aussicht** (Karte in „Auf einen Blick") — die PV-Prognose für **Heute**, **Morgen** und **Übermorgen** und darunter die Verbrauchsprognose, alle Zahlen aus der Prognosequelle der Anlage; ist es nicht die eedc-Prognose, steht sie im Titel („Solar-Aussicht (NoxCast)"). Die Zeile **„Heute ⓘ"** zeigt nur die große Zahl — worauf der Tag nach dem bisher Gemessenen hinausläuft — mit Vormittag/Nachmittag und darunter gedämpft das Lage-Wort („Wie vorhergesagt", „Heller als vorhergesagt", „Trüber als vorhergesagt"). Alles Weitere steht im Tooltip am **ⓘ**: die Tagesprognose der Quelle ohne das bisher Gemessene (bei eedc folgt sie dem jeweils letzten Wetterbericht), was noch verbleibt (mit der Abweichung gegen die Prognose), die Spanne, um wie viel eedc den Rest nach dem bisherigen Tag angehoben oder gesenkt hat, und der ganze Lage-Satz — jede Zeile mit ihrer Erklärung. Am Telefon öffnet ein Antippen den Tooltip, ein zweites Antippen oder ein Antippen daneben schließt ihn. Was die Zahlen bedeuten: [Prognosen §3](HANDBUCH_PROGNOSEN.md#horizont-heute--der-laufende-tag) und [§5.3](HANDBUCH_PROGNOSEN.md#rest-heute--nachgeführt-aus-dem-gemessenen-vormittag).
+
 **Demo-Modus** — ohne zugeordnete Datenquellen zeigt Live simulierte Werte, damit du die Darstellung vorab testen kannst. Der Börsenpreis-Block bleibt davon unberührt: Er zeigt auch dort die echte Marktkurve.
 
 > **Woher kommen die Live-Daten?** Aus deinen zugeordneten **Datenquellen** — Home-Assistant-Sensoren, MQTT-Topics oder Geräte-Connectoren. Die Zuordnung pflegst du unter **Einstellungen → Datenquellen** (siehe [Teil III](HANDBUCH_EINSTELLUNGEN.md)).
@@ -341,7 +343,12 @@ Die **Tag**-Sicht bringt den feingranularen Stunden-Tag ins Cockpit: ein ausgew�
 - **Stundenwerte-Tabelle** mit den Spalten **Gesamtverbrauch** (= PV + Netzbezug + Batterie-Entladung − Einspeisung − Batterie-Ladung, je Stunde nicht unter 0) und **Restverbrauch**
   (= Gesamtverbrauch − Wärmepumpe − Wallbox − sonstige erfasste Verbraucher); die Formel steht im Tooltip des Spaltenkopfs
 - **Tagesbilanz** als Kennzahl-Strip (Summen des Tages) — die Kachel **„Ø-Preis Netz“** zeigt den Netzbezugspreis des
-  Tages; fehlen die Tagesdetails (Ladefehler), steht dort „—“ statt eines aus gerundeten Anzeigewerten zurückgerechneten Preises
+  Tages; fehlen die Tagesdetails (Ladefehler), steht dort „—“ statt eines aus gerundeten Anzeigewerten zurückgerechneten Preises.
+  Unter **„PV-Erzeugung"** stehen das SOLL des Tages mit seiner Erreichung in % und der spezifische Ertrag (kWh/kWp). Beide
+  zählen nur deine PV-Module und Balkonkraftwerke: hat an dem Tag ein Gerät „Sonstiges" mit Erzeugungszähler geliefert
+  (etwa ein BHKW), zählt „PV-Erzeugung" es mit (die Bilanz zählt alle Erzeuger), die SOLL-Erreichung und der spezifische
+  Ertrag nicht — sie liegen dann unter „PV-Erzeugung ÷ SOLL" bzw. „PV-Erzeugung ÷ kWp". Dasselbe gilt für die Spalte
+  „Spez. Ertrag" der Tageswerte in *Auswertungen → Tabelle*
 - Detail-Sektionen je nach vorhandenen Komponenten
 - Der Block **E-Mobilität** zeigt die Ladung des Tages, sobald sie gemessen ist: aus dem Ladezähler der Wallbox, sonst aus
   ihrem Leistungsverlauf — gezählt werden deine privaten Geräte wie im Monat (die Karten „Heute" im E-Mobilitäts-Hub zeigen
@@ -450,6 +457,8 @@ Die **Tag**-Sicht bringt den feingranularen Stunden-Tag ins Cockpit: ein ausgew�
 > dem Netz geladen hat —, und den Link **„Im Daten-Checker nachlesen"**. Lassen sich die drei Werte nicht bestimmen, steht „—" mit dem Grund. Die Mengen des Tages (Erzeugung,
 > Einspeisung, Netzbezug, Verbrauch, Speicher) stimmen in beiden Fällen. Was die Rechnung voraussetzt und welche Vorbehalte
 > sie hat: [Daten-Checker, „Stunden ohne Stundenwerte"](HANDBUCH_DATEN_CHECKER.md#erfassung_stillstand).
+>
+> **Grenze bei einem BHKW oder Windrad:** Liefert ein Gerät „Sonstiges“ mit Erzeugungszähler (etwa ein BHKW) während des Stillstands weiter, erkennt eedc den Stillstand in *Cockpit → Tag*, in den Tageswerten und im Monat nicht — die nachgetragene Menge der übrigen Zähler steht dann ohne Hinweis in einer Stunde, und Überschuss, Defizit und Direktverbrauch werden für diese Stunden nicht aus den Zählerständen gerechnet. Die nachgeführte PV-Prognose und das Korrekturprofil erkennen den Stillstand auch in dieser Lage.
 
 Die Datenbasis sind kumulative Zähler-Snapshots (stündlich); die gespeicherten Stundenwerte folgen der Backward-Slot-Konvention (Slot N = Energie aus dem Intervall [N−1, N)), die Stunden eines Tages aus den gespeicherten Stundenwerten aus Home Assistant tragen ihren Beginn — beide sind als Bereich beschriftet. Fehlen Snapshots (z. B. durch eine HA-Statistik-Latenz oder einen Add-on-Neustart), weist eedc darauf hin und bietet eine Nachberechnung an — die Pflege dazu liegt unter [Einstellungen → Daten → Energieprofil-Pflege](HANDBUCH_EINSTELLUNGEN.md). An einem Tag aus den gespeicherten Stundenwerten aus Home Assistant ändert eine Nachberechnung die gespeicherten Stundenwerte, nicht die Zahlen aus den gespeicherten Stundenwerten; eine falsche Zahl dort korrigierst du in Home Assistant ([Energieprofil §4](HANDBUCH_ENERGIEPROFIL.md#4-reparatur--pflege)).
 
@@ -778,7 +787,16 @@ Wie bei jedem Block lässt sich der Verlauf über ⤢ auf **Vollbild** stellen u
 
 ### 2.5 Aussicht
 
-Die **Aussicht** bündelt alle vorwärtsgerichteten Analysen auf einer Seite. Über einen **Horizont-Selektor** wählst du, wie weit du blickst — von den nächsten Tagen bis zur langfristigen Jahresprognose.
+Die **Aussicht** bündelt alle vorwärtsgerichteten Analysen auf einer Seite. Über einen **Horizont-Selektor** wählst du, wie weit du blickst — **Heute**, **Kurzfristig** oder **Langfristig**. Die Seite öffnet mit **Heute**.
+
+**Heute:** der laufende Tag mit der Prognosequelle der Anlage, in vier Blöcken:
+
+- **Heute** — die Kacheln „Erwartet heute", „Bis jetzt", „Rest heute" und „Morgen", darunter der Stand „am Morgen", der Lage-Satz („Heller als vorhergesagt", „Wie vorhergesagt", „Trüber als vorhergesagt") und, wo es sie gibt, die Spanne.
+- **Tagesverlauf** — Ist, Erwartung und Prognose am Morgen je Stunde; weitere Quellen blendest du mit einem Klick auf ihren Namen in der Legende ein.
+- **Nächste Tage** — je Tag der Wert der Prognosequelle dieser Anlage; eine Spanne gibt es nur für morgen. Das Symbol der Kachel ist das Wetter des Tages aus der Vorhersage von Open-Meteo, auch wenn die kWh-Zahl von einer anderen Quelle stammt; ohne Wetter steht ein Kalender-Bild.
+- **Heute steuern** — Überschuss, Speicher und günstige Zeiten: die Werte der Export-Sensoren in vier Kacheln („Überschuss bis jetzt", „Überschuss erwartet heute", „Letzte Stunde", „Günstigste 2 Stunden") und eine Tagesleiste von 0 bis 24 Uhr mit Überschuss, Kosten je kWh, Speicher und den Fenstern je Gerät; das „i" hinter einem Namen (eines je Kachel und je Zeile) nennt Herkunft, Sensor, ob der Wert an Home Assistant geht, und wie er gerechnet ist.
+
+Was die Zahlen bedeuten und wo ihre Grenzen liegen, steht im [Handbuch Prognosen §3](HANDBUCH_PROGNOSEN.md#horizont-heute--der-laufende-tag) und [§9](HANDBUCH_PROGNOSEN.md#9-grenzen--was-eedc-nicht-vorhersagt-oder-nicht-misst).
 
 **Kurzfristig (nächste 7–14 Tage):**
 
@@ -786,12 +804,12 @@ Die **Aussicht** bündelt alle vorwärtsgerichteten Analysen auf einer Seite. Ü
 - Tägliche Erzeugungsschätzung auf Basis der Globalstrahlung, kalibriert mit dem **eedc-Lernfaktor**, sobald genug IST-Daten vorliegen
 - Wettersymbole und ein Datenquelle-Kürzel je Tag (MS = MeteoSwiss ICON-CH2, D2 = ICON-D2, EU = ICON-EU, EC = ECMWF IFS, BM = best_match)
 - Die Tagesbalken tragen den **erwarteten kWh-Ertrag direkt am Balken** (Balkenlänge = PV-Ertrag), sodass sich die Tage ohne Achsenablesen vergleichen lassen
-- **Solar Forecast ML (SFML) erscheint hier nicht** — diese Sicht blickt 7–14 Tage voraus, SFML liefert drei. SFML wirkt im Live-Cockpit (Block *Solar-Aussicht*) und unter *Auswertungen → Prognose*
+- SFML und NoxCast erscheinen hier nicht — diese Sicht blickt 7–14 Tage voraus, beide liefern drei Tage. Die Prognosequelle der Anlage steht im Horizont **Heute** und im Live-Cockpit (Karte *Solar-Aussicht*)
 - Das Wettermodell lässt sich pro Anlage fest wählen (Einstellungen → Stammdaten → Anlage → Wettermodell); ohne Auswahl entscheidet eedc automatisch.
 
 **Stundenwerte mit IST:** Steht der Tages-Picker auf **heute**, zeigt die Stundentabelle neben der Prognose eine Spalte **PV IST** mit den bereits gemessenen Stunden; die Summenzeile addiert nur das Gemessene, künftige Stunden bleiben leer. Für andere Tage entfällt die Spalte — dort gibt es kein IST.
 
-**Prognose-Vergleich / Genauigkeit:** Die tiefergehende Bewertung mehrerer Prognosequellen (OpenMeteo, eedc kalibriert, Solcast, IST) mit MAPE/Bias und Stundenprofilen findest du in [Auswertungen → Prognose](#43-prognose-genauigkeit-gegen-ist).
+**Prognose-Vergleich / Prognosegüte:** Wie gut die Prognosequellen (OpenMeteo, eedc kalibriert, Solcast, SFML, NoxCast) gegen das IST getroffen haben, mit Prognosegüte, Fehlerkalender und Stundenprofilen, findest du in [Auswertungen → Prognose](#43-prognose-genauigkeit-gegen-ist).
 
 **Langfristig:**
 
@@ -1446,20 +1464,32 @@ Tabelle je Komponente: **Investition** (Kaufpreis + Installation, bei WP/E-Auto 
 
 ### 4.3 Prognose (Genauigkeit gegen IST)
 
-Die Vergleichs- und Bewertungsfläche für mehrere PV-Prognosequellen — vier Quellen nebeneinander:
+Die Vergleichs- und Bewertungsfläche für die PV-Prognosequellen — fünf Quellen, gemessen am IST:
 
 | Quelle | Bedeutung |
 |--------|-----------|
 | **OpenMeteo (OM)** | wetterbasierte Standardprognose |
 | **eedc (kalibriert)** | OM × aktueller Lernfaktor — anlagenspezifisch korrigiert |
-| **Solcast** | optionale dritte Quelle (Solcast-API-Key oder HA-Integration „BJReplay") |
+| **Solcast** | optionale Quelle (Solcast-API-Key oder HA-Integration „BJReplay") |
+| **SFML** | Solar Forecast ML, Integration in Home Assistant (optional) |
+| **NoxCast** | NoxCast, Integration in Home Assistant (optional) |
 | **IST** | tatsächlich gemessener Ertrag (sobald verfügbar) |
 
-- **Kennzahl-Matrix Heute / Morgen / Übermorgen** mit VM/NM-Split am astronomischen Solar Noon (proportional)
-- **Stundenprofil-Diagramm** (IST grün, eedc orange, Solcast blau, OpenMeteo gelb)
-- **24-Stunden- und 7-Tage-Vergleich** tabellarisch, mit Wettersymbolen und farbkodierten Δ-Spalten (grün < 15 %, gelb 15–30 %, rot > 30 %)
-- **Genauigkeits-Tracking:** **MAPE** (Streuung, in % vom IST) und **Bias (MPE)** (systematischer Versatz in % vom IST, neutral gefärbt — Vorzeichen ist Information, keine Wertung). Ein **diagnostischer Modus** trennt Über- und Unterschätzung, sodass Asymmetrien sichtbar werden. Der Umschalter **„Zeitpunkt: Day-Ahead | Mittag | Abend"** legt fest, welcher Stand je Quelle verglichen wird (Standard Day-Ahead; Mittag = der Stand um 12 Uhr); die eedc-Spalte ist die Prognose, die eedc an dem Tag angezeigt hat. Unter den Kennzahlen sagt ein Satz, welche Quelle an deiner Anlage zu diesem Zeitpunkt am besten trifft (ab 14 Tagen); eine Kopfzeile erscheint nur, wenn eedc seine Korrektur ausgesetzt hat, weil sie zuletzt schlechter war als die rohe Wetterprognose — Details im [Handbuch Prognosen §6](HANDBUCH_PROGNOSEN.md#6-genauigkeits-tracking-mape--bias).
-- **Lernfaktor-Status:** Ist der eedc-Lernfaktor noch nicht aktiv, zeigt ein Banner, wie viele der nötigen Tage gesammelt sind. Sobald genug Daten vorliegen, wechselt der Lernfaktor in eine **saisonale Kaskade** (Monatsfaktor ≥ 15 Tage → Quartalsfaktor ≥ 15 Tage → 30-Tage-Fenster).
+Unter den Blöcken der Langfrist-Sicht (Jahres-SOLL/IST gegen PVGIS, SOLL/IST pro PV-String, Mehrjahres-Performance, Sonnenangebot) folgen:
+
+- **Prognosegüte:** wie weit die Prognosen neben dem gemessenen Ertrag lagen — **Tagesfehler** (kWh), **Schieflage** (kWh, plus = zu hoch), **Fehler ÷ Ertrag** (%) und **Treffer** (Anteil der Tage, an denen die Prognose höchstens 25 % des gemessenen Ertrags, mindestens 1 kWh, danebenlag). Zeilen: eedc, Wetterdienst ohne Korrektur (Open-Meteo), „wie gestern" und Monatsmittel (PVGIS). Oben wählst du **Zeitraum** (14, 30, 90 Tage) und **Stand** (Vortag, Morgen, Mittag, Abend); beide gelten auch für Quellen-Vergleich, Fehlerkalender und „Nach Wetterlage und Monat". Gezählt wird über die gemeinsamen Tage dieser Tabelle; unter 20 Tagen steht „noch nicht belastbar". Darunter **Tage des Zeitraums**, **Nutzen der Korrektur** (je Monat; ist die Korrektur ausgesetzt, steht es dort), **Lernfaktor O1+O2** und **Wetter-Stratifizierung**.
+- **Sonnenbahn und Korrekturprofil:** wo die Sonne über der Anlage steht, das Horizontprofil, die Felder des Korrekturprofils und der Faktor, mit dem eedc jede Stunde von heute rechnet — ein eigener Block nach der Prognosegüte, mit eigenem Schalter „Diagramm | Tabelle" und eigenem Vollbild; erklärt im [Handbuch Prognosen §5.3](HANDBUCH_PROGNOSEN.md#sonnenbahn-und-korrekturprofil--das-diagramm). Hattest du die Karte geparkt, bleibt der Block verborgen, bis du sie vom Parkplatz holst.
+- **Quellen-Vergleich:** dieselben Kennzahlen für jede gezählte Quelle, in fester Reihenfolge, nicht nach Rang — über die eigenen gemeinsamen Tage dieser Tabelle. Nur, wenn Solcast, SFML oder NoxCast Werte haben oder gewählt sind.
+- **Fehlerkalender:** je Tag eine Kachel — zu hoch, zu niedrig oder Treffer.
+- **Nach Wetterlage und Monat:** die Kennzahlen je Wetterlage (klar, diffus, wechselhaft, ohne Wetterdaten) und je Monat.
+- **Stände eines Tages:** was jede Quelle zu jeder Stunde für den ganzen Tag erwartet hat, und was gemessen wurde — im Diagramm eine Linie je Quelle, der gemessene Ertrag waagerecht mit dem Treffer-Bereich als Band.
+
+Prognosegüte, Quellen-Vergleich und Stände eines Tages zeigen zuerst ein **Diagramm** (bei den Kennzahlen je Kennzahl ein Feld mit Balken; die Schieflage nach links „zu wenig erwartet", nach rechts „zu viel erwartet"). Der Schalter **„Diagramm | Tabelle"** im Kopf des Blocks und im Vollbild wechselt zur Tabelle; eedc merkt sich die Wahl je Block; „Sonnenbahn und Korrekturprofil" hat seinen eigenen Schalter (Diagramm oder Raster). Auch in den übrigen Vollbildern heißt der Schalter jetzt „Diagramm | Tabelle".
+- **Tages-/Stundenprofil:** **KPI-Matrix (Quellen × Zeiträume)** Heute / Morgen / Übermorgen mit VM/NM-Split am astronomischen Solar Noon (proportional), **Status-Hinweise**, **Tagesverlauf — Stundenprofil** (IST grün, eedc orange, Solcast blau, OpenMeteo gelb), **Stundenvergleich heute** und **7-Tage-Vergleich** tabellarisch, mit Wettersymbolen und farbkodierten Δ-Spalten (grün < 15 %, gelb 15–30 %, rot > 30 %). Die zurückliegenden Tage des 7-Tage-Vergleichs zeigen den Stand „Vortag"; ein Tag ohne PV-Messwert zeigt beim Ertrag „—".
+
+Bei mehreren Anlagen zählen SFML, NoxCast und Solcast über Home Assistant nur an der Anlage, an der sie als Prognosequelle gewählt sind; darunter steht dann ein Satz. Details im [Handbuch Prognosen §6](HANDBUCH_PROGNOSEN.md#6-prognosegüte--wie-gut-die-prognosen-getroffen-haben) und [§2.5](HANDBUCH_PROGNOSEN.md#25-sfml-und-noxcast--prognosen-aus-home-assistant).
+
+- **Lernfaktor-Status:** Ist die eedc-Prognose nicht verfügbar (Wetterprognose gerade nicht abrufbar und der Ersatzweg über den Lernfaktor noch ohne 7 Tage), sagt ein Status-Hinweis, wie viele der nötigen Tage gesammelt sind. Sobald genug Daten vorliegen, wechselt der Lernfaktor in eine **saisonale Kaskade** (Monatsfaktor ≥ 15 Tage → Quartalsfaktor ≥ 15 Tage → 30-Tage-Fenster).
 - **Reparatur bei IST-Lücke:** Bei unvollständigen IST-Werten erscheint ein ⚠-Symbol; ein Klick listet die fehlenden Stunden und bietet „Tag neu berechnen" (holt fehlende Snapshots nach).
 
 ### 4.4 CO₂
@@ -1667,7 +1697,7 @@ Der Community-Bereich hat **sechs Reiter**: **Übersicht · PV-Ertrag · Kompone
 
 ### 5.3 Datenschutz
 
-- Nur aggregierte Statistiken werden angezeigt; kein Rückschluss auf einzelne Anlagen.
+- Die Auswertungen sind öffentlich: auf energy.raunet.eu und als offene Daten zum Herunterladen (Lizenz CC BY 4.0). Ist deine Anlage in einem Monat die einzige ihres Bundeslands oder ihrer Größenklasse, ist die dort gezeigte Zahl ihr Wert – ohne Namen, Adresse und Kennung. Löschst du deine Daten, verschwinden sie von der Seite und aus neuen Dateien; bereits heruntergeladene Dateien bleiben.
 - Die geteilten Daten einer Anlage sind jederzeit wieder löschbar (*Einstellungen → Stammdaten → Community-Share*, „Geteilte Daten löschen“).
 - Server: https://energy.raunet.eu (Open Source).
 - Bei jedem Aufruf des Community-Servers nennt eedc **Produktvariante und Version** (`eedc-homeassistant/4.0.47` oder `eedc/4.0.47`), so wie ein Browser seinen Namen mitschickt. Damit lässt sich im Zugriffsprotokoll des Servers zählen, wie viele Installationen aktiv sind und welche Versionen laufen. Es geht keine Kennung deiner Installation mit, und es entsteht kein zusätzlicher Kontakt: Die Angabe steckt nur in Aufrufen, die es vorher schon gab.

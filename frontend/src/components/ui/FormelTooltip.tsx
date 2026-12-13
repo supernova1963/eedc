@@ -7,12 +7,19 @@ import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from 'react'
 import { Info } from 'lucide-react'
 
 /**
- * Zentralisierte Tooltip-Interaktionslogik (Desktop + Mobile).
- * - Desktop: onMouseEnter/Leave
- * - Mobile:  onClick toggle + document-click schließt
+ * Zentralisierte Tooltip-Interaktionslogik (Desktop + Mobile), gleich für jeden `SimpleTooltip` und `FormelTooltip`.
+ * - Maus: Hover öffnet, Verlassen schließt; ein Klick schaltet um.
+ * - Antippen (Touch, Stift): öffnet und schließt per Klick; ein Klick daneben schließt (document-click).
+ *
+ * Hover öffnet nur bei einer echten Maus. Gemessen 11.12.2026 (Chromium, Touch-Emulation 390 px): ein Antippen löst nach
+ * `touchend` noch `mouseenter` und dann `click` aus — `mouseenter` öffnete, `click` schaltete sofort wieder zu; der
+ * Tooltip erschien nicht. Deshalb merkt sich der Auslöser die Zeigerart aus `pointerenter`, das der Browser vor den
+ * Maus-Ereignissen eines Antippens schickt, und lässt `mouseenter`/`mouseleave` eines Fingers oder Stifts aus. Ohne
+ * Zeiger-Ereignis davor (jsdom in den Tests) gilt `mouseenter` als Maus.
  */
 function useTooltipInteraction() {
   const [isVisible, setIsVisible] = useState(false)
+  const zeigerArt = useRef<string | null>(null)
 
   useEffect(() => {
     if (!isVisible) return
@@ -21,9 +28,11 @@ function useTooltipInteraction() {
     return () => document.removeEventListener('click', close)
   }, [isVisible])
 
+  const istMaus = () => zeigerArt.current === null || zeigerArt.current === 'mouse'
   const interactionProps = {
-    onMouseEnter: () => setIsVisible(true),
-    onMouseLeave: () => setIsVisible(false),
+    onPointerEnter: (e: React.PointerEvent) => { zeigerArt.current = e.pointerType },
+    onMouseEnter: () => { if (istMaus()) setIsVisible(true) },
+    onMouseLeave: () => { if (istMaus()) setIsVisible(false) },
     onClick: (e: React.MouseEvent) => { e.stopPropagation(); setIsVisible(v => !v) },
   }
 
@@ -164,31 +173,44 @@ export function fmtCalc(num: number | null | undefined, decimals = 2, fallback =
 
 /**
  * SimpleTooltip - Vereinfachte Variante nur mit Text
+ *
+ * `ausfuehrlich` (Live-Kachel «Solar-Aussicht», Zeile «Heute», 11.12.2026): für einen gegliederten, längeren Inhalt
+ * (`text` darf dann ein Baustein sein). Der Tooltip nimmt seine volle Breite (`max-w-xs`) unabhängig davon, wo er
+ * steht — sonst drückt ihn die rechte Bildschirmhälfte am Telefon auf die halbe Breite —, und er bleibt in der Höhe
+ * im Bildschirm: nach oben nur, wenn er dort ganz Platz hat, sonst dorthin, wo mehr Platz ist, notfalls über den
+ * Auslöser geschoben. Ohne die Angabe bleiben Breite und Lage wie bisher. Antippen und Hover regelt für jeden Tooltip
+ * `useTooltipInteraction` (Hover nur mit der Maus).
  */
 interface SimpleTooltipProps {
   children: ReactNode
-  text: string
+  text: ReactNode
   className?: string
   position?: 'auto' | 'top' | 'bottom'
+  ausfuehrlich?: boolean
 }
 
 export function SimpleTooltip({
   children,
   text,
   className = '',
-  position: fixedPosition = 'auto'
+  position: fixedPosition = 'auto',
+  ausfuehrlich = false,
 }: SimpleTooltipProps) {
   const { isVisible, interactionProps } = useTooltipInteraction()
   const [position, setPosition] = useState<'top' | 'bottom'>('bottom')
-  const [coords, setCoords] = useState({ top: 0, left: 0 })
+  const [coords, setCoords] = useState({ top: 0, left: 0, pfeil: true })
   const triggerRef = useRef<HTMLSpanElement>(null)
+  const tooltipRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (isVisible && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect()
+      const hoehe = ausfuehrlich ? (tooltipRef.current?.offsetHeight ?? 0) : 0
+      const vh = window.innerHeight
 
       if (fixedPosition === 'auto') {
-        setPosition(rect.top < 60 ? 'bottom' : 'top')
+        const obenZuKnapp = ausfuehrlich && rect.top - 6 - hoehe < 8 && vh - rect.bottom > rect.top
+        setPosition(rect.top < 60 || obenZuKnapp ? 'bottom' : 'top')
       } else {
         setPosition(fixedPosition)
       }
@@ -203,12 +225,18 @@ export function SimpleTooltip({
         Math.min(idealLeft, window.innerWidth - halfWidth - margin)
       )
 
+      // `top` ist bei «bottom» die Oberkante, bei «top» die Unterkante des Tooltips.
+      const anker = position === 'bottom' ? rect.bottom + 6 : rect.top - 6
+      const top = !ausfuehrlich || hoehe === 0 ? anker
+        : position === 'bottom' ? Math.max(8, Math.min(anker, vh - 8 - hoehe))
+        : Math.max(anker, hoehe + 8)
       setCoords({
-        top: position === 'bottom' ? rect.bottom + 6 : rect.top - 6,
-        left: clampedLeft
+        top,
+        left: clampedLeft,
+        pfeil: top === anker,
       })
     }
-  }, [isVisible, fixedPosition, position])
+  }, [isVisible, fixedPosition, position, ausfuehrlich])
 
   return (
     <span
@@ -220,7 +248,8 @@ export function SimpleTooltip({
 
       {isVisible && (
         <div
-          className="fixed z-[10000] px-2 py-1 text-xs bg-gray-900 dark:bg-gray-950 text-white rounded-lg shadow-lg max-w-xs whitespace-normal break-words"
+          ref={tooltipRef}
+          className={`fixed z-[10000] px-2 py-1 text-xs bg-gray-900 dark:bg-gray-950 text-white rounded-lg shadow-lg max-w-xs whitespace-normal break-words${ausfuehrlich ? ' w-max' : ''}`}
           style={{
             top: position === 'bottom' ? coords.top : 'auto',
             bottom: position === 'top' ? `calc(100vh - ${coords.top}px)` : 'auto',
@@ -229,15 +258,17 @@ export function SimpleTooltip({
           }}
         >
           {text}
-          <div
-            className={`absolute left-1/2 -translate-x-1/2 w-0 h-0
-              border-l-[4px] border-l-transparent
-              border-r-[4px] border-r-transparent
-              ${position === 'top'
-                ? 'top-full border-t-[4px] border-t-gray-900 dark:border-t-gray-950'
-                : 'bottom-full border-b-[4px] border-b-gray-900 dark:border-b-gray-950'
-              }`}
-          />
+          {coords.pfeil && (
+            <div
+              className={`absolute left-1/2 -translate-x-1/2 w-0 h-0
+                border-l-[4px] border-l-transparent
+                border-r-[4px] border-r-transparent
+                ${position === 'top'
+                  ? 'top-full border-t-[4px] border-t-gray-900 dark:border-t-gray-950'
+                  : 'bottom-full border-b-[4px] border-b-gray-900 dark:border-b-gray-950'
+                }`}
+            />
+          )}
         </div>
       )}
     </span>

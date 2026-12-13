@@ -400,15 +400,16 @@ export const SOLL_IST_COLORS = {
 }
 
 /** Prognose-Quellen — eine Quelle = überall dieselbe Farbe (Vergleichs-Tab, Charts).
- *  `sfml` ist die vom Anwender gewählte externe Quelle (Solar Forecast ML, nur im
- *  HA-Add-on) — sie erscheint im Vergleich als **Wert**, nie im Genauigkeits-Ranking
- *  ([[project_sfml_tom_ha]], `api/routes/prognosen.py` „KEIN Cross-Quellen-Ranking"). */
+ *  `sfml` ist die vom Anwender gewählte externe Quelle (Solar Forecast ML, mit verbundenem
+ *  Home Assistant) — seit «App: Prognose-Seiten» Stufe C4 (O-10) mit Abweichung wie jede Quelle. */
 export const PROGNOSE_QUELLEN_COLORS = {
   ist: '#22c55e',
   openmeteo: '#eab308',
   eedc: '#f97316',
   solcast: '#3b82f6',
   sfml: '#8b5cf6',
+  /** NoxCast (pur, aus Home Assistant) — fünfte Quellenfarbe, Teal (Stufe C4, O-2, Gesetzt 3). */
+  noxcast: '#14b8a6',
 }
 
 /** Tailwind-Text-Klassen-Zwillinge zu {@link PROGNOSE_QUELLEN_COLORS} (R3): die
@@ -420,7 +421,27 @@ export const PROGNOSE_QUELLEN_TEXT = {
   eedc: 'text-orange-500',
   solcast: 'text-blue-500',
   sfml: 'text-violet-500',
+  noxcast: 'text-teal-500',
 }
+
+/** Tailwind-bg-Klassen-Zwillinge zu {@link PROGNOSE_QUELLEN_COLORS} — für HTML-Balken je Quelle (Balkenfelder der
+ *  Kennzahlen in Auswertungen → Prognose, C5); dieselbe Farbe wie Linie und Text der Quelle. */
+export const PROGNOSE_QUELLEN_BG = {
+  ist: 'bg-green-500',
+  openmeteo: 'bg-yellow-500',
+  eedc: 'bg-orange-500',
+  solcast: 'bg-blue-500',
+  sfml: 'bg-violet-500',
+  noxcast: 'bg-teal-500',
+}
+
+/** Balkenfelder der Kennzahlen (Prognosegüte, Quellen-Vergleich; C5): Vergleichszeilen («wie gestern», Monatsmittel) grau,
+ *  die Spur hinter dem Balken, die Null-Linie der Schieflage. */
+export const KENNZAHLEN_BALKEN_FARBEN = {
+  vergleich: 'bg-gray-400 dark:bg-gray-500',
+  spur: 'bg-gray-100 dark:bg-gray-700/50',
+  null: 'bg-gray-400 dark:bg-gray-500',
+} as const
 
 // ─── Mehrserien-Paletten ─────────────────────────────────────────────────────
 
@@ -590,6 +611,46 @@ export const CHART_FLAECHE = {
   dark: '#1f2937',   // gray-800
 }
 
+/** Sonnenbahn und Korrekturprofil (*Auswertungen → Prognose*, C5; Konzept Sonnenbahn §1 Nr. 4, Mockup 12.12.2026) —
+ *  Bahn heute in eedc-Orange (= {@link PROGNOSE_QUELLEN_COLORS} `eedc` hell), Vergleichsbahnen grau gestrichelt,
+ *  Horizontprofil als graue Fläche, «Sonne jetzt» in Solar-Amber, PV-Flächen schiefergrau. Die Faktor-Farbe hat **zwei
+ *  Pole und einen grauen Mittelpunkt** (unter 1 rot = weniger als die rohe Prognose, um 1 grau, über 1 grün = mehr) und
+ *  gilt für Diagramm und Tabelle ({@link korrekturFaktorFarbe}). Die Pillen-Schrift ist dunkel auf jeder Faktor-Farbe. */
+export const SONNENBAHN_FARBEN = {
+  light: {
+    heute: '#f97316', vergleich: '#9ca3af', horizont: '#cbd5e1', horizontRand: '#94a3b8', sonne: '#f59e0b',
+    pv: '#475569', pilleText: '#111827', pilleRand: '#ffffff', punkt: '#ffffff',
+    faktorTief: '#dc2626', faktorMitte: '#d1d5db', faktorHoch: '#16a34a',
+  },
+  dark: {
+    heute: '#fb923c', vergleich: '#6b7280', horizont: '#334155', horizontRand: '#64748b', sonne: '#fbbf24',
+    pv: '#cbd5e1', pilleText: '#111827', pilleRand: '#1f2937', punkt: '#1f2937',
+    faktorTief: '#f87171', faktorMitte: '#6b7280', faktorHoch: '#4ade80',
+  },
+}
+
+function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+function mischen(von: string, nach: string, anteil: number): string {
+  const t = Math.max(0, Math.min(1, anteil))
+  const a = hexRgb(von)
+  const b = hexRgb(nach)
+  return `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(', ')})`
+}
+
+/** Farbe eines Korrekturfaktors zwischen den Grenzen des Aggregators (`grenzen` der Antwort, Rückfall 0,5…1,3):
+ *  vom roten Pol über Grau bei 1 zum grünen Pol. `null` ⇒ durchsichtig. Darstellung, keine Rechnung. */
+export function korrekturFaktorFarbe(faktor: number | null, dunkel: boolean, min = 0.5, max = 1.3): string {
+  if (faktor == null) return 'transparent'
+  const f = dunkel ? SONNENBAHN_FARBEN.dark : SONNENBAHN_FARBEN.light
+  return faktor < 1
+    ? mischen(f.faktorTief, f.faktorMitte, (faktor - min) / (1 - min))
+    : mischen(f.faktorMitte, f.faktorHoch, (faktor - 1) / (max - 1))
+}
+
 /** Saum der Flusslinien im Energiefluss auf dem hellen „Haus"-Bild (Bau B,
  *  #341/#348; Muster SAUM_HELL) — ein dunkler Rand, der eine Flusslinie gegen
  *  den hellen Himmel abhebt (PV-Linie nackt 1,39:1, mit Saum 9,5–10:1, gemessen
@@ -748,3 +809,35 @@ export const VERGLEICH_BADGE = {
 export const AREA_FILL_OPACITY = 0.3        // Flächen-Füllung (Butterfly/Tagesverlauf)
 export const SERIE_GEDIMMT = 0.45           // gedimmte/Teildaten-Serie (Fokus/unvollständig)
 export const KONFIDENZ_BAND_OPACITY = 0.1   // Prognose-Konfidenzband
+
+/**
+ * Fehlerkalender (Auswertungen → Prognose; «App: Prognose-Seiten», Stufe C4, O-7): die Kachel-Tönung je Stufe, die die
+ * Route liefert (`treffer` · `zu_hoch` · `zu_niedrig`), und `ohne` für einen Tag ohne Abweichung (kein PV-Messwert, kein
+ * Tagesvergleich, keine Prognose) — neutral-grau, **keine Fehlerfarbe**. Treffer aus der Status-Achse (grün); die beiden
+ * Richtungen zweipolig Orange/Blau, damit «zu hoch» und «zu niedrig» auch ohne Rot-Grün-Sehen auseinanderzuhalten sind;
+ * Signal-Rot bleibt Kosten und Fehlern vorbehalten. Hell/Dunkel-Paar je Stufe.
+ */
+export const FEHLERKALENDER_STUFE = {
+  treffer: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200',
+  zu_hoch: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200',
+  zu_niedrig: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200',
+  ohne: 'bg-gray-50 text-gray-500 dark:bg-gray-800/60 dark:text-gray-400',
+} as const
+
+/** Tagesleiste im Block «Heute steuern» (Cockpit → Aussicht → «Heute», Gernot 12.12.2026) — die Rollen der Zeilen als
+ *  Tailwind-Klassen: Überschuss = PV-Rolle, Heizen/Warmwasser/Kühlen = die WP-Rollen, Speicher und sonstiger
+ *  Verbraucher = ihre Komponenten-Identität, Kosten grün (je kräftiger, desto günstiger; die Stufe setzt die Deckkraft). */
+export const TAGESLEISTE_FARBEN = {
+  ueberschuss: DATENROLLE.pv.bg,
+  kosten: 'bg-green-600 dark:bg-green-500',
+  kostenRahmen: 'border-green-700 dark:border-green-300',
+  speicher: KOMPONENTEN_FARBEN.speicher.bg,
+  heizen: ROLLEN_BG.heizung,
+  heizstrom: 'bg-red-200 dark:bg-red-900',
+  warmwasser: ROLLEN_BG.warmwasser,
+  kuehlen: ROLLEN_BG.kuehlung,
+  sonstiges: KOMPONENTEN_FARBEN.sonstiges.bg,
+  stand: 'bg-gray-900 dark:bg-gray-100',
+  standText: 'text-white dark:text-gray-900',
+  raster: 'bg-gray-200 dark:bg-gray-700',
+} as const

@@ -17,8 +17,10 @@ from datetime import date
 
 from backend.services.prognose_adapter import (
     ist_profil,
+    noxcast_stundenprofil_aus_hourly,
     openmeteo_gti_profil,
     sfml_profil,
+    sfml_profil_heute,
     sfml_stundenprofil_aus_hours,
     sfml_stundenprofile_aus_forecast,
     solcast_profil,
@@ -351,3 +353,112 @@ def test_golden_ist_inline_aequivalenz():
     # oder verworfener PV. Profil und Summe bleiben bitgleich.
     assert alt_unvoll is True
     assert p.unvollstaendig is False
+
+
+# ── C2 K2-3: NoxCast `hourly` und die eine SFML-Folge ───────────────────────
+
+
+def _hourly(tag: date, versatz: str) -> dict:
+    """Die Form aus ``noxcast-form-2026-12-09/form.json``: 24 Schlüssel am Stundenbeginn mit Zonenversatz, Wert = kWh der
+    Stunde (int 0 oder float) — hier je Stunde ein eigener Wert, damit jede Verschiebung auffällt."""
+    return {f"{tag.isoformat()}T{h:02d}:00:00{versatz}": (0 if h < 5 else round(0.1 * h, 1)) for h in range(24)}
+
+
+def test_noxcast_hourly_backward_slots_zonenversatz_23_uhr_und_form():
+    """Stundenbeginn ⇒ Backward-Slot = Stunde + 1: «08:00» liegt in Slot 9 (Gegenprobe: ohne die Umsetzung läge er in
+    Slot 8, dort steht die Stunde 07:00). Sommer (+02:00) und Winter (+01:00) gleich; 23:00 fällt auf Slot 0 des Folgetags
+    und wird verworfen; ein unlesbarer Schlüssel wird übersprungen; eine andere Schlüsselzahl als 24 ⇒ kein Profil."""
+    for tag, versatz in ((DATUM, "+02:00"), (date(2026, 12, 9), "+01:00")):
+        h = _hourly(tag, versatz)
+        p = noxcast_stundenprofil_aus_hourly(h, tag)
+        assert len(p) == 24
+        assert p[9] == h[f"{tag.isoformat()}T08:00:00{versatz}"] == 0.8
+        assert p[8] == 0.7 != 0.8, "Gegenprobe: ohne Umsetzung stünde 08:00 in Slot 8"
+        assert p[0] == 0.0 and p[1] == 0 and abs(sum(p) - (sum(h.values()) - 2.3)) < 1e-9, "23:00 verworfen"
+        assert p == [0.0] + [h[f"{tag.isoformat()}T{s:02d}:00:00{versatz}"] for s in range(23)]
+
+    h = _hourly(DATUM, "+02:00")
+    kaputt = dict(h)
+    kaputt["kaputt"] = kaputt.pop(f"{DATUM.isoformat()}T12:00:00+02:00")
+    kaputt[f"{DATUM.isoformat()}T13:00:00+02:00"] = "x"
+    p = noxcast_stundenprofil_aus_hourly(kaputt, DATUM)
+    assert (p[13], p[14], p[12]) == (0.0, 0.0, 1.1), "unlesbarer Schlüssel und Wert übersprungen, der Rest bleibt"
+
+    assert noxcast_stundenprofil_aus_hourly({k: v for k, v in list(h.items())[:23]}, DATUM) is None
+    assert noxcast_stundenprofil_aus_hourly({**h, "2026-06-05T00:00:00+02:00": 0}, DATUM) is None
+    assert noxcast_stundenprofil_aus_hourly(h, date(2026, 6, 6)) is None, "kein Schlüssel am Tag ⇒ kein Profil"
+    assert noxcast_stundenprofil_aus_hourly(None, DATUM) is None
+    assert noxcast_stundenprofil_aus_hourly([], DATUM) is None
+
+
+def test_noxcast_tagesprofile_je_tag_aus_seinem_sensor():
+    """C3 K3-1: Tag ``i`` aus dem ``hourly`` der Rolle ``NOXCAST_TAGES_ROLLEN[i]`` («Prognose heute», «… morgen», «…
+    übermorgen»), je mit seinem Datum; ein Tag ohne ``hourly`` bleibt ``None``; kein Tag ⇒ ``None``. Gegenprobe im
+    selben Test: das ``hourly`` von «Prognose morgen» trägt keinen Schlüssel von heute — an Tag 0 gelegt, gäbe es kein
+    Profil (der Tag gehört zur Rolle, nicht zur Position)."""
+    from types import SimpleNamespace
+
+    from backend.services.prognose_adapter import NOXCAST_TAGES_ROLLEN, noxcast_tagesprofile
+    from backend.services.prognose_discovery import DiscoveredSensor, PrognoseDiscoveryResult
+
+    morgen = date(2026, 6, 5)
+
+    def sensor(rolle, hourly):
+        return DiscoveredSensor(entity_id=f"sensor.{rolle}", rolle=rolle, attribute={"hourly": hourly, "schema_version": 1})
+
+    disc = PrognoseDiscoveryResult(integration="noxcast", gefunden=True, sensoren={
+        "heute_kwh": sensor("heute_kwh", _hourly(DATUM, "+02:00")),
+        "morgen_kwh": sensor("morgen_kwh", _hourly(morgen, "+02:00")),
+        "uebermorgen_kwh": DiscoveredSensor(entity_id="sensor.ue", rolle="uebermorgen_kwh"),
+    })
+    tage = noxcast_tagesprofile(disc, DATUM)
+    assert NOXCAST_TAGES_ROLLEN == ("heute_kwh", "morgen_kwh", "uebermorgen_kwh")
+    assert tage[0] == noxcast_stundenprofil_aus_hourly(_hourly(DATUM, "+02:00"), DATUM) and tage[0][9] == 0.8
+    assert tage[1] == noxcast_stundenprofil_aus_hourly(_hourly(morgen, "+02:00"), morgen) and tage[1][9] == 0.8
+    assert tage[2] is None
+    assert noxcast_stundenprofil_aus_hourly(_hourly(morgen, "+02:00"), DATUM) is None     # Gegenprobe
+    assert noxcast_tagesprofile(SimpleNamespace(sensoren={}), DATUM) is None
+    ohne_heute = SimpleNamespace(sensoren={"morgen_kwh": disc.sensoren["morgen_kwh"]})
+    assert noxcast_tagesprofile(ohne_heute, DATUM)[:2] == [None, tage[1]]
+
+
+def test_sfml_profil_heute_forecast_vor_hours_tag_aus_dem_parameter():
+    """Die eine Folge (Live-Sicht und Mitschrift): ``forecast`` Tag 0 vor ``hours``; leeres ``forecast`` ⇒ ``hours``; der Tag
+    kommt aus dem Parameter (Gegenprobe: mit dem Folgetag als ``heute`` kommt Tag 1 der Reihe)."""
+    morgen = date(2026, 6, 5)
+    forecast = [
+        {"start": "2026-06-04T07:00:00", "end": "2026-06-04T08:00:00", "value": 500},
+        {"start": "2026-06-04T12:00:00", "end": "2026-06-04T13:00:00", "value": 2000},
+        {"start": "2026-06-05T09:00:00", "end": "2026-06-05T10:00:00", "value": 900},
+    ]
+    hours = {"08:00": 0.4, "13:00": 1.2}
+    tage = sfml_stundenprofile_aus_forecast(forecast, DATUM)
+
+    profil, tp = sfml_profil_heute(forecast, hours, DATUM)
+    assert profil == tage[0] and tp == tage and profil[8] == 0.5 and profil[13] == 2.0
+    profil, tp = sfml_profil_heute([], hours, DATUM)
+    assert profil == sfml_stundenprofil_aus_hours(hours) and tp is None and profil[9] == 0.4
+    profil, tp = sfml_profil_heute(forecast, hours, morgen)
+    assert profil == tage[1] and profil[10] == 0.9 and tp[0] == tage[1], "Gegenprobe: Folgetag als heute ⇒ Tag 1 der Reihe"
+    profil, _ = sfml_profil_heute([{"end": "2026-06-07T10:00:00", "value": 9}], hours, DATUM)
+    assert profil == sfml_stundenprofil_aus_hours(hours), "forecast ohne Wert am Tag ⇒ hours"
+    assert sfml_profil_heute(None, None, DATUM) == (None, None)
+    assert sfml_profil_heute(None, {"08:00": 0}, DATUM) == (None, None), "nur Nullen ⇒ kein Profil"
+
+    # «App: Prognose-Seiten» C3 Sitzung 6 (Auftrag C4 O-10): die Vergleichs-Route nimmt die SFML-Spalte von heute aus
+    # derselben Folge. ``forecast`` nur mit Werten für morgen ⇒ heute aus ``hours`` wie die Live-Sicht, morgen bleibt aus
+    # ``forecast``. In jeder anderen Lage dieselben drei Reihen wie die alte Fassung (unten nachgebaut); Gegenprobe: die
+    # alte Fassung ließ heute leer.
+    from backend.api.routes.prognosen import _sfml_tagesprofile
+
+    def _alt(fc, hrs, heute):
+        if fc:
+            return sfml_stundenprofile_aus_forecast(fc, heute)
+        return [sfml_stundenprofil_aus_hours(hrs), [], []] if hrs else [[], [], []]
+
+    nur_morgen = [forecast[2]]
+    neu = _sfml_tagesprofile(nur_morgen, hours, DATUM)
+    assert neu[0] == sfml_stundenprofil_aus_hours(hours) and neu[1][10] == 0.9 and neu[1:] == _alt(nur_morgen, hours, DATUM)[1:]
+    assert not any(_alt(nur_morgen, hours, DATUM)[0]), "Gegenprobe: die alte Fassung ließ die Spalte von heute leer"
+    for fc, hrs in ((forecast, hours), (None, hours), (None, {"08:00": 0}), (nur_morgen, None), (None, None), ([], None)):
+        assert _sfml_tagesprofile(fc, hrs, DATUM) == _alt(fc, hrs, DATUM), (fc, hrs)

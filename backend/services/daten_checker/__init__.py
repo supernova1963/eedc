@@ -46,6 +46,9 @@ from .datenquelle import DatenquelleChecks
 from .wp_tarif import WpTarifChecks
 from .erfassung_stillstand import ErfassungStillstandChecks
 from .mqtt_export import MqttExportChecks
+from .prognosequelle import PrognosequelleChecks
+from .horizontprofil import HorizontprofilChecks
+from .pv_zaehler_luecke import PvZaehlerLueckeChecks
 
 
 # ─── Service ─────────────────────────────────────────────────────────────────
@@ -63,6 +66,9 @@ class DatenChecker(
     WpTarifChecks,
     ErfassungStillstandChecks,
     MqttExportChecks,
+    PrognosequelleChecks,
+    HorizontprofilChecks,
+    PvZaehlerLueckeChecks,
     _CheckHelpers,
 ):
     """Prüft alle Daten einer Anlage auf Vollständigkeit und Plausibilität."""
@@ -115,6 +121,10 @@ class DatenChecker(
         # Alle Prüfungen durchführen
         ergebnisse: list[CheckErgebnis] = []
         ergebnisse.extend(self._check_stammdaten(anlage, pvgis_prognose, pr, pr_count))
+        # «App: Prognose-Seiten» C3 (K3-8): die gewählte fremde Prognosequelle liefert für heute keinen Tageswert.
+        ergebnisse.extend(await self._check_prognosequelle_liefert(anlage))
+        # N-872: Horizontprofil aus einer Datei, die eedc vor 4.4.0 ohne ihre Richtungen eingelesen hat — neu hochladen.
+        ergebnisse.extend(self._check_horizontprofil_alte_datei(anlage))
         # N-267: Gibt es ueberhaupt Stundenwerte? Ein Zeittarif wird ueber sie
         # gewichtet; ohne sie rechnet eedc mit dem Hochtarif. Vom async Aufrufer
         # erhoben — `_check_strompreise` bleibt synchron.
@@ -153,6 +163,8 @@ class DatenChecker(
         ergebnisse.extend(await self._check_einspeisung_ueber_erzeugung(anlage))
         # N-799 S3: Stunden ohne Stundenwerte (Erfassungs-Stillstand, Lücke) — vor N-567, das dessen Tage auslässt.
         ergebnisse.extend(await self._check_erfassung_stillstand(anlage))
+        # «App: Prognose-Seiten» C4: ein PV-Zähler hat an ganzen Tagen mit Sonne keine Stundenwerte geliefert (Lücke wie HA).
+        ergebnisse.extend(await self._check_pv_zaehler_ohne_stundenwerte(anlage))
         # N-567: Nachtrag nach eingefrorenem Zähler — nur benannt (eedc folgt HA).
         ergebnisse.extend(await self._check_nachtrag_nach_eingefrorenem_zaehler(anlage))
         # #425: dieselbe Menge für die Wallbox-Regel der Topic-Erwartung.

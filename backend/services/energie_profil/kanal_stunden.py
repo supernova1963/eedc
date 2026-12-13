@@ -40,7 +40,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.berechnungen.energie import (
-    SONSTIGES_KOMPONENTEN_PREFIX, WAERMEPUMPE_KOMPONENTEN_PREFIXE, WALLBOX_KOMPONENTEN_PREFIXE, verbraucher_als_betrag,
+    SONSTIGES_KOMPONENTEN_PREFIX, WAERMEPUMPE_KOMPONENTEN_PREFIXE, WALLBOX_KOMPONENTEN_PREFIXE, summe_pv_bkw_kwh, verbraucher_als_betrag,
 )
 from backend.core.berechnungen.slot_konvention import (
     FORWARD_FELDER, RASTER_BEGINN, RASTER_ENDE, bestandszeile_fuer_stundenbeginn,
@@ -354,11 +354,15 @@ async def _kanal_tage_ab_erstem_stand(db: AsyncSession, anlage_id: int, von: dat
 # (``vergleichstage``) rechnet die Mischzeilen nur an den Tagen, an denen sie zutrifft.
 
 
-async def kanaele_der_achse(db: AsyncSession, anlage_id: int, von: date, bis: date, achse: str) -> set[str]:
+async def kanaele_der_achse(db: AsyncSession, anlage_id: int, von: date, bis: date, achse: str, *,
+                            ohne_kategorien: frozenset[str] = frozenset()) -> set[str]:
     """Die Kanal-Schlüssel, deren Spannen die Achse ``achse`` einer Mischzeile tragen können: die Zähler mit
     ``achse_der_kategorie(kategorie) == achse`` — Bilanz-Achsen aus dem Bilanz-Stamm (``bilanz_leser.bilanz_stamm``, dieselben
     Einträge wie ``tage_bilanz``), Geräte-Achsen aus allen Zählern des Tages (``bilanz_adapter.zaehler_eintraege``, wie
-    ``stunden_leser._tageszaehler``) — über jede Menge aktiver Investitionen ``von`` … ``bis`` (eine Obermenge je Tag)."""
+    ``stunden_leser._tageszaehler``) — über jede Menge aktiver Investitionen ``von`` … ``bis`` (eine Obermenge je Tag).
+
+    ``ohne_kategorien`` (Fund N-861, 10.12.2026): die Zähler dieser Kategorien bleiben außer Betracht — der Tagesvergleich
+    der PV ohne sonstige Erzeuger (``vergleichstage``); ohne Angabe alle Zähler der Achse wie bisher."""
     from backend.core.berechnungen.spannen import achse_der_kategorie
     from backend.services.kanal.bilanz_adapter import BILANZ_ACHSEN, zaehler_eintraege
     from backend.services.kanal.bilanz_leser import bilanz_stamm
@@ -374,7 +378,8 @@ async def kanaele_der_achse(db: AsyncSession, anlage_id: int, von: date, bis: da
             eintraege = await stamm.eintraege(db, aktiv, t)
         else:
             eintraege = await zaehler_eintraege(db, stamm.anlage, {str(i.id): i for i in stamm.invs if aktiv(i)}, t)
-        out |= {e.schluessel for e in eintraege if achse_der_kategorie(e.kategorie) == achse}
+        out |= {e.schluessel for e in eintraege
+                if achse_der_kategorie(e.kategorie) == achse and e.kategorie not in ohne_kategorien}
     return out
 
 
@@ -391,11 +396,11 @@ WHERE NOT EXISTS (SELECT 1 FROM kanal_statistik s WHERE s.kanal_id = k.kid AND s
 
 
 async def tage_mit_kanal_luecke_ueber_mitternacht(db: AsyncSession, anlage_id: int, von: date, bis: date,
-                                                  achse: str) -> set[date]:
+                                                  achse: str, *, ohne_kategorien: frozenset = frozenset()) -> set[date]:
     """Die Tage ``von`` … ``bis``, an denen ein Mengen-Kanal der Achse (``kanaele_der_achse``) im Fenster
     ``[D-1 23:00, D 00:00)`` keine Zeile und in D eine hat — die notwendige Bedingung dafür, dass eine Kanal-Stunde von D
     ein Mitternachtsbündel trägt (Block oben). Eine Anweisung, keine Komposition; Obermenge, entschieden wird an den
-    Mischzeilen."""
+    Mischzeilen. ``ohne_kategorien`` wie bei ``kanaele_der_achse`` (Fund N-861)."""
     import json
     from datetime import datetime, time
 
@@ -405,7 +410,7 @@ async def tage_mit_kanal_luecke_ueber_mitternacht(db: AsyncSession, anlage_id: i
 
     if von > bis:
         return set()
-    keys = await kanaele_der_achse(db, anlage_id, von, bis, achse)
+    keys = await kanaele_der_achse(db, anlage_id, von, bis, achse, ohne_kategorien=ohne_kategorien)
     if not keys:
         return set()
     kids = [k for (k,) in (await db.execute(select(Kanal.id).where(
@@ -506,20 +511,22 @@ class _MitZielen(dict):
         self.ziele = ziele
 
 
-async def pv_ist_je_tag(db: AsyncSession, anlage_id: int, tageszeilen: Sequence[Any]) -> dict[date, Optional[float]]:
+async def pv_ist_je_tag(db: AsyncSession, anlage_id: int, tageszeilen: Sequence[Any], *,
+                       summe: Callable[[Optional[dict]], Optional[float]] = summe_pv_bkw_kwh) -> dict[date, Optional[float]]:
     """**PV-IST je Tag — die eine Stelle der Prognose-Leser** (S5 §3 (A) 11–15: Prognose-Genauigkeit des HA-Exports,
     *Prognosen → Genauigkeit*, Lernfaktor). ``Σ PV/BKW`` (``summe_pv_bkw_kwh``) über ``komponenten_kwh`` des Tages — an
     einem Kanal-Tag der Bilanz gemischt wie ``tage-werte`` (PV-Träger aus ``kanal_tage``, B-3), sonst die Tageszeile.
     ``None``: kein Kanal-Tag und die Tageszeile trägt keine Komponenten. ``tageszeilen``: ``TagesZusammenfassung``-Zeilen
-    (``datum``, ``komponenten_kwh``); die Prognose-Felder liest der Aufrufer weiter aus ihnen."""
-    from backend.core.berechnungen import summe_pv_bkw_kwh
-
+    (``datum``, ``komponenten_kwh``); die Prognose-Felder liest der Aufrufer weiter aus ihnen. ``summe``: die Tagessumme
+    über die gemischten Komponenten — ohne Angabe ``summe_pv_bkw_kwh`` (jeder bestehende Leser); die Prognosegüte der
+    Stufe C3 und die Spanne rufen über ``pv_ist_heute.pv_ist_gemessen_je_tag`` mit ``pv_ist_gemessen_kwh`` (ein Tag ohne
+    PV-Schlüssel ist dort kein Ist) — derselbe Rumpf, keine zweite Mischung."""
     if not tageszeilen:
         return {}
     komp = {z.datum: z.komponenten_kwh for z in tageszeilen}
     gemischt = await _bilanz_gemischt(db, anlage_id, min(komp), max(komp), komp)
     komp = await tagesnaht.mit_naht_komponenten(db, anlage_id, komp, gemischt)   # 2t-N: Bestandstag an der Naht
-    return {d: (summe_pv_bkw_kwh(gemischt[d]) if d in gemischt else (summe_pv_bkw_kwh(k) if k else None))
+    return {d: (summe(gemischt[d]) if d in gemischt else (summe(k) if k else None))
             for d, k in komp.items()}
 
 

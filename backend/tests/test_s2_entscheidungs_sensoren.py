@@ -22,8 +22,10 @@ Schwesterdateien: `test_s3_geraete_fenster.py` (dieselben Stücke je Gerät),
 from datetime import date, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 
 from backend.models.tages_energie_profil import TagesEnergieProfil, TagesZusammenfassung
+from backend.tests.welt_stundenlauf import stehende_uhr  # noqa: F401 — Fixture (N-864: REST/MQTT an fester Uhr)
 
 
 #: Die gestellte Uhr aller Proben dieser Datei — ein **Werktag**, mittags, mit
@@ -52,10 +54,15 @@ async def _anlage(db, **kwargs):
 
 
 async def _tagesprofil(db, anlage_id, tag: date, *, bis_stunde=12):
-    """Ein Tag mit Überschuss ab 10 Uhr und Netzbezug davor."""
+    """Ein Tag mit Überschuss ab 10 Uhr und Netzbezug davor.
+
+    N-864 (R-T2): die Stunden tragen PV und Verbrauch wie eine gemessene Stunde — «Überschuss heute» zeigt die Zahl von
+    *Cockpit → Tag*, und die rechnet aus PV und Verbrauch (Σ = 7,5 / 12,0 kWh wie die Tageszeile)."""
     for h in range(bis_stunde + 1):
         db.add(TagesEnergieProfil(
             anlage_id=anlage_id, datum=tag, stunde=h,
+            pv_kw=3.0 if h >= 10 else 0.0,
+            verbrauch_kw=0.5 if h >= 10 else 1.2,
             ueberschuss_kw=2.5 if h >= 10 else 0.0,
             defizit_kw=0.0 if h >= 10 else 1.2,
             netzbezug_kw=0.0 if h >= 10 else 1.2,
@@ -469,6 +476,77 @@ async def test_p3_entsteht_mit_laedt_aus_netz_auch_ohne_arbitrage_haken(db, monk
     # physischen Stunden.
     assert ergebnis.lade_stunden in ((3, 4), (3,))
 
+    # N-856: der Sensor nennt das Profil, mit dem sein Defizit gerechnet ist — Modell A des Fenster-Kontexts
+    # (`verbrauch_profil_typ`/`_tage` der Prognose), nicht die Verbrauchsannahme der Speicher-Simulation (Modell B).
+    from types import SimpleNamespace
+    from backend.api.routes.ha_export.anlage_steuerung import _arbitrage_sensor
+
+    speicher = await _speicher(db, anlage.id, laedt_aus_netz=True, arbitrage_faehig=True)
+    prognose = _prognose(speicher_soc_prozent=10.0)
+    werte = []
+    await _arbitrage_sensor(
+        anlage=anlage, db=db, sensor_values=werte, prognose=prognose, fenster_ctx=ctx, heute=HEUTE,
+        speicher_eta={speicher.id: SimpleNamespace(wirkungsgrad=90.0, quelle="gepflegt", messung=None)},
+        speicher=[speicher],
+    )
+    (sv,) = werte
+    assert sv.definition.key == "eedc_arbitrage_vorschlag_kwh"
+    assert ctx.profil_attribute == {"profil_typ": "individuell_werktag", "profil_tage": 7}
+    assert {k: sv.zusatz_attribute.get(k) for k in ("profil_typ", "profil_tage")} == ctx.profil_attribute
+    # Gegenprobe: die Annahme der Simulation (Modell B) steht in der Prognose und darf hier nicht erscheinen.
+    assert prognose["speicher_verbrauch_profil"]["profil_typ"] != ctx.profil_attribute["profil_typ"]
+    assert not {"profil_wochen", "profil_stufe", "profil_halbwertszeit_tage", "verbrauch_annahme_kwh"} & set(
+        sv.zusatz_attribute)
+
+
+async def test_p3_bleibt_gleich_mit_dem_ueberschuss_von_morgen(db):
+    """Seit dem 10.12.2026 rechnet der Fenster-Kontext bei 48 Slots auch den Überschuss von morgen — der
+    Arbitrage-Vorschlag bleibt dabei gleich (Menge, Stunden, Ersparnis, alle Attribute): er paart je Defizitstunde nur
+    günstige Stunden davor, und für morgen führt der Kontext kein Defizit (``verbrauch_kwh`` ab Slot 25 leer).
+
+    Lage: 01:00, Preistal heute 02–04 Uhr (10 ct), morgen günstig 10–12 Uhr (3 ct), 9 kWh frei, heute 5,5 kWh Defizit —
+    der Vorschlag lädt 5,5 kWh ab 02:00 Uhr (96 ct), es bleibt Platz für morgen. Gegenprobe am Kontext im selben Test:
+    trägt er die Verbrauchsreihe von morgen, entsteht ein Defizit morgen, und der Vorschlag bewegt sich (9 kWh, zweite
+    Ladestunde morgen 10:00 Uhr, 189 ct)."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from backend.api.routes.ha_export.anlage_steuerung import _arbitrage_sensor
+    from backend.services.ha_export_fenster import baue_fenster_kontext
+
+    anlage = await _anlage(db)
+    speicher = await _speicher(db, anlage.id, laedt_aus_netz=True, arbitrage_faehig=True)
+    pv = _prognose()["stundenprofil_heute"]
+    morgen = {"stundenprofil_day_plus_1": pv, "verbrauch_morgen_stundenprofil_kwh": [0.5] * 24,
+              "verbrauch_morgen_stunden_label": list(range(24)), "verbrauch_morgen_datum": "2026-09-22"}
+    preis = _preis(rang_profil_morgen=[
+        {"stunde": h, "rang": 1 if h in (10, 11) else 99, "preis_cent": 3.0 if h in (10, 11) else 25.0,
+         "unter_schwelle": h in (10, 11)} for h in range(24)])
+    jetzt = datetime(2026, 9, 21, 1, 0)
+
+    async def _vorschlag(prognose, ctx):
+        werte = []
+        await _arbitrage_sensor(
+            anlage=anlage, db=db, sensor_values=werte, prognose=prognose, fenster_ctx=ctx, heute=HEUTE,
+            speicher_eta={speicher.id: SimpleNamespace(wirkungsgrad=90.0, quelle="gepflegt", messung=None)},
+            speicher=[speicher],
+        )
+        (sv,) = werte
+        return sv.value, sv.zusatz_attribute
+
+    p_ohne, p_mit = _prognose(speicher_soc_prozent=10.0), _prognose(speicher_soc_prozent=10.0, **morgen)
+    ctx_ohne, ctx_mit = baue_fenster_kontext(p_ohne, preis, jetzt=jetzt), baue_fenster_kontext(p_mit, preis, jetzt=jetzt)
+    assert len(ctx_mit.kosten) == 48 and sum(ctx_mit.ueberschuss_kwh[25:]) > 0, "der Überschuss von morgen ist da"
+    assert ctx_mit.kosten[36] < ctx_ohne.kosten[36], "er senkt die Kosten der günstigen Stunde von morgen"
+    assert ctx_mit.verbrauch_kwh[25:] == [0.0] * 23 == ctx_ohne.verbrauch_kwh[25:]
+    ohne = await _vorschlag(p_ohne, ctx_ohne)
+    assert await _vorschlag(p_mit, ctx_mit) == ohne
+    assert (ohne[0], ohne[1]["stunden"], ohne[1]["ersparnis_cent"]) == (5.5, ["02:00"], 96)
+
+    # Gegenprobe: der Kontext trägt den Verbrauch von morgen (der naheliegende Baufehler) ⇒ der Vorschlag bewegt sich.
+    mit_verbrauch = replace(ctx_mit, verbrauch_kwh=ctx_mit.verbrauch_kwh[:25] + [0.5] * 23)
+    x = await _vorschlag(p_mit, mit_verbrauch)
+    assert (x[0], x[1]["stunden"], x[1]["ersparnis_cent"]) == (9.0, ["02:00", "10:00"], 189)
+
 
 # ── 5 · P6 — Abweichungs-Ampel ──────────────────────────────────────────────
 
@@ -642,3 +720,190 @@ async def test_kein_sensor_traegt_eine_erfundene_null(db, monkeypatch):
     werte, _ = await _rechne(db, anlage)
     for sv in werte:
         assert sv.value is not None, f"{sv.definition.key} steht mit None in der Liste"
+
+
+# ── N-870 · Zähler mit Zyklus tragen `total_increasing` (12.12.2026) ─────────
+
+def test_n870_zaehler_mit_zyklus_tragen_nie_total_ohne_ruecksetz_angabe():
+    """Ein Sensor, der periodisch bei 0 beginnt, trägt nie ``total`` ohne Rücksetz-Angabe (eedc gibt kein ``last_reset``
+    mit): Home Assistant zählte den Rückfall auf 0 sonst als Abnahme (Lab, HA 2026.12.1: «Überschuss heute» 3 → 0 =
+    Summe −3, Tagesänderung 0 statt 3 kWh). Geprüft an der Definition und am Discovery-Payload, den HA liest; die
+    REST-YAML schreibt ``sensor.state_class`` unverändert (``ha_export/sensoren.py``).
+
+    Die Menge der Zähler mit Zyklus ist geschlossen (Erhebung N-870 über alle 23 Zähler des Katalogs); ein neuer
+    Schlüssel, der seine Periode im Namen trägt (``heute``, ``tag``, ``woche``, ``monat``, ``jahr``), muss das Merkmal
+    ``zyklus`` tragen — sonst fiele er durch diese Prüfung."""
+    from backend.services.ha_sensors_export import get_all_sensor_definitions
+    from backend.services.mqtt_client import MQTTClient, MQTTConfig
+
+    defs = get_all_sensor_definitions()
+    mit_zyklus = {d.key: d for d in defs if d.zyklus is not None}
+    assert {k: d.zyklus for k, d in mit_zyklus.items()} == {
+        "eedc_ueberschuss_heute_kwh": "tag", "sonstiges_verbrauch_monat_kwh": "monat"}
+    periode_im_namen = {"heute", "tag", "woche", "monat", "jahr"}
+    ohne_merkmal = [d.key for d in defs if d.state_class in ("total", "total_increasing")
+                    and periode_im_namen & set(d.key.split("_")) and d.zyklus is None]
+    assert not ohne_merkmal, f"Zähler mit Periode im Namen ohne Merkmal zyklus: {ohne_merkmal}"
+
+    client = MQTTClient(MQTTConfig(host="localhost"))
+    for key, d in mit_zyklus.items():
+        assert d.state_class == "total_increasing", key
+        payload = client._build_discovery_payload(d, 1, "Testanlage")
+        assert payload["state_class"] == "total_increasing", key
+        assert "last_reset_value_template" not in payload, key
+
+
+# ── N-864 · Tageswechsel (R-T1/R-T2, Gernot 11.12.2026) ─────────────────────
+
+async def test_n864_tageswechsel_null_ab_mitternacht_letzte_stunde_des_vortags_rest_gleich_mqtt(db, monkeypatch, stehende_uhr):  # noqa: F811
+    """Der Tageswechsel ist kein Grund für «unbekannt» (R-T1). Eine Welt am festen Tag ``HEUTE`` (der Vortag hat bis 23 Uhr
+    gemessen, heute noch nichts); die Uhr steht (``stehende_uhr``), damit REST und MQTT, die keine Uhr übergeben bekommen,
+    dieselbe Lage sehen wie die Rechnung; im selben Test:
+
+    * 00:00:05 — «Überschuss heute» 0 mit ``stand`` «00:00»; «jetzt»/«verfügbar» = die letzte gemessene Stunde des Vortags
+      (Zeile 23 = 22–23 Uhr); «Netzbezugs-Spitze heute» 0, weil der Vortag eine Spitze trägt (Regeländerung Gernot
+      11.12.2026: R-T1 für die ganze Gruppe; gespeichert wird die 0 nicht). Gegenprobe: eine Anlage ohne Messung (und ohne
+      Spitze am Vortag) bekommt keinen Sensor der Gruppe, keine 0.
+    * REST (``get_anlage_sensors``) = MQTT (``publish_anlage_sensors``), Wert und Attribut für Attribut.
+    * Nach der ersten Stunde (Zeile 1 = 00–01 Uhr): die Zahl von *Cockpit → Tag* (``tage-werte``) mit ``stand`` «01:00»,
+      «jetzt» ist die Stunde von heute; mit dem ersten Wert der Tageszeile zeigt die Spitze ihn.
+    * «Prognose-Abweichung» vor der ersten Sonnenstunde (Entscheid Gernot 11.12.2026): die Prozentzahl bleibt unbekannt
+      (Soll 0), «auffällig» steht auf AUS mit dem Grund «noch keine 3 vollen Sonnenstunden (0)» — um 00:00:05 und nach der
+      ersten Stunde, REST = MQTT. Gegenproben: ohne Genauigkeits-Tracking (die Anlage ohne Messung) und ohne Prognose für
+      heute (Stundenprofil nur Nullen) gibt es «auffällig» nicht.
+    """
+    from datetime import time as _time
+
+    from backend.api.routes.energie_profil.tage import get_tage_werte
+    from backend.api.routes.ha_export.sensoren import get_anlage_sensors
+    from backend.services import ha_mqtt_sync
+
+    from backend.services.prognose_genauigkeit_service import eedc_mae_prozent
+
+    gruppe = ("eedc_ueberschuss_heute_kwh", "eedc_ueberschuss_jetzt_kw", "eedc_ueberschuss_verfuegbar",
+              "eedc_netzbezug_spitze_heute_kw")
+    p6 = ("eedc_prognose_abweichung_heute_prozent", "eedc_prognose_auffaellig")
+    heute = HEUTE
+    stehende_uhr.stelle(datetime.combine(heute, _time(0, 0, 5)))
+    anlage = await _anlage(db)
+    await _tagesprofil(db, anlage.id, heute - timedelta(days=1), bis_stunde=23)
+    # Genauigkeits-Tracking wie in test_p6_ampel_mit_schwelle (Prognose je 10 % zu hoch ⇒ MAE 10 %, Schwelle 20 %).
+    for i in range(2, 12):
+        db.add(TagesZusammenfassung(anlage_id=anlage.id, datum=heute - timedelta(days=i), pv_prognose_final_kwh=11.0,
+                                    komponenten_kwh={"pv_1": 10.0}, pv_prognose_stundenprofil=[0.0] * 12 + [11.0] + [0.0] * 11))
+    await db.commit()
+    leer = await _anlage(db)
+    _stelle_quellen(monkeypatch, _prognose(), _preis())
+    mae, mae_tage = await eedc_mae_prozent(db, anlage.id, heute=heute)
+    assert (mae, mae_tage) == (pytest.approx(10.0), 10)
+    ampel_vor_sonne = {"schwelle_prozent": 20.0, "mae_30_tage_prozent": mae, "mae_tage": 10, "sonnenstunden_bisher": 0,
+                       "grund": "noch keine 3 vollen Sonnenstunden (0) — die Abweichung ist noch nicht aussagekräftig"}
+
+    werte, _ = await _rechne(db, anlage, datetime.combine(heute, _time(0, 0, 5)))
+    e1 = _sv(werte, "eedc_ueberschuss_heute_kwh")
+    assert (e1.value, e1.zusatz_attribute) == (0.0, {"defizit_heute_kwh": 0.0, "stand": "00:00"})
+    jetzt = _sv(werte, "eedc_ueberschuss_jetzt_kw")
+    assert jetzt.value == 2.5
+    assert (jetzt.zusatz_attribute["stunde_von"], jetzt.zusatz_attribute["stunde_bis"]) == ("22:00", "23:00")
+    verfuegbar = _sv(werte, "eedc_ueberschuss_verfuegbar")
+    assert (verfuegbar.value, verfuegbar.zusatz_attribute["seit"]) == (True, "09:00")
+    assert _sv(werte, "eedc_netzbezug_spitze_heute_kw").value == 0.0, "R-T1: die Spitze ab Mitternacht 0"
+    assert _sv(werte, p6[0]) is None, "vor der ersten Sonnenstunde keine Prozentzahl (Soll 0; 0 % wäre erfunden)"
+    ampel = _sv(werte, p6[1])
+    assert ampel is not None, "«auffällig» vor der ersten Sonnenstunde: AUS mit Grund, nicht weg (Gernot 11.12.2026)"
+    assert (ampel.value, ampel.zusatz_attribute) == (False, ampel_vor_sonne)
+    ohne, _ = await _rechne(db, leer, datetime.combine(heute, _time(0, 0, 5)))
+    assert not _keys(ohne) & set(gruppe), "Gegenprobe: ohne Messung keine 0 und kein «jetzt»"
+    assert not _keys(ohne) & set(p6), "Gegenprobe: ohne Genauigkeits-Tracking kein «auffällig»"
+    _stelle_quellen(monkeypatch, _prognose(stundenprofil_heute=[0.0] * 24), _preis())
+    ohne_prognose, _ = await _rechne(db, anlage, datetime.combine(heute, _time(0, 0, 5)))
+    assert not _keys(ohne_prognose) & set(p6), "Gegenprobe: ohne Prognose für heute (Stundenprofil nur 0) kein «auffällig»"
+    _stelle_quellen(monkeypatch, _prognose(), _preis())
+
+    # REST = MQTT (beide lesen die gestellte Uhr — heute ist noch keine Stunde gemessen).
+    rest = {s.key: (s.value, s.attribute) for s in (await get_anlage_sensors(anlage.id, db)).sensors if s.key in gruppe + p6}
+    mqtt: dict = {}
+
+    class _Klient:
+        is_available = True
+
+        async def publish_all_sensors(self, svs, anlage_id, anlage_name, investition_id=None, investition_name=None):
+            if investition_id is None:
+                mqtt.update({sv.definition.key: (sv.value, dict(sv.zusatz_attribute))
+                             for sv in svs if sv.definition.key in gruppe + p6})
+            return {"total": len(svs), "success": len(svs), "failed": 0, "errors": []}
+
+        async def publish_sensor_value(self, *a, **k):
+            return True
+
+    async def _broker(_db):
+        return None
+
+    async def _abwahl(_db):
+        return set()
+    monkeypatch.setattr(ha_mqtt_sync, "resolve_broker_config", _broker)
+    monkeypatch.setattr(ha_mqtt_sync, "abgewaehlte_sensoren", _abwahl)
+    monkeypatch.setattr(ha_mqtt_sync, "MQTTClient", lambda *a, **k: _Klient())
+    await ha_mqtt_sync.publish_anlage_sensors(db, anlage, skip_jitter=True)
+    assert set(rest) == set(gruppe) | {p6[1]}
+    assert rest == mqtt, (rest, mqtt)
+
+    # «App: Prognose-Seiten» C3 (K3-9): die Route «Heute steuern» zeigt, was der Sensor-Lauf trägt — auch um 00:00:05
+    # (Überschuss heute 0, «letzte Stunde» die des Vortags, «auffällig» AUS mit Grund). Gegenprobe: eine eigene Rechnung
+    # aus den Stunden von heute hätte keine «letzte Stunde» (heute ist noch keine Stunde gemessen).
+    from backend.api.routes.aussicht_heute import get_heute_steuern
+    steuern = await get_heute_steuern(anlage_id=anlage.id, db=db)
+    _steuern_gleich_lauf(steuern, werte)
+    route = {w.sensor.key: w for w in steuern.ueberschuss + steuern.abweichung}
+    assert (route["eedc_ueberschuss_heute_kwh"].sensor.value, route["eedc_ueberschuss_jetzt_kw"].sensor.value) == (0, 2.5)
+    assert route["eedc_prognose_auffaellig"].sensor.value is False and p6[0] not in route
+    assert route["eedc_ueberschuss_prognose_heute_kwh"].modell == "A" and route["eedc_ueberschuss_jetzt_kw"].modell is None
+    # Tagesleiste (12.12.2026): `tagesachse` legt Platz s der Stundenreihen auf die Stunde [s−1, s) von heute; der erste
+    # Platz mit Überschuss in `stundenprofil_kwh` ist der Beginn des ersten Blocks in `fenster`. Gegenprobe: «Platz s =
+    # s Uhr» läge eine Stunde später.
+    achse = {a.platz: a for a in steuern.tagesachse}
+    assert sorted(achse) == list(range(1, 25))
+    assert achse[1].ab.startswith(f"{heute.isoformat()}T00:00")
+    assert achse[24].bis.startswith(f"{(heute + timedelta(days=1)).isoformat()}T00:00")
+    p2 = route["eedc_ueberschuss_prognose_heute_kwh"].sensor.attribute
+    erster = next(i for i, v in enumerate(p2["stundenprofil_kwh"]) if v > 0)
+    assert p2["fenster"][0]["ab"] == achse[erster].ab
+    assert not achse[erster].ab.startswith(f"{heute.isoformat()}T{erster:02d}:00"), "Gegenprobe: Platz = Stunde"
+    eigene_stunden = [z for z in (await db.execute(select(TagesEnergieProfil).where(
+        TagesEnergieProfil.anlage_id == anlage.id, TagesEnergieProfil.datum == heute))).scalars()]
+    assert eigene_stunden == [], "Gegenprobe: aus den Stunden von heute gäbe es um 00:00:05 keine «letzte Stunde»"
+    # K3-11: 21 kWh Überschuss erwartet (kein Wallbox-Anteil ⇒ der Sensor), kein Gerät ⇒ es gibt etwas zu verschieben.
+    assert (steuern.erwarteter_ueberschuss_aus, steuern.nichts_zu_verschieben) == (
+        "eedc_ueberschuss_prognose_heute_kwh", False)
+
+    # Nach der ersten Stunde: Zeile 1 (00–01 Uhr), kein Überschuss, 0,8 kWh Defizit.
+    db.add(TagesEnergieProfil(anlage_id=anlage.id, datum=heute, stunde=1, pv_kw=0.0, verbrauch_kw=0.8,
+                              ueberschuss_kw=0.0, defizit_kw=0.8, netzbezug_kw=0.8))
+    db.add(TagesZusammenfassung(anlage_id=anlage.id, datum=heute, peak_netzbezug_kw=1.3))
+    await db.commit()
+    stehende_uhr.stelle(datetime.combine(heute, _time(1, 5, 30)))
+    werte, _ = await _rechne(db, anlage, datetime.combine(heute, _time(1, 5, 30)))
+    tw = {z.datum: z for z in await get_tage_werte(anlage.id, heute, heute, db)}[heute]
+    e1 = _sv(werte, "eedc_ueberschuss_heute_kwh")
+    assert (e1.value, e1.zusatz_attribute) == (tw.ueberschuss_kwh, {"defizit_heute_kwh": tw.defizit_kwh, "stand": "01:00"})
+    assert (tw.ueberschuss_kwh, tw.defizit_kwh) == (0.0, 0.8)
+    jetzt = _sv(werte, "eedc_ueberschuss_jetzt_kw")
+    assert (jetzt.value, jetzt.zusatz_attribute["stunde_von"], jetzt.zusatz_attribute["stunde_bis"]) == (-0.8, "00:00", "01:00")
+    assert _sv(werte, "eedc_ueberschuss_verfuegbar").value is False
+    assert _sv(werte, "eedc_netzbezug_spitze_heute_kw").value == 1.3, "mit dem ersten Wert der Wert, keine 0 mehr"
+    assert _sv(werte, p6[0]) is None, "die erste Stunde ist keine Sonnenstunde: weiter keine Prozentzahl"
+    ampel = _sv(werte, p6[1])
+    assert (ampel.value, ampel.zusatz_attribute) == (False, ampel_vor_sonne)
+    _steuern_gleich_lauf(await get_heute_steuern(anlage_id=anlage.id, db=db), werte)
+
+
+def _steuern_gleich_lauf(steuern, werte) -> None:
+    """K3-9: jeder Wert der Route «steuern» ist der Export-Sensor desselben Laufs (Schlüssel, gerundeter Wert, Attribute);
+    jeder Sensor der drei Gruppen, den der Lauf trägt, steht in der Route."""
+    from backend.api.routes.aussicht_heute import ABWEICHUNG_WERTE, SPEICHER_WERTE, UEBERSCHUSS_WERTE
+    from backend.api.routes.ha_export.schemas import SensorExportItem
+
+    lauf = {sv.definition.key: SensorExportItem.von_sensorwert(sv) for sv in werte if sv.value is not None}
+    gruppen = {k for k, _m in SPEICHER_WERTE + UEBERSCHUSS_WERTE + ABWEICHUNG_WERTE}
+    route = {w.sensor.key: w.sensor for w in steuern.speicher + steuern.ueberschuss + steuern.abweichung}
+    assert route == {k: v for k, v in lauf.items() if k in gruppen}

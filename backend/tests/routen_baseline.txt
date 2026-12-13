@@ -32,11 +32,17 @@ GET /api/anlagen/{anlage_id}/foto
 GET /api/anlagen/{anlage_id}/foto/thumb
 GET /api/anlagen/{anlage_id}/sensors
 GET /api/aussichten/finanzen/{anlage_id}
+GET /api/aussichten/heute/{anlage_id}
+GET /api/aussichten/heute/{anlage_id}/steuern
 GET /api/aussichten/kurzfristig/{anlage_id}
 GET /api/aussichten/langfristig/{anlage_id}
 GET /api/aussichten/prognose-quellen/status
 GET /api/aussichten/prognosen/{anlage_id}
 GET /api/aussichten/prognosen/{anlage_id}/genauigkeit
+GET /api/aussichten/prognosen/{anlage_id}/guete
+GET /api/aussichten/prognosen/{anlage_id}/guete/kalender
+GET /api/aussichten/prognosen/{anlage_id}/guete/lagen
+GET /api/aussichten/prognosen/{anlage_id}/staende
 GET /api/aussichten/trend/{anlage_id}
 GET /api/aussichten/wetter/{anlage_id}
 GET /api/cloud-import/credentials/{anlage_id}
@@ -147,6 +153,7 @@ GET /api/investitionen/speicher-potential/{anlage_id}
 GET /api/investitionen/speicher-sizing/{anlage_id}
 GET /api/investitionen/{investition_id}
 GET /api/korrekturprofil/{anlage_id}/profile
+GET /api/korrekturprofil/{anlage_id}/sonnenbahn
 GET /api/korrekturprofil/{anlage_id}/stratifizierung
 GET /api/live/mqtt/gateway/mappings
 GET /api/live/mqtt/gateway/presets

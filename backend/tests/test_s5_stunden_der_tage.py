@@ -40,7 +40,6 @@ from backend.core.berechnungen.slot_konvention import bestandszeile_fuer_stunden
 from backend.models.anlage import Anlage
 from backend.models.kanal import Kanal, KanalStatistik
 from backend.models.tages_energie_profil import TagesEnergieProfil, TagesZusammenfassung
-from backend.api.routes import prognosen as _prognosen  # vor jedem Patch geladen: das Modul bindet `stunden_der_tage` beim Import
 from backend.services.energie_profil import kanal_stunden as ks
 from backend.services.kanal import bilanz_leser, merken
 from backend.tests import kanal_bilanz_gleichheit as kg
@@ -92,8 +91,7 @@ class _Spion:
             self.hinweise.append(tuple(kwargs.get("felder") or ()))
             return out
 
-        monkeypatch.setattr(ks, "stunden_der_tage", spion)
-        monkeypatch.setattr(_prognosen, "stunden_der_tage", spion)
+        monkeypatch.setattr(ks, "stunden_der_tage", spion)   # N-852: auch *Prognosen → Vergleich* liest über `ks` (pv_ist_heute)
 
     def zeilen_am(self, tag: date, *, mit_feld: str | None = None) -> list:
         """Die Zeilen des Tages aus allen Antworten — mit ``mit_feld`` nur aus Aufrufen, deren Lade-Hinweis es nennt."""
@@ -103,7 +101,6 @@ class _Spion:
 
 def _alter_lader_setzen(monkeypatch):
     monkeypatch.setattr(ks, "stunden_der_tage", _alter_lader)
-    monkeypatch.setattr(_prognosen, "stunden_der_tage", _alter_lader)
 
 
 async def _referenz(ds, tag: date) -> dict[int, object]:
@@ -483,14 +480,15 @@ async def test_korrekturprofil_stunden_auf_dem_slot(uhr, monkeypatch):
 
 
 async def test_prognose_leser_pv_ist_am_kanal_tag(uhr, monkeypatch):
-    """L11/L12/L14 (M01): MAE des HA-Exports, *Prognosen → Genauigkeit* und Lernfaktor nehmen das PV-IST am Kanal-Tag aus
+    """L11/L12/L14 (M01): MAE des HA-Exports, die Tage der Prognosegüte (``…/guete``, seit Stufe C4 statt der alten Felder
+    von *Prognosen → Genauigkeit*) und Lernfaktor nehmen das PV-IST am Kanal-Tag aus
     ``kanal_tage`` (``pv_ist_je_tag``); die IST-Stunden von heute (Prognosen → Vergleich) kommen aus der Ladefunktion;
     ohne Kanal dieselben Ergebnisse wie mit der Tageszeile."""
     _kein_wetter_archiv(monkeypatch)
-    from backend.api.routes import live_wetter, prognosen
+    from backend.api.routes import live_wetter, prognose_guete
     from backend.services import prognose_genauigkeit_service as pg
 
-    monkeypatch.setattr(prognosen, "date", _Tag)
+    monkeypatch.setattr(prognose_guete, "date", _Tag)
 
     async def faktor(*_a, **_k):
         return 1.0
@@ -513,10 +511,8 @@ async def test_prognose_leser_pv_ist_am_kanal_tag(uhr, monkeypatch):
             TagesZusammenfassung.anlage_id == ds.aid))).scalars().all()
         kanal = await bilanz_leser.kanal_tage(ds.db, ds.aid, date(2026, 6, 1), date(2026, 7, 3))
         ist = await ks.pv_ist_je_tag(ds.db, ds.aid, tz)
-        gen = await prognosen.get_prognosen_genauigkeit(anlage_id=ds.aid, tage=30, ausreisser_ausblenden=False,
-                                                        db=ds.db)
-        heute_zeilen = await prognosen.stunden_der_tage(ds.db, ds.aid, date(2026, 7, 3), date(2026, 7, 3),
-                                                        felder=("pv_kw",))
+        gen = await prognose_guete.get_guete(anlage_id=ds.aid, tage=30, stand="vortag", db=ds.db)
+        heute_zeilen = await ks.stunden_der_tage(ds.db, ds.aid, date(2026, 7, 3), date(2026, 7, 3), felder=("pv_kw",))
         mae_kanal = await pg.eedc_mae_prozent(ds.db, ds.aid, heute=heute)
         lf_kanal = await live_wetter._get_lernfaktor_detail(ds.aid, ds.db, heute=heute)
         await _kanal_loeschen(ds)
@@ -526,14 +522,13 @@ async def test_prognose_leser_pv_ist_am_kanal_tag(uhr, monkeypatch):
         await ds.db.commit()
         live_wetter._lernfaktor_cache.clear()
         neu = (await pg.eedc_mae_prozent(ds.db, ds.aid, heute=heute),
-               (await prognosen.get_prognosen_genauigkeit(anlage_id=ds.aid, tage=30, ausreisser_ausblenden=False,
-                                                          db=ds.db)).model_dump(),
+               (await prognose_guete.get_guete(anlage_id=ds.aid, tage=30, stand="vortag", db=ds.db)).model_dump(),
                await live_wetter._get_lernfaktor_detail(ds.aid, ds.db, heute=heute))
         live_wetter._lernfaktor_cache.clear()
         bestand_ist = await ks.pv_ist_je_tag(ds.db, ds.aid, tz)
     assert kanal and all(ist[d] == pytest.approx(summe_pv_bkw_kwh(k.komponenten_kwh)) for d, k in kanal.items() if d in ist)
-    eintrag = {e.datum: e for e in gen.tage}[TAG.isoformat()]
-    assert eintrag.ist_kwh == round(ist[TAG], 1)
+    eintrag = {e.datum: e for e in gen.tage_liste}[TAG.isoformat()]
+    assert eintrag.ist_kwh == pytest.approx(ist[TAG])
     assert heute_zeilen and all(ist_beginn_raster(z) for z in heute_zeilen)
     assert bestand_ist == {z.datum: (summe_pv_bkw_kwh(z.komponenten_kwh) if z.komponenten_kwh else None) for z in tz}
     assert neu[0][1] > 0 and neu[2].faktor is not None
@@ -659,7 +654,7 @@ async def test_ist_heute_regelmarke_wie_tage_werte(uhr, monkeypatch):
             TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == heute,
         ).values(verworfen={"pv": {"grund": "probe"}}))
         await ds.db.commit()
-        zeilen = await prognosen.stunden_der_tage(ds.db, ds.aid, heute, heute, felder=("pv_kw",))
+        zeilen = await ks.stunden_der_tage(ds.db, ds.aid, heute, heute, felder=("pv_kw",))
         kanal = await prognosen._ist_heute(ds.db, ds.aid, heute, jetzt, zeilen)
         await _kanal_loeschen(ds)
         # Der Bestandstag ist neu aggregiert (S5b) — dieselbe Marke wieder gesetzt.
@@ -667,9 +662,240 @@ async def test_ist_heute_regelmarke_wie_tage_werte(uhr, monkeypatch):
             TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == heute,
         ).values(verworfen={"pv": {"grund": "probe"}}))
         await ds.db.commit()
-        zeilen_b = await prognosen.stunden_der_tage(ds.db, ds.aid, heute, heute, felder=("pv_kw",))
+        zeilen_b = await ks.stunden_der_tage(ds.db, ds.aid, heute, heute, felder=("pv_kw",))
         bestand = await prognosen._ist_heute(ds.db, ds.aid, heute, jetzt, zeilen_b)
     assert zeilen and all(ist_beginn_raster(z) for z in zeilen)
     assert kanal.ist_heute_kwh == pytest.approx(sum(z.pv_kw for z in zeilen if z.pv_kw is not None))
     assert not kanal.ist_unvollstaendig
     assert bestand.ist_unvollstaendig and not any(ist_beginn_raster(z) for z in zeilen_b)
+
+
+async def _n852_lage(ds, heute: date, jetzt: datetime, monkeypatch) -> dict:
+    """Ein Messpunkt der Probe N-852: Güte-Ist, rohe Stunden, das PV-Ist beider Leser (Vergleich, Kanon) und dasselbe
+    ohne die Regel (Gegenprobe: die Kategorie zeigt ins Leere)."""
+    import backend.services.prognose_kanon as pk
+    from backend.api.routes import prognosen
+    from backend.services.energie_profil import pv_ist_heute as pih
+
+    class _Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return jetzt.replace(tzinfo=tz)
+
+    tz = (await ds.db.execute(select(TagesZusammenfassung).where(
+        TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == heute))).scalars().all()
+    roh = await ks.stunden_der_tage(ds.db, ds.aid, heute, heute, felder=("pv_kw",))
+    pi = await pih.pv_ist_heute(ds.db, ds.aid, heute)
+    vergleich = await prognosen._ist_heute(ds.db, ds.aid, heute, jetzt, pi.zeilen, tagessumme_kwh=pi.summe_kwh)
+    with monkeypatch.context() as m:
+        m.setattr(pk, "datetime", _Uhr)
+        tag = SimpleNamespace(profil=SimpleNamespace(stunden_kwh=[1.0] * 24))
+        kanon = await pk._prognose_mit_heute(ds.db, SimpleNamespace(id=ds.aid), heute, [tag], 1.0)
+        m.setattr(pih, "KATEGORIE_SONSTIGE_ERZEUGUNG", "keine_kategorie")
+        ohne_regel = (await pih.pv_ist_heute(ds.db, ds.aid, heute)).profil().tageswert_kwh
+    return {"guete": (await ks.pv_ist_je_tag(ds.db, ds.aid, tz))[heute], "roh": roh, "pi": pi,
+            "ist": pi.profil().tageswert_kwh, "vergleich": vergleich.ist_heute_kwh, "kanon": kanon.ist_bisher_kwh,
+            "ohne_regel": ohne_regel, "roh_summe": sum(z.pv_kw for z in roh if z.pv_kw is not None),
+            **await _n853_lernen(ds, heute, monkeypatch), **await _n854_tag(ds, heute, monkeypatch)}
+
+
+async def _n853_lernen(ds, heute: date, monkeypatch) -> dict:
+    """N-853 auf derselben Lage: die Lernstunden des Korrekturprofils (``lade_ist_wetter_stunden``, Stunden des Tages)
+    und das Tages-IST des Skalars — mit der Regel und ohne sie (Gegenprobe: die Kategorie zeigt ins Leere)."""
+    from backend.services import korrekturprofil_aggregator as ka
+    from backend.services.energie_profil import pv_ist_heute as pih
+
+    await ds.db.execute(update(TagesZusammenfassung).where(
+        TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == heute).values(lern_soll_kwh=20.0))
+    await ds.db.commit()
+
+    async def _messen() -> tuple:
+        merken.leeren()
+        p = await pih.pv_stunden_der_tage(ds.db, ds.aid, heute, heute, felder=ka._IST_WETTER_FELDER)
+        stunden = [s for s in await ka.lade_ist_wetter_stunden(ds.db, ds.aid, [heute]) if s[0] == heute]
+        skalar = (await ka._lade_tagesist_skalar(ds.db, ds.aid, heute, heute + timedelta(days=1)))[heute][0]
+        return p, sum(s[2] for s in stunden if s[2] is not None), len(stunden), skalar
+
+    p, lern, n, skalar = await _messen()
+    with monkeypatch.context() as m:
+        m.setattr(pih, "KATEGORIE_SONSTIGE_ERZEUGUNG", "keine_kategorie")
+        _p, lern_ohne, n_ohne, skalar_ohne = await _messen()
+    return {"lern_p": p, "lern": lern, "lern_n": n, "skalar": skalar, "lern_ohne_regel": lern_ohne,
+            "lern_n_ohne_regel": n_ohne, "skalar_ohne_regel": skalar_ohne}
+
+
+async def _n853_verdeckte_luecke(ds, monkeypatch) -> dict:
+    """N-853 «Spanne der PV-Zähler»: ein Erfassungs-Stillstand aller Zähler außer dem BHKW (25.06. 10–12 Uhr, Nachtrag
+    13 Uhr; die Zähler fein gestellt wie ``test_n799_stillstand_lesestelle._fein``) — das weiter liefernde BHKW verdeckt
+    ihn in den Mischzeilen; die PV-Stunden ohne sonstige Erzeuger tragen die Marke (Fenster ohne den BHKW-Zähler).
+    Gegenprobe: ohne die Regel trägt auch die Lesestelle sie nicht."""
+    from sqlalchemy import text
+
+    from backend.services import korrekturprofil_aggregator as ka
+    from backend.services.energie_profil import pv_ist_heute as pih
+
+    tag, beginn = date(2026, 6, 25), int(datetime(2026, 6, 25, 10).timestamp())
+    kanaele = (await ds.db.execute(text(
+        "SELECT id FROM kanal WHERE anlage_id = :a AND art = 'sum' AND key NOT LIKE :abg AND key NOT LIKE :bhkw"),
+        {"a": ds.aid, "abg": "abgeleitet:%", "bhkw": "inv:%:erzeugung_kwh"})).scalars().all()
+    for kid in kanaele:
+        await ds.db.execute(text("UPDATE kanal_statistik SET sum = sum * 1.00731 WHERE kanal_id = :k"), {"k": kid})
+        await ds.db.execute(text(
+            "UPDATE kanal_statistik SET sum = (SELECT s2.sum FROM kanal_statistik s2 WHERE s2.kanal_id = :k "
+            "AND s2.start_ts = :vor) WHERE kanal_id = :k AND start_ts >= :a AND start_ts < :b"),
+            {"k": kid, "vor": beginn - 3600, "a": beginn, "b": beginn + 3 * 3600})
+    await ds.db.commit()
+    merken.invalidiere(ds.aid)
+
+    async def _pv_spannen() -> dict:
+        merken.leeren()
+        p = await pih.pv_stunden_der_tage(ds.db, ds.aid, tag, tag, felder=ka._IST_WETTER_FELDER)
+        return {z.stunde: (z.spannen or {}).get("pv") for z in p.zeilen if z.datum == tag and 10 <= z.stunde <= 13}
+
+    misch = {z.stunde: (z.spannen or {}).get("pv") for z in await ks.stunden_der_tage(ds.db, ds.aid, tag, tag,
+                                                                                      felder=("pv_kw",))}
+    lesestelle = await _pv_spannen()
+    lern = {s[1]: s[6] for s in await ka.lade_ist_wetter_stunden(ds.db, ds.aid, [tag]) if s[0] == tag}
+    with monkeypatch.context() as m:
+        m.setattr(pih, "KATEGORIE_SONSTIGE_ERZEUGUNG", "keine_kategorie")
+        ohne_regel = await _pv_spannen()
+    return {"misch": misch, "lesestelle": lesestelle, "lern_slot_14": lern.get(14), "ohne_regel": ohne_regel}
+
+
+async def _n861_vergleichstage(ds, monkeypatch) -> dict:
+    """N-861 auf derselben Lage (nach ``_n853_verdeckte_luecke``, die Zähler fein gestellt): die Tage, die der
+    Tagesvergleich der PV (``tage_ohne_tagesvergleich``, Leser der Prognose-Güte) auslässt — vor und nach zwei Stellungen:
+    eine Lücke über Mitternacht nur am BHKW-Zähler (Zeile 21.06. 23:00 fehlt) und ein Erfassungs-Stillstand aller Zähler
+    außer dem BHKW über Mitternacht (27.06. 14:00 … 28.06. 09:00 unverändert, Nachtrag 10:00). Je mit der Regel und ohne
+    sie (Gegenprobe: die Kategorie zeigt ins Leere)."""
+    from sqlalchemy import text
+
+    from backend.services.energie_profil import pv_ist_heute as pih
+    from backend.services.energie_profil.vergleichstage import tage_ohne_tagesvergleich
+
+    async def _messen() -> tuple[set, set]:
+        merken.leeren()
+        mit = await tage_ohne_tagesvergleich(ds.db, ds.aid, "pv", von=date(2026, 6, 18), bis=date(2026, 6, 30))
+        with monkeypatch.context() as m:
+            m.setattr(pih, "KATEGORIE_SONSTIGE_ERZEUGUNG", "keine_kategorie")
+            merken.leeren()
+            ohne = await tage_ohne_tagesvergleich(ds.db, ds.aid, "pv", von=date(2026, 6, 18), bis=date(2026, 6, 30))
+        return mit, ohne
+
+    vorher, vorher_ohne_regel = await _messen()
+    bhkw = (await ds.db.execute(text("SELECT id FROM kanal WHERE anlage_id = :a AND art = 'sum' AND key LIKE :bhkw"),
+                                {"a": ds.aid, "bhkw": "inv:%:erzeugung_kwh"})).scalars().all()
+    await ds.db.execute(text("DELETE FROM kanal_statistik WHERE kanal_id = :k AND start_ts = :t"),
+                        {"k": bhkw[0], "t": int(datetime(2026, 6, 21, 23).timestamp())})
+    beginn = int(datetime(2026, 6, 27, 14).timestamp())
+    kanaele = (await ds.db.execute(text(
+        "SELECT id FROM kanal WHERE anlage_id = :a AND art = 'sum' AND key NOT LIKE :abg AND key NOT LIKE :bhkw"),
+        {"a": ds.aid, "abg": "abgeleitet:%", "bhkw": "inv:%:erzeugung_kwh"})).scalars().all()
+    for kid in kanaele:
+        await ds.db.execute(text(
+            "UPDATE kanal_statistik SET sum = (SELECT s2.sum FROM kanal_statistik s2 WHERE s2.kanal_id = :k "
+            "AND s2.start_ts = :vor) WHERE kanal_id = :k AND start_ts >= :a AND start_ts < :b"),
+            {"k": kid, "vor": beginn - 3600, "a": beginn, "b": beginn + 20 * 3600})
+    await ds.db.commit()
+    merken.invalidiere(ds.aid)
+    nachher, nachher_ohne_regel = await _messen()
+    return {"bhkw_kanaele": len(bhkw), "vorher": vorher, "vorher_ohne_regel": vorher_ohne_regel, "nachher": nachher,
+            "nachher_ohne_regel": nachher_ohne_regel}
+
+
+async def _n854_tag(ds, heute: date, monkeypatch) -> dict:
+    """N-854 auf derselben Lage: Tageswerte (spez. Ertrag) und Tagesdetail (SOLL-Erreichung; PV-SOLL gestellt 20 kWh,
+    ohne Lernfaktor) — mit der Regel und ohne sie (Gegenprobe: der Layer gibt die Bilanz-Erzeugung durch)."""
+    import backend.core.berechnungen as cb
+    from backend.api.routes import live_wetter
+    from backend.api.routes.energie_profil.tag import get_tag_detail
+    from backend.services.energie_profil import tage_werte as tw
+
+    await ds.db.execute(update(TagesZusammenfassung).where(
+        TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == heute).values(pv_prognose_kwh=20.0))
+    await ds.db.commit()
+    anlage = await ds.db.get(Anlage, ds.aid)
+
+    async def _messen() -> tuple:
+        merken.leeren()
+        zeile = next(z for z in await tw.baue_tage_werte(ds.db, anlage, heute, heute) if z.datum == heute)
+        return zeile, (await get_tag_detail(ds.aid, heute, ds.db)).soll_erreichung_prozent
+
+    with monkeypatch.context() as m:
+        m.setattr(live_wetter, "_get_lernfaktor", _ohne_lernfaktor)
+        zeile, soll = await _messen()
+        m.setattr(tw, "pv_erzeugung_ohne_sonstige_kwh", lambda e, *_: e)
+        m.setattr(cb, "pv_erzeugung_ohne_sonstige_kwh", lambda e, *_: e)
+        zeile_ohne_regel, soll_ohne_regel = await _messen()
+    return {"zeile": zeile, "soll": soll, "zeile_ohne_regel": zeile_ohne_regel, "soll_ohne_regel": soll_ohne_regel}
+
+
+async def _ohne_lernfaktor(*_a, **_k):
+    return None
+
+
+async def test_n852_pv_ist_heute_ohne_sonstige_erzeuger(uhr, monkeypatch):
+    """N-852: das Ist der Nachführung (Kanon) und von *Prognosen → Vergleich* ist PV-Module + Balkonkraftwerk ohne
+    sonstige Erzeuger. Form M10 (BHKW, Kategorie erzeuger, 0,25 kWh je Stunde neben PV und BKW): am Kanal-Tag je Stunde
+    die Summe der PV-Komponenten, am Bestandstag die Tagessumme der PV-Zähler (``pv_ist_je_tag``) — beide gleich dem
+    Güte-Ist; ``pv_kw`` selbst trägt das BHKW weiter (24 × 0,25 kWh). Gegenprobe je Tagesart: ohne die Regel stünde das
+    BHKW im Ist.
+
+    N-854 auf derselben Lage (Cockpit → Tag): «SOLL-Erreichung» und «Spez. Ertrag» des Tages zählen die PV-Module und
+    Balkonkraftwerke, nicht das BHKW; die angezeigte Erzeugung der Bilanz trägt es weiter. Gegenprobe im selben Test:
+    ohne die Regel stünde das BHKW im Zähler beider Quoten.
+
+    N-853 auf derselben Lage (Korrekturprofil): die Lernstunden und das Tages-IST des Skalars zählen das BHKW nicht — am
+    Kanal-Tag je Stunde die PV, am Bestandstag fällt der Tag aus den Stunden-Pools und der Skalar nimmt die Tagessumme
+    der PV-Zähler; ein Erfassungs-Stillstand, den das weiter liefernde BHKW in den Mischzeilen verdeckt, trägt in den
+    PV-Stunden seine Marke. Gegenproben im selben Test: ohne die Regel stünde das BHKW im Lernen und die Lücke wäre verdeckt."""
+    heute = date(2026, 7, 2)
+    jetzt = datetime(2026, 7, 2, 23, 30)
+    async with kg.datenstand("achsen", "M10", "HA", teilen=True) as ds:
+        kanal = await _n852_lage(ds, heute, jetzt, monkeypatch)
+        luecke = await _n853_verdeckte_luecke(ds, monkeypatch)
+        vergleich = await _n861_vergleichstage(ds, monkeypatch)
+        await _kanal_loeschen(ds)
+        bestand = await _n852_lage(ds, heute, jetzt, monkeypatch)
+    assert all(ist_beginn_raster(z) for z in kanal["roh"]) and kanal["pi"].summe_kwh is None
+    assert not any(ist_beginn_raster(z) for z in bestand["roh"]) and bestand["pi"].summe_kwh is not None
+    for lage in (kanal, bestand):
+        assert lage["roh_summe"] - lage["ist"] == pytest.approx(6.0, abs=0.02)          # das BHKW steht in pv_kw
+        assert lage["ist"] == pytest.approx(lage["guete"], abs=0.02)                   # das Ist = Güte-Ist
+        assert lage["vergleich"] == lage["ist"] and lage["kanon"] == round(lage["ist"], 1)
+        assert lage["ohne_regel"] == pytest.approx(lage["roh_summe"])                   # Gegenprobe: Regel weg ⇒ BHKW im Ist
+        z, z_ohne = lage["zeile"], lage["zeile_ohne_regel"]
+        pv = z.pv_anlage + z.bkw
+        assert z.sonstiges_erzeugung == pytest.approx(6.0, abs=0.02)                    # das BHKW lieferte
+        assert z.erzeugung - pv == pytest.approx(6.0, abs=0.02)                         # Bilanz-Erzeugung trägt es weiter
+        assert lage["soll"] == pytest.approx(pv / 20.0 * 100)                           # SOLL-Erreichung nur PV
+        assert z.spezErtrag == pytest.approx(z_ohne.spezErtrag * pv / z.erzeugung, abs=0.006)  # spez. Ertrag nur PV
+        assert lage["soll_ohne_regel"] == pytest.approx(z.erzeugung / 20.0 * 100)       # Gegenprobe: BHKW im Zähler
+        assert z_ohne.spezErtrag > z.spezErtrag and z_ohne.erzeugung == z.erzeugung
+    # N-853: die Lernstunden und das Tages-IST des Skalars ohne das BHKW — am Kanal-Tag je Stunde die PV, am Bestandstag
+    # fällt der Tag aus den Stunden-Pools und der Skalar nimmt die Tagessumme der PV-Zähler (Güte-Ist).
+    assert kanal["lern"] == pytest.approx(kanal["guete"], abs=0.03) and kanal["lern_n"] > 0
+    assert kanal["skalar"] == pytest.approx(kanal["guete"], abs=0.03) and not kanal["lern_p"].ohne_pv_stunden
+    assert bestand["lern_n"] == 0 and heute in bestand["lern_p"].ohne_pv_stunden
+    assert bestand["skalar"] == pytest.approx(bestand["guete"]) and bestand["lern_p"].tagessumme[heute] == bestand["guete"]
+    for lage in (kanal, bestand):                                                       # Gegenprobe: BHKW im Lernen
+        assert lage["lern_n_ohne_regel"] > 0
+        assert lage["skalar_ohne_regel"] - lage["skalar"] == pytest.approx(6.0, abs=0.03)
+    assert kanal["lern_ohne_regel"] - kanal["lern"] > 5.0
+    # Die PV-Zählerlücke, die das BHKW in den Mischzeilen verdeckt, trägt in den PV-Stunden ihre Marke (Nachtrag n = 4).
+    assert luecke["misch"].get(13) is None
+    assert luecke["lesestelle"] == {10: 0, 11: 0, 12: 0, 13: 4} and luecke["lern_slot_14"] == {"pv": 4} | {
+        a: n for a, n in (luecke["lern_slot_14"] or {}).items() if a != "pv"}
+    assert all(v is None for v in luecke["ohne_regel"].values())                         # Gegenprobe: Regel weg ⇒ verdeckt
+    # N-861: der Tagesvergleich der PV bestimmt seine Tage ohne den BHKW-Zähler — ohne Lücke über Mitternacht dieselben
+    # Tage mit und ohne Regel; die Lücke nur am BHKW-Zähler nimmt keinen Tag heraus, der Stillstand der übrigen Zähler
+    # über Mitternacht beide Tage, die er berührt. Gegenprobe: ohne die Regel genau umgekehrt.
+    v = vergleich
+    assert v["bhkw_kanaele"] == 1 and v["vorher"] == v["vorher_ohne_regel"]
+    assert v["nachher"] - v["vorher"] == {date(2026, 6, 27), date(2026, 6, 28)}
+    assert v["nachher_ohne_regel"] - v["vorher"] == {date(2026, 6, 21), date(2026, 6, 22)}
+    assert v["vorher"] <= v["nachher"] and v["vorher"] <= v["nachher_ohne_regel"]
+    # Ohne Lieferung (0 oder kein Gerät) bleibt die Bilanz-Erzeugung — auch die Rundung der Komponenten bewegt nichts.
+    from backend.core.berechnungen import pv_erzeugung_ohne_sonstige_kwh as pv_ohne
+    assert pv_ohne(9.825, 9.42, 0.41, 0.0) == 9.825 and pv_ohne(9.825, 9.42, 0.41, None) == 9.825
+    assert pv_ohne(None, 9.42, 0.41, 3.0) is None and pv_ohne(18.915, 9.42, 0.41, 9.09) == pytest.approx(9.83)

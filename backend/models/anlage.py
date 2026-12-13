@@ -55,7 +55,9 @@ class Anlage(Base):
     longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     # Horizont-Profil für PVGIS (userhorizon Parameter)
-    # Flat-Liste von Elevationswerten (Grad) bei gleichmäßigen Azimut-Schritten ab Nord (0°)
+    # Flat-Liste von Höhen (Grad) bei gleichmäßigen Azimut-Schritten ab Nord (0°) im Uhrzeigersinn, Abstand 360/n.
+    # Seit 12.12.2026 48 Werte (7,5°) oder 360 Werte (1°); ältere Abrufe tragen 49 Werte (erster = letzter = Nord).
+    # Lesart, Senden, Einlesen: services/horizont_profil.py (N-871, N-872).
     horizont_daten: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
 
     # Technische Daten
@@ -114,7 +116,9 @@ class Anlage(Base):
     netz_puffer_w: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=100)
 
     # Prognosequelle pro Anlage: welche PV-Prognose-Quelle aktiv ist.
-    # "eedc" (Default, OpenMeteo × Lernfaktor), "solcast" (pur), "sfml" (pur, nur HA-Add-on)
+    # "eedc" (Default, OpenMeteo × Lernfaktor), "solcast" (pur), "sfml" und "noxcast" (pur, nur mit Home Assistant).
+    # Zulässige Werte: `services/prognose_router.py::ZULAESSIGE_PROGNOSEQUELLEN` (die Schreib-Route prüft, C3 K3-1);
+    # kein CheckConstraint — ein unbekannter Bestandswert wird gelesen und fällt mit Hinweis auf eedc zurück.
     prognose_quelle: Mapped[Optional[str]] = mapped_column(String(30), nullable=True, default="eedc")
 
     # Günstig-Schwelle der Börsenpreis-Sensoren (HA-Export): Preis muss mindestens

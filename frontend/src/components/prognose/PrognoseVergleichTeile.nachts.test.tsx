@@ -27,8 +27,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render } from '@testing-library/react'
 
-import { Pvg7TageTabelle, type PrognoseVergleichVM } from './PrognoseVergleichTeile'
-import type { PrognosenVergleich, GenauigkeitsResponse, StundenProfilEintrag } from '../../api/aussichten'
+import { Pvg7TageTabelle } from './PrognoseVergleichTabellen'
+import type { PrognoseVergleichVM } from './usePrognoseVergleich'
+import type { PrognosenVergleich, VergleichsTageAntwort, StundenProfilEintrag } from '../../api/aussichten'
 
 const profil = (werte: Record<number, number | null>): StundenProfilEintrag[] =>
   Object.entries(werte).map(([h, kw]) => ({ stunde: Number(h), kw, p10_kw: null, p90_kw: null }))
@@ -63,31 +64,18 @@ const daten = (): PrognosenVergleich => ({
 } as PrognosenVergleich)
 
 /** Historie bis einschließlich 05.08. — der Vortag ist also bekannt. */
-const genauigkeit = (): GenauigkeitsResponse => ({
-  anzahl_tage: 2,
-  tage: [
-    { datum: '2026-08-04', openmeteo_kwh: 25.0, eedc_kwh: 24.4, solcast_kwh: 42.2, ist_kwh: 31.0, ist_ausreisser: false },
-    { datum: '2026-08-05', openmeteo_kwh: 49.4, eedc_kwh: 49.3, solcast_kwh: 48.2, ist_kwh: 49.0, ist_ausreisser: false },
+const vergleichsTage = (): VergleichsTageAntwort => ({
+  tage_liste: [
+    { datum: '2026-08-04', ist_kwh: 31.0, grund: null, werte: { openmeteo: 25.0, eedc: 24.4, solcast: 42.2 }, wetter_symbol: null, temperatur_max_c: null },
+    { datum: '2026-08-05', ist_kwh: 49.0, grund: null, werte: { openmeteo: 49.4, eedc: 49.3, solcast: 48.2 }, wetter_symbol: null, temperatur_max_c: null },
   ],
-  openmeteo_mae_prozent: 8.0, openmeteo_mbe_prozent: 4.0,
-  eedc_mae_prozent: 6.0, eedc_mbe_prozent: 2.0,
-  solcast_mae_prozent: 5.0, solcast_mbe_prozent: -1.0,
-  openmeteo_asymmetrie: null, eedc_asymmetrie: null, solcast_asymmetrie: null,
-  anzahl_ausreisser: 0, ausreisser_schwelle_prozent: 50,
-} as GenauigkeitsResponse)
+  lernfaktor_lerntage: null,
+})
 
 /** Die Komponente nimmt das ViewModel, nicht die Rohdaten. */
 const vm = (): PrognoseVergleichVM => ({
   data: daten(),
-  genauigkeit: genauigkeit(),
-  genauigkeitsTage: 7,
-  genauigkeitsModus: 'kompakt',
-  genauigkeitsZeitpunkt: 'day_ahead',
-  ausreisserAusblenden: false,
-  setGenauigkeitsTage: () => {},
-  setGenauigkeitsModus: () => {},
-  setGenauigkeitsZeitpunkt: () => {},
-  setAusreisserAusblenden: () => {},
+  vergleichsTage: vergleichsTage(),
   anlageId: 1,
   reload: () => {},
 } as unknown as PrognoseVergleichVM)
@@ -153,5 +141,25 @@ describe('Prognosen-Vergleich um 00:40 Ortszeit (F-5)', () => {
     const { container } = render(<Pvg7TageTabelle vm={vm()} />)
     const vortag = zeileMit(container, '05.08.')
     expect(vortag).toContain('49,4')
+  })
+
+  it('Temperatur: zurückliegende und kommende Tage in derselben Schreibweise, ganze Grad (Tabelle und Karten)', () => {
+    // Gemessen 11.12.2026: die Zukunfts-Zeilen zeigten den Wert von Open-Meteo roh («5.5°»), die zurückliegenden die
+    // ganzen Grad der Güte-Route («2°»). Seit C5 liefert die Güte-Route den Wert wie die Tageszeile (eine Nachkommastelle)
+    // und der Client rundet beide Zeilenarten mit demselben Formatierer: 2,5 °C steht als «3°» — gestern wie morgen
+    // (vorher rundete die Route mit Pythons ``round`` zur geraden Zahl: «2°»). Hier: Vortag 2,5 °C aus der Güte-Route,
+    // morgen 2,5 °C von Open-Meteo, übermorgen 24,3 °C.
+    vi.setSystemTime(new Date('2026-08-06T10:00:00Z'))
+    const v = vm()
+    v.vergleichsTage!.tage_liste[1] = { ...v.vergleichsTage!.tage_liste[1], wetter_symbol: 'sunny', temperatur_max_c: 2.5 }
+    v.data!.openmeteo_tage[1] = { ...v.data!.openmeteo_tage[1], temperatur_max_c: 2.5 }
+    const { container } = render(<Pvg7TageTabelle vm={v} />)
+    expect(zeileMit(container, '05.08.')).toContain('3°')
+    expect(zeileMit(container, '07.08.')).toContain('3°')
+    expect(zeileMit(container, '08.08.')).toContain('24°')
+    // Weder Punkt noch Nachkommastelle — in keinem der beiden Render-Pfade (Mobil-Karten, dann Breit-Tabelle): je
+    // Temperatur-Feld (das <span> mit «°») der ganze Text.
+    const grad = [...container.querySelectorAll('span')].map(e => e.textContent ?? '').filter(t => /^-?[\d.,]+°$/.test(t))
+    expect(grad).toEqual(['3°', '24°', '3°', '24°', '3°', '24°', '3°', '24°'])
   })
 })

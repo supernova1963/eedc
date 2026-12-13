@@ -79,7 +79,7 @@ Bei fester Modellwahl versucht eedc zuerst das gewählte Modell und fällt bei f
 >
 > **Nicht mehr verfügbar (Stand Juli 2026):** Für **ECMWF Seamless**, **MeteoSwiss Seamless** und **ECMWF IFS (9 km)** liefert Open-Meteo keine Strahlungsdaten mehr. eedc erkennt das und rechnet für diese Anlagen mit `auto` weiter — die Prognose bleibt vollständig, die Modellwahl greift aber nicht. Empfehlung: **ICON Seamless** (Deutschland) bzw. **MeteoSwiss ICON-CH2** (Alpenraum).
 
-**PV-Prognose-Quelle für diese Anlage:** Hier wählst du, mit welcher Prognose eedc arbeitet — **eedc-optimiert** (Open-Meteo mit anlagenspezifischem Lernfaktor, Standard; funktioniert auch ohne Home Assistant), **Solcast** (pur, ohne eedc-Korrektur) oder **Solar Forecast ML** (pur). Die beiden letzten lesen ihre Werte aus Home Assistant und setzen deshalb eine **verbundene** Instanz voraus — als Add-on oder über einen langlebigen Zugriffstoken; Solcast geht daneben auch über einen eigenen API-Token. Ist die gewählte Quelle nicht erreichbar, rechnet eedc mit seiner eigenen Prognose weiter und sagt es. SFML geht bewusst nicht ins Genauigkeits-Ranking ein ([Prognosen §2.5](HANDBUCH_PROGNOSEN.md#25-sfml-solar-forecast-ml--sichtbar-aber-bewusst-nicht-bewertet)).
+**PV-Prognose-Quelle für diese Anlage:** Hier wählst du, mit welcher Prognose eedc arbeitet — vier Optionen: **eedc-optimiert (Standard)** (Open-Meteo mit anlagenspezifischem Lernfaktor; funktioniert auch ohne Home Assistant), **Solcast (pur, ohne Korrektur)**, **SFML (pur, aus Home Assistant)** (Solar Forecast ML) und **NoxCast (pur, aus Home Assistant)**. SFML und NoxCast lesen ihre Werte aus Home Assistant und setzen deshalb eine **verbundene** Instanz voraus — als Add-on oder über einen langlebigen Zugriffstoken; Solcast geht über die Integration in Home Assistant oder über einen eigenen API-Token. SFML und NoxCast stehen nur in der Liste, wenn eedc ihre Integration in Home Assistant erkennt; fehlt eine, sagt ein Satz unter dem Feld, warum (nicht verbunden, Erkennung läuft noch, nicht abrufbar, nicht erkannt). Nach dem Einrichten in Home Assistant kann die Erkennung bis zu 20 Minuten dauern — öffne das Formular danach neu. Ist NoxCast vorhanden, aber nicht verwendbar, steht die Option gesperrt mit dem Grund. Eine gespeicherte Wahl bleibt in der Liste stehen. Was eedc erkannt hat, steht direkt unter der Quellenwahl. Ist die gewählte Quelle nicht erreichbar, rechnet eedc mit seiner eigenen Prognose weiter und sagt es; der Daten-Checker nennt es als Hinweis. Jede Quelle zählt in der Prognosegüte gleich; bei mehreren Anlagen zählt eine Quelle aus Home Assistant nur an der Anlage, an der sie hier gewählt ist ([Prognosen §2.5](HANDBUCH_PROGNOSEN.md#25-sfml-und-noxcast--prognosen-aus-home-assistant)).
 
 **Steuerliche Behandlung:**
 
@@ -193,19 +193,28 @@ Verwalte deine Stromtarife als Tabelle mit Gültigkeitszeiträumen — die Basis
 Diese Kachel kombiniert die PVGIS-Langfristprognose mit den Wetter-Provider-Einstellungen:
 
 - **Systemverluste** (Standard 14 %, für DE typisch), **TMY-Referenz**, **optimale Ausrichtung** (berechnet Neigung/Azimut für deinen Standort).
-- **Horizontprofil (Verschattung):** beschreibt, wie hoch Berge/Gebäude/Bäume den Horizont je Himmelsrichtung verdecken — eedc zieht das bei der Langfristprognose ab. Zwei Wege:
-  - **Geländeprofil von PVGIS abrufen** — holt das Profil aus PVGIS-Geländedaten (erfasst Berge/Geländekanten, keine Gebäude/Bäume).
-  - **Eigene Datei** — lädt ein selbst erstelltes Profil hoch (pro Zeile Azimut + Elevation in Grad, `#` = Kommentar; Azimut 0–360°, Elevation 0–90°, ≥ 4 Punkte). So bildest du feste Hindernisse wie Dachkanten oder Nachbargebäude ab.
+- **Horizontprofil:** beschreibt, wie hoch der Horizont in jeder Himmelsrichtung ist. Ohne Profil rechnet PVGIS mit seinem eigenen Geländeprofil (Berge und Geländekanten aus einem Höhenmodell, rund 90 m Raster); **Gebäude und Bäume kennt PVGIS nicht**. Das Profil wirkt auf die PVGIS-Langfristprognose und steht in der Sonnenbahn (*Auswertungen → Prognose*). Zwei Wege:
+  - **Geländeprofil von PVGIS abrufen** — holt dasselbe Geländeprofil, mit dem PVGIS ohnehin rechnet. Die Prognose ändert sich dadurch praktisch nicht; du siehst das Profil dann in der Sonnenbahn.
+  - **Eigene Datei** — für Hindernisse, die im Geländemodell fehlen (Gebäude, Bäume, Dachkanten); sie ändert die Prognose. eedc liest drei Formen:
+    - eine Zeile je Richtung mit **Azimut und Höhe** in Grad, **Azimut ab Nord (0°) im Uhrzeigersinn** — 90° Ost, 180° Süd, 270° West —, aufsteigend, mit Dezimalpunkt; Trenner Leerzeichen, Tabulator oder Komma (mit Semikolon als Trenner darf das Dezimalzeichen ein Komma sein); Zeilen mit `#` und Text vor oder nach den Zahlen zählen nicht; mindestens 4 Richtungen, Höhen 0–90°;
+    - eine **Höhe je Zeile** in gleichmäßigen Schritten ab Nord — das Format, das PVGIS selbst zum Hochladen erwartet;
+    - die **Horizont-Ausgabe von PVGIS** unverändert (Text, CSV oder JSON). PVGIS zählt dort **ab Süd** (0° Süd, −90° Ost, 90° West); eedc erkennt die Ausgabe und rechnet auf Nord um.
 
-  Ist ein Profil hinterlegt, zeigt die Karte Datenpunkte sowie min/max-Elevation; **Löschen** kehrt zu den automatischen Geländedaten zurück. Das Profil bildet **feste** Hindernisse ab — eine jahreszeitlich wechselnde Verschattung (Laubbäume) ändert sich damit nicht mit.
+    Zwischen zwei Punkten rechnet PVGIS linear. eedc speichert die Datei so, dass PVGIS jede Höhe in der Richtung der Datei liest (im 7,5°-Raster von PVGIS oder in ganzen Grad). Was sich nicht eindeutig lesen lässt — Richtungen unter 0° ohne die Achse der PVGIS-Ausgabe, Richtungen, die nicht von Zeile zu Zeile ansteigen, eine Spalte mit Dezimalkomma, Dateien im Format `.hor` (PVsyst, Meteonorm; wo dort 0° liegt, ist nicht einheitlich) —, lehnt eedc mit einer Meldung ab, die das erwartete Format nennt.
+
+  Ist ein Profil hinterlegt, zeigt die Karte die Zahl der Punkte und die kleinste und größte Höhe; **Löschen** kehrt zum Geländeprofil von PVGIS zurück. Ersetzt du ein Profil durch eine andere Datei, rufe die PVGIS-Prognose danach neu ab („Neue Prognose abrufen") — der nächtliche Neuabruf (Kasten unten) sieht nur, ob ein Profil hinzugekommen oder entfernt ist. Das Profil bildet **feste** Hindernisse ab — eine jahreszeitlich wechselnde Verschattung (Laubbäume) ändert sich damit nicht mit.
+
+  > **Bis Version 4.3.x** las eedc eine hochgeladene Datei nur teilweise: Richtungen unter 0° fielen weg, die übrigen Höhen wurden gleichmäßig ab Nord verteilt — aus der Horizont-Ausgabe von PVGIS blieb so etwa die Hälfte, um bis zu 180° verdreht. Solche Profile meldet der Daten-Checker („Das hochgeladene Horizontprofil ist vielleicht in falschen Richtungen gespeichert"); lade die Datei neu hoch oder lösche das Profil und rufe danach die PVGIS-Prognose neu ab. Ein mit „Geländeprofil von PVGIS abrufen" geholtes Profil sendet eedc seit 4.4.0 ohne den doppelten Nordpunkt, in den richtigen Richtungen; vorher lag es um bis zu 7,3° verdreht. Die Wirkung auf die Prognose ist klein — wer sie mitnehmen will, ruft die Prognose einmal neu ab.
 - **Wetter-Provider** (für Autofill/historische Werte): Auto (Bright Sky DE, sonst Open-Meteo), Bright Sky (DWD), Open-Meteo, Open-Meteo Solar (GTI-basiert für geneigte Module).
 - **Prognose-Historie:** Jeder Abruf wird gespeichert und bleibt erhalten. **Genau einer ist „Aktiv"** und liefert die SOLL-Werte in *allen* Sichten und Berichten; über „Aktivieren" schaltest du bewusst auf einen anderen — auch auf einen **älteren**, etwa weil er mit einem genaueren Horizontprofil geholt wurde. Mehr dazu: [Prognosen §2.6](HANDBUCH_PROGNOSEN.md#26-die-aktive-pvgis-prognose--eine-und-du-bestimmst-welche).
 
 > **Die Prognose zieht selbst nach, wenn sie nicht mehr zur Anlage passt.**
-> Ändert sich die Nennleistung, die Ausrichtung, die Neigung, der Standort oder
-> das Horizontprofil, holt eedc nachts eine neue Prognose — mit **deinen**
-> eingestellten Systemverlusten, nicht mit dem Standardwert. Die bisherige
-> Prognose bleibt in der Historie und ist jederzeit wieder aktivierbar.
+> Ändert sich die Nennleistung, die Ausrichtung, die Neigung oder der Standort,
+> oder kommt ein Horizontprofil hinzu bzw. wird es gelöscht, holt eedc nachts eine
+> neue Prognose — mit **deinen** eingestellten Systemverlusten, nicht mit dem
+> Standardwert. Die bisherige Prognose bleibt in der Historie und ist jederzeit
+> wieder aktivierbar. Ersetzt du ein Profil durch eine andere Datei, rufe die
+> Prognose selbst neu ab.
 >
 > Das **Alter** einer Prognose ist dagegen kein Grund für einen Neuabruf, und
 > die Kachel warnt auch nicht mehr davor: PVGIS rechnet mit einem
@@ -219,6 +228,7 @@ Diese Kachel kombiniert die PVGIS-Langfristprognose mit den Wetter-Provider-Eins
 Der Schalter zum anonymen Teilen deiner Anlagendaten für den [Community-Vergleich](HANDBUCH_BEDIENUNG.md#5-community). Der „Teilen"-Umschalter sitzt im Block-Kopf, der Inhalt zeigt eine **Vorschau** der geteilten Daten (abgeblendet, wenn aus):
 
 - **Anonymisierung:** nur Bundesland, keine Adresse/PLZ.
+- **Öffentlich** (Text am Schalter seit 4.4.0): Die Auswertungen sind öffentlich: auf energy.raunet.eu und als offene Daten zum Herunterladen (Lizenz CC BY 4.0). Ist deine Anlage in einem Monat die einzige ihres Bundeslands oder ihrer Größenklasse, ist die dort gezeigte Zahl ihr Wert – ohne Namen, Adresse und Kennung. Löschst du deine Daten, verschwinden sie von der Seite und aus neuen Dateien; bereits heruntergeladene Dateien bleiben.
 - **Jederzeit löschbar:** „Geteilte Daten löschen“ entfernt die Daten dieser Anlage vom Community-Server und schaltet das automatische Teilen aus; die Daten in eedc bleiben. Ein in eedc gelöschter Monat verschwindet beim nächsten Teilen auch auf dem Server.
 - **Eine Anlage, ein Eintrag** (seit 4.3.5): eedc vergibt beim ersten Teilen eine zufällige Kennung und schickt sie bei jeder Übertragung mit; ändern sich Leistung, Region oder Installationsjahr, führt der Server denselben Eintrag weiter. Ohne Installationsdatum geht kein Installationsjahr mit. Die Vorschau nennt auch eedc-Version und Herkunft (Add-on oder Standalone). Die **Demo-Anlage** wird nie geteilt – der Block sagt es an Stelle des Übertragungsstatus.
 - Der Teilen-Status ist zusätzlich in der Status-Fußzeile sichtbar.

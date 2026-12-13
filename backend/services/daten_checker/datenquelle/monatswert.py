@@ -17,14 +17,22 @@ letzten abgeschlossenen Monat) —, nur abgeschlossene Monate vor dem laufenden,
   Gerät: ``InvestitionMonatsdaten.verbrauch_daten[feld]``),
 * eedc heute einen **vollen** Wert aus der Quelle hat — der Kanal des Felds deckt den ganzen Monat
   (``kanal/feld_leser.kanal_feldwerte_je_fenster``, «echte Deckung»),
-* beide um mindestens 1 kWh abweichen (``core/berechnungen/monatswert_vergleich.monatswert_weicht_ab``),
-* und der Anwender den gespeicherten Wert nicht im Monatsabschluss bewusst behalten hat (``geprueft_gegen[feld]`` mit genau
-  diesem Wert, PN 90128).
+* und beide um mindestens 1 kWh abweichen (``core/berechnungen/monatswert_vergleich.monatswert_weicht_ab``).
+
+**«Gespeicherten behalten» wirkt hier nicht (Entscheid Gernot 11.12.2026, «Bereinigen»):** eine Bestätigung im Formular
+(``geprueft_gegen[feld]``, PN 90128) blendet den Monat nicht aus und stuft ihn nicht ab — Hinweise des Daten-Checkers sind
+nicht quittierbar (Dokumentations- und Protokollfunktion). Das Formular zeigt die Bestätigung weiter am Feld.
 
 **Nachtrag N6 (P1, Abnahme Produktiv-Kopie F1):** eine Übernahme beim Einzug ohne Werte davor hinterlässt keine Zeile, aber eine
 Spur (``zuordnung_wechsel/uebernahme.py``); sie berührt die Monate ab T1 bis zum Monat der Übernahme wie eine Zeile des Einzugs
 (Anlass «Übernahme»). Gemessen vorher an der Produktiv-Kopie: Wallbox 05/2026 gespeichert 147,7 gegen die Quelle 153,20, 11/2025
 115,0 gegen 164,86 — kein Befund.
+
+**Nachholen (N-865, Entscheid Gernot 10.12.2026):** holt der nächtliche Abgleich (oder «Aus Home Assistant neu übernehmen»)
+Zeilen, die Home Assistant inzwischen vor dem bisherigen Beginn eines Felds führt (``kanal/konsistenz.fruehere_zeilen_nachholen``),
+bildet eedc die Monate ab dem neuen Beginn neu; ein gespeicherter Monatswert bleibt. Die Spur in der Marke
+(``konsistenz.NACHGEHOLT``) berührt die Monate ab dem neuen Beginn bis zum Monat des Nachholens wie eine Zeile (Anlass
+«Nachholen», ``_nachholungen``) — sonst nannte kein Befund den gespeicherten Monat (gemessen in der Probe 10.12.2026).
 
 Handgriff «Monat öffnen» (Sprung ins Formular des Monats beim Feld). **Benannt:** der Anlagen-PV-Zähler (``basis:pv_gesamt``,
 ADR-002/P7 — der gespeicherte Wert ist die Summe je Modul) und Felder ohne Kanal werden nicht geprüft.
@@ -55,6 +63,8 @@ ANLASS_WECHSEL = "dem Wechsel der Quelle am {datum}"
 #: «Ein Sensor je Feld», L10 (Abschnitt 4a): die Zeile des Einzugs (Art davor ``eingefroren``) — nach «Bisherige Werte bleiben»
 #: wie nach dem Update übernimmt eedc an diesem Tag die Werte des zugeordneten Sensors ab dem Beginn seiner Statistik.
 ANLASS_EINZUG = "der Übernahme der Werte des zugeordneten Sensors am {datum}"
+#: N-865: eedc hat Zeilen nachgeholt, die Home Assistant inzwischen vor dem bisherigen Beginn des Felds führt.
+ANLASS_NACHGEHOLT = "dem Nachholen früherer Werte aus Home Assistant am {datum}"
 
 
 @dataclass(frozen=True)
@@ -96,8 +106,8 @@ def beruehrte_monate(wechsel, heute: date) -> dict[tuple[int, int], Anlass]:
         zeit = w.erklaert_ts or w.ab_ts
         eingetragen = getattr(w, "eingetragen_ts", None)
         bis = letzter if eingetragen is None else min(letzter, (eingetragen.year, eingetragen.month))
-        art = ("einzug" if (w.vorher or {}).get("art") == ART_EINGEFROREN
-               else "tausch" if gleiche_quelle(w.vorher, w.nachher) else GRUND_FORTSETZUNG)
+        art = getattr(w, "anlass", None) or ("einzug" if (w.vorher or {}).get("art") == ART_EINGEFROREN
+                                             else "tausch" if gleiche_quelle(w.vorher, w.nachher) else GRUND_FORTSETZUNG)
         monate, anlass = _monate((w.ab_ts.year, w.ab_ts.month), bis), Anlass(art, zeit)
         for m in monate:
             if m not in aus or aus[m].zeit < anlass.zeit:
@@ -105,26 +115,26 @@ def beruehrte_monate(wechsel, heute: date) -> dict[tuple[int, int], Anlass]:
     return aus
 
 
-async def _gespeichert(db, anlage_id: int, key: str, monate: list[tuple[int, int]]) -> dict[tuple[int, int], tuple[float, dict]]:
-    """Je Monat der gespeicherte Wert des Felds und der Eintrag «bewusst behalten» (``geprueft_gegen``) — nur Monate mit Wert."""
+async def _gespeichert(db, anlage_id: int, key: str, monate: list[tuple[int, int]]) -> dict[tuple[int, int], float]:
+    """Je Monat der gespeicherte Wert des Felds — nur Monate mit Wert."""
     from backend.models.investition import InvestitionMonatsdaten
     from backend.models.monatsdaten import Monatsdaten
     from backend.services.monats_fakten.roh import netzfeld_ist_erfasst
 
     teile = key.split(":")
-    aus: dict[tuple[int, int], tuple[float, dict]] = {}
+    aus: dict[tuple[int, int], float] = {}
     if len(teile) == 2 and teile[0] == "basis" and teile[1] in _BASIS_SPALTE:
         spalte = _BASIS_SPALTE[teile[1]]
         for md in (await db.execute(select(Monatsdaten).where(Monatsdaten.anlage_id == anlage_id))).scalars():
             wert = getattr(md, spalte, None)
             if (md.jahr, md.monat) in monate and wert is not None and netzfeld_ist_erfasst(md, spalte):
-                aus[(md.jahr, md.monat)] = (float(wert), (md.geprueft_gegen or {}).get(spalte) or {})
+                aus[(md.jahr, md.monat)] = float(wert)
     elif len(teile) == 3 and teile[0] == "inv" and teile[1].isdigit():
         for imd in (await db.execute(select(InvestitionMonatsdaten).where(
                 InvestitionMonatsdaten.investition_id == int(teile[1])))).scalars():
             wert = (imd.verbrauch_daten or {}).get(teile[2])
             if (imd.jahr, imd.monat) in monate and isinstance(wert, (int, float)):
-                aus[(imd.jahr, imd.monat)] = (float(wert), (imd.geprueft_gegen or {}).get(teile[2]) or {})
+                aus[(imd.jahr, imd.monat)] = float(wert)
     return aus
 
 
@@ -135,14 +145,6 @@ async def _quelle_je_monat(db, anlage_id: int, key: str, monate: list[tuple[int,
     fenster = {date(j, m, 1): (datetime(j, m, 1), datetime(*_naechster((j, m)), 1)) for j, m in monate}
     werte = (await kanal_feldwerte_je_fenster(db, anlage_id, [key], fenster)).get(key, {})
     return {(d.year, d.month): w for d, w in werte.items()}
-
-
-def _behalten(eintrag: dict, gespeichert: float) -> bool:
-    """Hat der Anwender genau diesen gespeicherten Wert im Monatsabschluss bewusst behalten (``geprueft_gegen``)?"""
-    from backend.core.berechnungen.monatswert_vergleich import monatswert_weicht_ab
-
-    wert = eintrag.get("wert") if isinstance(eintrag, dict) else None
-    return isinstance(wert, (int, float)) and not monatswert_weicht_ab(gespeichert, wert, 0.001)
 
 
 async def ueberholte_monate(db, anlage_id: int, key: str, wechsel, heute: date) -> list[tuple[tuple[int, int], float, float, Anlass]]:
@@ -157,8 +159,8 @@ async def ueberholte_monate(db, anlage_id: int, key: str, wechsel, heute: date) 
     if not gespeichert:
         return []
     quelle = await _quelle_je_monat(db, anlage_id, key, sorted(gespeichert))
-    return [(m, g, quelle[m], beruehrt[m]) for m, (g, eintrag) in sorted(gespeichert.items())
-            if m in quelle and monatswert_weicht_ab(g, quelle[m]) and not _behalten(eintrag, g)]
+    return [(m, g, quelle[m], beruehrt[m]) for m, g in sorted(gespeichert.items())
+            if m in quelle and monatswert_weicht_ab(g, quelle[m])]
 
 
 class MonatswertUeberholtChecks:
@@ -175,6 +177,8 @@ class MonatswertUeberholtChecks:
         for key, u in (await uebernahmen(self.db, anlage.id)).items():
             if not any(w.aufgehoben_durch is None for w in je_key.get(key, ())):
                 je_key[key] = [*je_key.get(key, ()), u.als_wechsel()]     # N6 (P1): die Spur ohne Zeile
+        for key, n in (await _nachholungen(self.db, anlage.id)).items():
+            je_key[key] = [*je_key.get(key, ()), n]                      # N-865: die Spur des Nachholens
         if not je_key:
             return []
         heute = heute or date.today()
@@ -187,8 +191,30 @@ class MonatswertUeberholtChecks:
         return [_befund(feld_name(invs, key), key, m, g, q, anlass) for key, m, g, q, anlass in funde]
 
 
+async def _nachholungen(db, anlage_id: int) -> dict:
+    """Je Feld die Spur des Nachholens (``konsistenz.NACHGEHOLT`` in der Marke) wie eine Zeile «bleiben» für
+    ``beruehrte_monate``: ab dem neuen Beginn bis zum Monat des Nachholens, Anlass «nachgeholt» — nur dort, nicht gespeichert."""
+    from types import SimpleNamespace
+
+    from backend.models.kanal import Kanal, KanalNachfuellung
+    from backend.models.zuordnung_wechsel import GRUND_FORTSETZUNG
+    from backend.services.kanal.konsistenz import NACHGEHOLT
+
+    out = {}
+    for key, ergebnis in (await db.execute(select(Kanal.key, KanalNachfuellung.ergebnis).join(
+            KanalNachfuellung, KanalNachfuellung.kanal_id == Kanal.id).where(Kanal.anlage_id == anlage_id))).all():
+        n = (ergebnis or {}).get(NACHGEHOLT) if isinstance(ergebnis, dict) else None
+        try:
+            ab, eingetragen = datetime.fromtimestamp(int(n["ab"])), datetime.fromisoformat(str(n["eingetragen"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        out[key] = SimpleNamespace(aufgehoben_durch=None, grund=GRUND_FORTSETZUNG, erklaert_ts=eingetragen, ab_ts=ab,
+                                   eingetragen_ts=eingetragen, vorher={}, nachher={}, anlass="nachgeholt")
+    return out
+
+
 def _anlass_text(anlass: Anlass) -> str:
-    vorlage = {"tausch": ANLASS_TAUSCH, "einzug": ANLASS_EINZUG}.get(anlass.art, ANLASS_WECHSEL)
+    vorlage = {"tausch": ANLASS_TAUSCH, "einzug": ANLASS_EINZUG, "nachgeholt": ANLASS_NACHGEHOLT}.get(anlass.art, ANLASS_WECHSEL)
     return vorlage.format(datum=anlass.zeit.strftime("%d.%m.%Y"))
 
 

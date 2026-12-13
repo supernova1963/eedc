@@ -13,16 +13,18 @@
  * `sm:hidden`) und dass die Karten dieselben Zahlen tragen wie die Tabelle.
  * Der Hinweistext selbst darf nirgends mehr vorkommen — das ist die Zusage.
  *
- * Dazu N-128: die relative Abweichung ist gekappt, und N-782: der Zeitpunkt-Umschalter des
- * Genauigkeits-Trackings samt «nicht erhoben» (Backend-Seite: `test_genauigkeit_zeitpunkt.py`).
+ * Dazu N-128: die relative Abweichung ist gekappt. Das Genauigkeits-Tracking (N-782 Zeitpunkt, Päckchen CC Empfehlung
+ * und Wächter-Zeile) ist mit O-5 (Stufe C4) entfallen: Stand, Wächter-Satz und Mobil-Karten der Prognosegüte prüft
+ * `GueteTeile.test.tsx`; eine Empfehlung gibt es nicht mehr (O-6).
  */
 import { describe, it, expect } from 'vitest'
-import { render, fireEvent, within } from '@testing-library/react'
+import { render } from '@testing-library/react'
 
-import {
-  PvgKpiMatrix, Pvg7TageTabelle, PvgGenauigkeitsTracking, PrognoseVergleichVM,
-} from './PrognoseVergleichTeile'
-import type { PrognosenVergleich, GenauigkeitsResponse, StundenProfilEintrag } from '../../api/aussichten'
+import { PvgKpiMatrix, PvgNichtGezaehlt } from './PrognoseVergleichTeile'
+import { Pvg24hTabelle } from './PrognoseVergleichTabellen'
+import { Pvg7TageTabelle } from './PrognoseVergleichTabellen'
+import type { PrognoseVergleichVM } from './usePrognoseVergleich'
+import type { PrognosenVergleich, VergleichsTageAntwort, VergleichsTag, StundenProfilEintrag } from '../../api/aussichten'
 
 const profil = (werte: Record<number, number | null>): StundenProfilEintrag[] =>
   Object.entries(werte).map(([h, kw]) => ({ stunde: Number(h), kw, p10_kw: null, p90_kw: null }))
@@ -46,31 +48,22 @@ const daten = (over: Partial<PrognosenVergleich> = {}): PrognosenVergleich => ({
   ...over,
 })
 
-const genauigkeit = (over: Partial<GenauigkeitsResponse> = {}): GenauigkeitsResponse => ({
-  anzahl_tage: 2,
-  tage: [
-    { datum: '2026-08-03', openmeteo_kwh: 14.0, eedc_kwh: 13.6, solcast_kwh: 12.9, ist_kwh: 12.0, ist_ausreisser: false },
-    { datum: '2026-08-04', openmeteo_kwh: 11.0, eedc_kwh: 10.7, solcast_kwh: 10.2, ist_kwh: 10.5, ist_ausreisser: false },
-  ],
-  openmeteo_mae_prozent: 8.0, openmeteo_mbe_prozent: 4.0,
-  eedc_mae_prozent: 6.0, eedc_mbe_prozent: 2.0,
-  solcast_mae_prozent: 5.0, solcast_mbe_prozent: -1.0,
-  openmeteo_asymmetrie: null, eedc_asymmetrie: null, solcast_asymmetrie: null,
-  anzahl_ausreisser: 0, ausreisser_schwelle_prozent: 50,
-  ...over,
-} as GenauigkeitsResponse)
+/** Ein zurückliegender Tag des 7-Tage-Vergleichs, wie ihn die Güte-Route liefert (Stufe C4, O-10). */
+const tag = (datum: string, ist_kwh: number | null, werte: Record<string, number>): VergleichsTag => ({
+  datum, ist_kwh, grund: null, werte, wetter_symbol: null, temperatur_max_c: null,
+})
 
-const vmVon = (over: Partial<PrognosenVergleich> = {}, g?: GenauigkeitsResponse) => ({
+const vergleichsTage = (tage?: VergleichsTag[]): VergleichsTageAntwort => ({
+  tage_liste: tage ?? [
+    tag('2026-08-03', 12.0, { openmeteo: 14.0, eedc: 13.6, solcast: 12.9 }),
+    tag('2026-08-04', 10.5, { openmeteo: 11.0, eedc: 10.7, solcast: 10.2, sfml: 11.5 }),
+  ],
+  lernfaktor_lerntage: null,
+})
+
+const vmVon = (over: Partial<PrognosenVergleich> = {}, t?: VergleichsTageAntwort) => ({
   data: daten(over),
-  genauigkeit: g ?? genauigkeit(),
-  genauigkeitsTage: 7,
-  genauigkeitsModus: 'kompakt',
-  genauigkeitsZeitpunkt: 'day_ahead',
-  ausreisserAusblenden: false,
-  setGenauigkeitsTage: () => {},
-  setGenauigkeitsModus: () => {},
-  setGenauigkeitsZeitpunkt: () => {},
-  setAusreisserAusblenden: () => {},
+  vergleichsTage: t ?? vergleichsTage(),
   anlageId: 1,
   reload: () => {},
 } as unknown as PrognoseVergleichVM)
@@ -85,7 +78,6 @@ const breitContainer = (container: HTMLElement) => container.querySelector('.hid
 describe('Prognosen-Vergleich mobil — beide Render-Pfade, kein Wegsperren', () => {
   it.each([
     ['KPI-Matrix', (vm: PrognoseVergleichVM) => <PvgKpiMatrix vm={vm} />],
-    ['Genauigkeits-Tracking', (vm: PrognoseVergleichVM) => <PvgGenauigkeitsTracking vm={vm} />],
     ['7-Tage-Vergleich', (vm: PrognoseVergleichVM) => <Pvg7TageTabelle vm={vm} />],
   ])('%s: Tabelle ab sm UND Karten darunter', (_name, renderBlock) => {
     const { container } = render(renderBlock(vmVon()))
@@ -103,7 +95,6 @@ describe('Prognosen-Vergleich mobil — beide Render-Pfade, kein Wegsperren', ()
   it('der Ersatztext ist nirgends mehr im DOM', () => {
     for (const block of [
       <PvgKpiMatrix vm={vmVon()} key="a" />,
-      <PvgGenauigkeitsTracking vm={vmVon()} key="b" />,
       <Pvg7TageTabelle vm={vmVon()} key="c" />,
     ]) {
       const { container } = render(block)
@@ -126,36 +117,26 @@ describe('Prognosen-Vergleich mobil — beide Render-Pfade, kein Wegsperren', ()
     expect(mobil).toContain('VM/NM')
   })
 
-  it('Genauigkeits-Tracking: Karte je Tag mit Abweichung je Quelle', () => {
-    const { container } = render(<PvgGenauigkeitsTracking vm={vmVon()} />)
-    const mobil = mobilText(container)
-
-    // 04.08.: OM 11,0 gegen IST 10,5 → ▲ 0,5 (5 %)
-    expect(mobil).toContain('IST 10,5')
-    expect(mobil).toContain('▲ 0,5 (5 %)')
-  })
-
-  it('7-Tage-Vergleich: Karte je Tag, SFML ohne Δ', () => {
+  it('7-Tage-Vergleich: Karte je Tag, SFML mit Δ wie jede Quelle (Stufe C4, O-10)', () => {
     const { container } = render(
       <Pvg7TageTabelle vm={vmVon({ sfml_verfuegbar: true } as Partial<PrognosenVergleich>)} />
     )
     const mobil = mobilText(container)
 
-    expect(mobil).toContain('OM')
+    expect(mobil).toContain('Open-Meteo')       // C5 (Lesedurchgang Punkt 24): in der Karte der volle Name
     expect(mobil).toContain('Solcast')
     expect(mobil).toContain('SFML')
+    // SFML 11,5 gegen IST 10,5 am 04.08. — bis zur Stufe C4 stand SFML hier ohne Einwertung.
+    expect(mobil).toContain('▲ 1,0 (10 %)')
   })
 })
 
 describe('N-128 — die relative Abweichung ist gekappt', () => {
+  // Seit O-5 (Stufe C4) trägt der 7-Tage-Vergleich die Probe — das Genauigkeits-Tracking ist entfallen.
   it('zeigt „> 999 %" statt einer vierstelligen Prozentzahl', () => {
     // Ausfalltag: IST 0,2 kWh, Prognosen im normalen Bereich.
-    const g = genauigkeit({
-      tage: [
-        { datum: '2026-08-04', openmeteo_kwh: 5.0, eedc_kwh: 4.8, solcast_kwh: 4.5, ist_kwh: 0.2, ist_ausreisser: false },
-      ],
-    } as Partial<GenauigkeitsResponse>)
-    const { container } = render(<PvgGenauigkeitsTracking vm={vmVon({}, g)} />)
+    const t = vergleichsTage([tag('2026-08-04', 0.2, { openmeteo: 5.0, eedc: 4.8, solcast: 4.5 })])
+    const { container } = render(<Pvg7TageTabelle vm={vmVon({}, t)} />)
 
     expect(container.textContent).toContain('> 999 %')
     expect(container.textContent).not.toMatch(/\(\d{4,} %\)/)
@@ -164,77 +145,37 @@ describe('N-128 — die relative Abweichung ist gekappt', () => {
   })
 
   it('lässt gewöhnliche Prozentzahlen unverändert', () => {
-    const { container } = render(<PvgGenauigkeitsTracking vm={vmVon()} />)
+    const { container } = render(<Pvg7TageTabelle vm={vmVon()} />)
 
     expect(container.textContent).toContain('(5 %)')
     expect(container.textContent).not.toContain('> 999 %')
   })
 })
 
-describe('N-782 — Genauigkeits-Tracking: Zeitpunkt «Day-Ahead | Abend»', () => {
-  it('zeigt den Umschalter mit Day-Ahead als gewähltem Stand und reicht den Wechsel an das VM', () => {
-    const gesetzt: string[] = []
-    const v = { ...vmVon(), setGenauigkeitsZeitpunkt: (z: string) => gesetzt.push(z) } as unknown as PrognoseVergleichVM
-    const { getByRole } = render(<PvgGenauigkeitsTracking vm={v} />)
-    const gruppe = getByRole('group', { name: 'Zeitpunkt' })
-    expect(within(gruppe).getByRole('button', { name: 'Day-Ahead' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(within(gruppe).getByRole('button', { name: 'Abend' }))
-    expect(gesetzt).toEqual(['abend'])
+// Regel F-21 (N-869): ohne Solcast an dieser Anlage nennt der Block «Tages-/Stundenprofil» den Grund mit dem Satz der
+// Prognosegüte — keine Solcast-Spalte, keine Solcast-Zahl, kein Knopf.
+describe('N-869 — Solcast aus Home Assistant an einer Anlage, an der es nicht zählt', () => {
+  const ohneSolcast: Partial<PrognosenVergleich> = {
+    solcast_verfuegbar: false, solcast_status: null, solcast_hinweis: null, solcast_quelle: null,
+    solcast_heute_kwh: null, solcast_morgen_kwh: null, solcast_uebermorgen_kwh: null,
+    solcast_stundenprofil: [], solcast_tage: [], solcast_tageshaelften: [null, null, null],
+    quellen_nicht_gezaehlt: [{ quelle: 'solcast', grund: 'nicht_gewaehlt' }],
+  }
+
+  it('nennt den Grund im Satz der Prognosegüte; die Matrix und die Tabellen tragen kein Solcast', () => {
+    const vm = vmVon(ohneSolcast, vergleichsTage([tag('2026-08-04', 10.5, { openmeteo: 11.0, eedc: 10.7 })]))
+    const satz = render(<PvgNichtGezaehlt vm={vm} />).container.textContent
+    expect(satz).toBe('Solcast kommt aus Home Assistant und gehört zu keiner bestimmten Anlage. eedc zeigt sie nur an'
+      + ' der Anlage, deren Prognosequelle sie ist.')
+    for (const block of [<PvgKpiMatrix vm={vm} key="m" />, <Pvg24hTabelle vm={vm} key="s" />, <Pvg7TageTabelle vm={vm} key="t" />]) {
+      expect(render(block).container.textContent).not.toMatch(/Solcast|SC/)
+    }
   })
 
-  it('erklärt, was die zwei Zeitpunkte messen — und hängt die eedc-Spalte an keinen Lernfaktor', () => {
-    const { container } = render(<PvgGenauigkeitsTracking vm={vmVon({ eedc_lernfaktor: null })} />)
-    expect(container.textContent).toContain('Day-Ahead = Stand in der Nacht')
-    expect(container.textContent).toContain('per Satellit')
-    expect(container.textContent).not.toContain('Lernfaktor noch nicht verfügbar')
-  })
-
-  it('zeigt einen Tag ohne aufgezeichneten Stand als «nicht erhoben», in Tabelle und Karte', () => {
-    const g = genauigkeit({
-      tage: [
-        { datum: '2026-08-04', openmeteo_kwh: 11.0, eedc_kwh: null, solcast_kwh: 10.2, ist_kwh: 10.5, ist_ausreisser: false },
-      ],
-    } as Partial<GenauigkeitsResponse>)
-    const { container } = render(<PvgGenauigkeitsTracking vm={vmVon({}, g)} />)
-    expect(breitContainer(container)?.textContent).toContain('nicht erhoben')
-    expect(mobilText(container)).toContain('nicht erhoben')
-  })
-})
-
-describe('Päckchen CC — Zeitpunkt «Mittag», Quellen-Empfehlung, Korrektur-Wächter', () => {
-  it('bietet «Mittag» als dritten Zeitpunkt an und erklärt ihn', () => {
-    const gesetzt: string[] = []
-    const v = { ...vmVon(), setGenauigkeitsZeitpunkt: (z: string) => gesetzt.push(z) } as unknown as PrognoseVergleichVM
-    const { getByRole, container } = render(<PvgGenauigkeitsTracking vm={v} />)
-    fireEvent.click(within(getByRole('group', { name: 'Zeitpunkt' })).getByRole('button', { name: 'Mittag' }))
-    expect(gesetzt).toEqual(['mittag'])
-    expect(container.textContent).toContain('Mittag = der Stand um 12 Uhr')
-  })
-
-  it('nennt die beste Quelle aus dem Backend und den Weg zu Solcast, wenn Solcast nicht gewählt ist', () => {
-    const g = genauigkeit({ beste_quelle: 'solcast', beste_quelle_mae_prozent: 12.8, eedc_mae_prozent: 15.5, prognose_quelle: 'eedc' })
-    const { container } = render(<PvgGenauigkeitsTracking vm={vmVon({}, g)} />)
-    expect(container.textContent).toContain('Zum Zeitpunkt Day-Ahead trifft an dieser Anlage Solcast am besten (MAPE 12,8 % gegen eedc 15,5 %).')
-    expect(container.textContent).toContain('Solcast kann unter Einstellungen')
-  })
-
-  it('ohne Zusatz, wenn eedc vorn ist oder Solcast schon gewählt — ohne Empfehlung kein Satz', () => {
-    const vorn = render(<PvgGenauigkeitsTracking vm={vmVon({}, genauigkeit({ beste_quelle: 'eedc', beste_quelle_mae_prozent: 6.0 }))} />)
-    expect(vorn.container.textContent).toContain('trifft an dieser Anlage eedc am besten (MAPE 6,0 %).')
-    vorn.unmount()
-    const gewaehlt = render(<PvgGenauigkeitsTracking vm={vmVon({}, genauigkeit({ beste_quelle: 'solcast', beste_quelle_mae_prozent: 5.0, prognose_quelle: 'solcast' }))} />)
-    expect(gewaehlt.container.textContent).not.toContain('Solcast kann unter Einstellungen')
-    gewaehlt.unmount()
-    const ohne = render(<PvgGenauigkeitsTracking vm={vmVon()} />)
-    expect(ohne.container.textContent).not.toContain('am besten')
-  })
-
-  it('zeigt die Kopfzeile des Wächters nur, wenn die Korrektur ausgesetzt ist', () => {
-    const aus = genauigkeit({ korrektur_status: { ausgesetzt: true, mae_kaskade_prozent: 24.0, mae_roh_prozent: 21.0, tage: 30 } })
-    const { container, unmount } = render(<PvgGenauigkeitsTracking vm={vmVon({}, aus)} />)
-    expect(container.textContent).toContain('Korrektur ausgesetzt — die letzten 30 Tage war die Korrektur schlechter als OpenMeteo roh (MAPE 24,0 % gegen 21,0 %)')
-    unmount()
-    const an = genauigkeit({ korrektur_status: { ausgesetzt: false, mae_kaskade_prozent: 18.0, mae_roh_prozent: 21.0, tage: 30 } })
-    expect(render(<PvgGenauigkeitsTracking vm={vmVon({}, an)} />).container.textContent).not.toContain('Korrektur ausgesetzt')
+  it('fehlende Mitschrift: «keine Spalte»; ohne Grund rendert nichts', () => {
+    const vm = vmVon({ ...ohneSolcast, quellen_nicht_gezaehlt: [{ quelle: 'solcast', grund: 'keine_mitschrift' }] })
+    expect(render(<PvgNichtGezaehlt vm={vm} />).container.textContent).toMatch(/Deshalb steht hier keine Spalte\.$/)
+    expect(render(<PvgNichtGezaehlt vm={vmVon()} />).container.innerHTML).toBe('')
+    expect(render(<PvgNichtGezaehlt vm={vmVon({ quellen_nicht_gezaehlt: [] })} />).container.innerHTML).toBe('')
   })
 })

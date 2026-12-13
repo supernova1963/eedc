@@ -350,11 +350,30 @@ async def _export_sensoren(db, anlage, monkeypatch, profil):
 
 
 async def test_p7_sensor_zustand_ist_die_summe_und_traegt_das_datum(db, monkeypatch):
+    import backend.api.routes.ha_export.anlage_sensorwerte as asw
+
+    # Das Prognose-Dict trägt das Stunden-Label der Morgen-Reihe (10.12.2026) — der Fenster-Kontext ordnet den Verbrauch
+    # von morgen danach auf seine Achse.
+    dicts: list = []
+    echt = asw.berechne_prognose_export
+
+    async def _spion(*a, **kw):
+        dicts.append(await echt(*a, **kw))
+        return dicts[-1]
+    monkeypatch.setattr(asw, "berechne_prognose_export", _spion)
+
     anlage = await _anlage(db)
     wp = {h: 0.1 for h in range(24)}
     by_key = await _export_sensoren(
-        db, anlage, monkeypatch, _profil(wp_werktag=wp, referenz_hdd_kd=5.0),
+        db, anlage, monkeypatch, _profil(wp_werktag=wp, referenz_hdd_kd=5.0, wallbox_werktag={h: 0.2 for h in range(24)}),
     )
+    (p,) = dicts
+    # K3-9: das Dict trägt «Überschuss vor dem Auto» für die Route «Heute steuern» (der Kanon dieser Probe hat kein
+    # Profil ⇒ PV 0 je Stunde ⇒ 0,0; ohne gelernten Wallbox-Anteil gäbe es keinen Wert — Layer-Probe in K3-6 unten).
+    assert p["ueberschuss_vor_dem_auto_kwh"] == 0.0
+    assert p["verbrauch_morgen_stunden_label"] == list(range(24))
+    assert len(p["verbrauch_morgen_stunden_label"]) == len(p["verbrauch_morgen_stundenprofil_kwh"])
+    assert p["verbrauch_morgen_datum"] == "2026-03-19"
 
     assert "eedc_verbrauchsprognose_morgen_kwh" in by_key
     sv = by_key["eedc_verbrauchsprognose_morgen_kwh"]
@@ -455,3 +474,78 @@ async def test_p9_heute_und_morgen_teilen_den_rechenkern(db):
     assert heute.stunden_kwh == morgen.stunden_kwh
     assert heute.wp_stunden_kwh == morgen.wp_stunden_kwh
     assert heute.summe_kwh == morgen.summe_kwh
+
+
+# ── K3-6 («App: Prognose-Seiten» C3): Wallbox-Anteil und Überschuss vor dem Auto ──
+
+async def test_k3_6_wallbox_anteil_laesst_das_profil_stehen_und_traegt_den_ueberschuss_vor_dem_auto(db, monkeypatch):
+    """Der Lerner führt ``wallbox_kw`` mit: das Verbrauchsprofil bleibt Wert für Wert, wie es ohne das Feld wäre
+    (Gegenprobe: dieselben Zeilen ohne ``wallbox_kw``); ``wallbox_werktag`` ist das Stundenmittel der Stunden, die fürs
+    Profil zählen und an der Achse «wallbox» nicht gebündelt sind — eine solche Stunde ohne Wallbox-Wert zählt mit 0
+    (derselbe Nenner wie der Verbrauch des Slots). Daraus «Überschuss vor dem Auto» je Stunde
+    ``max(0; PV − max(0; Verbrauch − Wallbox-Anteil))`` (Layer); mit Anteil 0 ist er der Überschuss (Gegenprobe), ohne
+    gelernten Anteil gibt es keinen Wert."""
+    import backend.services.energie_profil.kanal_stunden as ks
+    import backend.services.live_verbrauchsprofil_service as lvs
+    from backend.core.berechnungen.heute_steuern import ueberschuss_vor_dem_auto_kwh
+    from backend.services.verbrauchsprognose_heute import ueberschuss_vor_dem_auto
+
+    anlage = await _anlage(db)
+    heute = date(2026, 3, 19)                       # Lernwoche Do 12.03. … Mi 18.03.; Sa/So 14./15.03.
+
+    class _Heute(date):
+        @classmethod
+        def today(cls):
+            return heute
+
+    monkeypatch.setattr(lvs, "date", _Heute)
+    tage = [heute - timedelta(days=i) for i in range(7, 0, -1)]
+    wallbox_tag, buendel_tag = date(2026, 3, 17), date(2026, 3, 16)
+
+    def zeile(d, h, *, mit_wallbox):
+        werktag = d.weekday() < 5
+        wb = (2.0 if d != date(2026, 3, 18) else None) if (werktag and h == 18) else (0.0 if werktag else None)
+        spannen = None
+        verbrauch = 3.0 if h == 18 else 1.0
+        if d == wallbox_tag and h == 18:
+            wb, spannen = 6.0, {"wallbox": 3}        # Lücke am Wallbox-Zähler: drei Stunden Ladung in einem Slot
+        if d == buendel_tag and h == 5:
+            wb, verbrauch, spannen = 7.0, 9.0, {"netzbezug": 3}   # Lücke am Bilanz-Zähler: zählt fürs Profil nicht
+        werte = dict(datum=d, stunde=h, raster=None, verbrauch_kw=verbrauch, waermepumpe_kw=None, temperatur_c=None,
+                     betriebsmodus_je_wp=None, komponenten=None, spannen=spannen)
+        if mit_wallbox:
+            werte["wallbox_kw"] = wb
+        return SimpleNamespace(**werte)
+
+    async def lerne(mit_wallbox):
+        async def stunden(_db, _aid, _von, _bis, felder=None):
+            assert "wallbox_kw" in felder, "Lade-Hinweis: die E-Mob-Gruppe gehört zu den Lernstunden"
+            return [zeile(d, h, mit_wallbox=mit_wallbox) for d in tage for h in range(24)]
+        monkeypatch.setattr(ks, "stunden_der_tage", stunden)
+        return await lvs._profil_from_db(anlage.id, db)
+
+    mit, ohne = await lerne(True), await lerne(False)
+    assert {k: v for k, v in mit.items() if not k.startswith("wallbox_")} == ohne, "das Profil bewegt sich nicht"
+    assert not any(k.startswith("wallbox_") for k in ohne)
+    assert "wallbox_wochenende" not in mit, "Wochenende ohne Wallbox-Stunden: kein Schlüssel"
+    wb = mit["wallbox_werktag"]
+    assert wb[18] == pytest.approx(1.5)              # (2 + 2 + 2 + 0) / 4: die gebündelte Stunde fällt heraus (sonst 2,4),
+    #                                                  die Stunde ohne Wert am 18.03. zählt mit 0 (sonst 2,0 über dem Verbrauch)
+    assert wb[5] == pytest.approx(0.0)               # die am Bilanz-Zähler gebündelte Stunde fällt für beide heraus (sonst 1,4)
+    assert mit["werktag"][18] == pytest.approx(3.0) and mit["werktag"][5] == pytest.approx(1.0)
+
+    temps = {"2026-03-19": [10.0] * 24}
+    vp = await _morgen(anlage, db, _MITTWOCH, mit, {None: _antwort(temps)})
+    vp_ohne = await _morgen(anlage, db, _MITTWOCH, ohne, {None: _antwort(temps)})
+    assert vp.stunden_kwh == vp_ohne.stunden_kwh and vp.summe_kwh == vp_ohne.summe_kwh
+    assert vp_ohne.wallbox_stunden_kwh is None
+    i18 = vp.stunden_label.index(18)
+    assert vp.wallbox_stunden_kwh[i18] == pytest.approx(1.5) and sum(vp.wallbox_stunden_kwh) == pytest.approx(1.5)
+
+    pv = [2.0 if h in (17, 18, 19) else 0.0 for h in vp.stunden_label]
+    ueberschuss = round(sum(max(0.0, p - v) for p, v in zip(pv, vp.stunden_kwh)), 1)
+    assert ueberschuss == pytest.approx(2.0)          # 17: 1,0 · 18: 0 (Verbrauch 3,0) · 19: 1,0
+    assert ueberschuss_vor_dem_auto(vp, pv) == pytest.approx(2.5)   # 18: 2,0 − (3,0 − 1,5)
+    assert ueberschuss_vor_dem_auto_kwh(pv, vp.stunden_kwh, [0.0] * len(pv)) == ueberschuss, "Gegenprobe: Anteil 0"
+    assert ueberschuss_vor_dem_auto(vp_ohne, pv) is None, "Gegenprobe: ohne gelernten Anteil kein Wert"
+    assert ueberschuss_vor_dem_auto(vp, None) is None and ueberschuss_vor_dem_auto(None, pv) is None
