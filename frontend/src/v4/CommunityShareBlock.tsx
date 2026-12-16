@@ -112,6 +112,9 @@ const MONATSWERT_FELDER: { key: keyof MonatswertPreview; label: string; einheit:
   { key: 'eauto_ladung_extern_kwh', label: 'E-Auto-Ladung extern', einheit: 'kWh' },
   { key: 'eauto_km', label: 'E-Auto gefahrene Kilometer', einheit: 'km' },
   { key: 'eauto_v2h_kwh', label: 'E-Auto V2H-Entladung', einheit: 'kWh' },
+  // E-20: das Feldpaar «Ladung je 100 km» — eine gesendete 0 steht als 0,0 da («kein Wert» für den Server).
+  { key: 'eauto_verbrauch_basis_kwh', label: 'E-Auto Ladung für „Ladung je 100 km“', einheit: 'kWh' },
+  { key: 'eauto_verbrauch_basis_km', label: 'E-Auto Kilometer für „Ladung je 100 km“', einheit: 'km' },
   { key: 'sonstiges_verbrauch_kwh', label: 'Sonstiges Stromverbrauch', einheit: 'kWh' },
 ]
 
@@ -266,7 +269,7 @@ export function CommunityShareBlockInhalt() {
   // den Hash) lädt die Vorschau neu → `bereits_geteilt` springt ohne Reload um.
   useEffect(() => ladePreview(), [ladePreview, communityHash])
 
-  // Nachsende-Status (#387 Schritt 3). Dieselbe Dep-Logik: nach einem Klick auf
+  // Hinweis nach dem Update (Fachregel C-6). Dieselbe Dep-Logik: nach einem Klick auf
   // „Jetzt übertragen" merkt sich der Server die Anlage, der Hinweis
   // verschwindet ohne Reload.
   useEffect(() => {
@@ -328,7 +331,7 @@ export function CommunityShareBlockInhalt() {
         Kennzahlen deiner Anlage im Community-Benchmark, ohne Namen und Adresse.
         Geteilt werden ausschließlich <strong>monatlich aggregierte Werte</strong> (keine
         Live- oder Tagesdaten): beim Einschalten einmalig alle vorhandenen Monatswerte,
-        danach automatisch mit jedem Monatsabschluss.
+        danach automatisch mit jedem Monatsabschluss und einmal nach jedem Update.
         {/* R18-10 (rapahl #208): Rainers Annahme war „nur der letzte Monatsabschluss
             wird übertragen" — tatsächlich sendet JEDE Übertragung alle Monate erneut
             (Server-Upsert), rückwirkende Korrekturen kommen also an. Das hier
@@ -438,18 +441,16 @@ export function CommunityShareBlockInhalt() {
                 </Button>
               </div>
             ) : nachsendenOffen ? (
-              /* #387 Schritt 3 (v4.0.22) und F-73 (17.09.2026): Wer automatisch
-                 teilt, sendet nach einem Update mit neuem Schema-Stand von
-                 selbst nach; hier steht nur, wer es einmal von Hand tun muss.
-                 Der Knopf ist derselbe wie oben (Voll-Submit), es entsteht
-                 keine zweite Übertragungsart. Der Text nennt bewusst keinen
-                 Termin und kein Feld mehr — beim ersten Lauf stand hier
-                 „ab dem 1. September", und der Satz überlebte den Termin. */
+              /* Fachregel C-6 (16.12.2026): Wer automatisch teilt, sendet einmal
+                 nach jedem Update von selbst; hier steht je Version, wer es von
+                 Hand tun muss, bis er in dieser Version übertragen hat. Der
+                 Knopf ist derselbe wie oben (Voll-Submit), es entsteht keine
+                 zweite Übertragungsart. Der Text nennt bewusst keinen Termin
+                 und kein Feld. */
               <div className="flex flex-wrap items-center gap-3">
                 <p className="text-sm text-yellow-600 dark:text-yellow-400">
-                  Seit deinem letzten Teilen hat sich geändert, was eedc der Community mitschickt
-                  oder was seither hätte gesendet werden sollen. Einmal übertragen bringt deinen
-                  Datensatz wieder auf den aktuellen Stand — danach verschwindet dieser Hinweis.
+                  eedc wurde aktualisiert. Übertrage deine Daten einmal neu, damit die Community mit
+                  dem Stand dieser Version rechnet.
                 </p>
                 <Button variant="secondary" size="sm" loading={uebertrage} onClick={jetztUebertragen}>
                   Jetzt übertragen

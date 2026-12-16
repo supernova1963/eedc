@@ -116,9 +116,9 @@ class CheckKategorie(str, Enum):
     # und keine für einzelne Strings (Nulleinspeisung, autarke Tage, Schnee, Teilbeschattung sind richtige
     # Datenlagen). Kein Reparatur-Knopf.
     PV_ZAEHLER_STEHT = "pv_zaehler_steht"
-    # Wallbox/E-Auto Phase 2a aus KONZEPT-WALLBOX-EAUTO.md: wenn EAuto-
+    # Wallbox/E-Auto Phase 2a (Archiv docs/archive/KONZEPT-WALLBOX-EAUTO-2026-08-28.md): wenn EAuto-
     # Investition UND Wallbox-Investition beide Heimladungs-Werte tragen,
-    # messen sie häufig denselben Stromfluss aus zwei Perspektiven. Die
+    # steht häufig derselbe Stromfluss zweimal da. Die
     # Read-Sites wählen die Quelle strukturell (Wallbox vorhanden → Wallbox),
     # die einmalige Migration konsolidiert Bestände in den Wallbox-Slot. Was
     # die Migration NICHT verlustfrei auflösen kann (Total auf der einen,
@@ -134,15 +134,6 @@ class CheckKategorie(str, Enum):
     # ([[feedback_kein_grosser_heiler_knopf]]): der Lauf überschreibt Tageswerte
     # und muss eine bewusste Entscheidung des Anwenders bleiben.
     EMOB_DOPPELZAEHLUNG_TAGE = "emob_doppelzaehlung_tage"
-    # #331 Phase 4: Ein Fahrzeug trägt einen gepflegten Verbrenner-Verbrauch
-    # (`eigener_verbrauch_l_100km`), aber eedc kann den elektrischen Anteil
-    # nicht bestimmen — weder ist der monatliche Fahrverbrauch (`verbrauch_kwh`)
-    # erfasst noch ein `elektrischer_fahranteil_prozent` gepflegt. Dann rechnet
-    # eedc **still 100 % elektrisch**, und Ersparnis wie CO₂ fallen zu gut aus.
-    # Das ist genau die Sorte stiller Annahme, die diese Diagnose-Linie
-    # sichtbar machen soll — melden und erklären, kein „Akzeptiert"-Knopf und
-    # keine stille Datenänderung.
-    PHEV_ANTEIL_UNBESTIMMT = "phev_anteil_unbestimmt"
     # Sensor-Mapping-Einheit (mameier1234 #674 + #200): prüft Leistung↔Energie
     # in BEIDE Richtungen über ALLE gemappten Slots, einheiten-getrieben aus
     # field_definitions (FELD_EINHEITEN). Energie-Sensor (kWh) in einem

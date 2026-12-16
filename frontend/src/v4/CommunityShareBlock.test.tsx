@@ -124,6 +124,34 @@ describe('GeteilteFelderDetail', () => {
     expect(screen.getByText(/24 Felder/)).toBeInTheDocument()
   })
 
+  it('E-20: das Feldpaar «Ladung je 100 km» steht als zwei Zeilen, auch als 0 und 0 («kein Wert»)', () => {
+    const LABELS = ['E-Auto Ladung für „Ladung je 100 km“', 'E-Auto Kilometer für „Ladung je 100 km“']
+    // Gegenprobe: ohne das Paar in der Sendung keine Zeile.
+    const { unmount } = render(<GeteilteFelderDetail v={PAYLOAD} />)
+    for (const label of LABELS) expect(screen.queryByText(label)).toBeNull()
+    unmount()
+
+    const [mai, juni] = PAYLOAD.monatswerte
+    const { unmount: weg } = render(<GeteilteFelderDetail v={{
+      ...PAYLOAD,
+      monatswerte: [mai, { ...juni, eauto_verbrauch_basis_kwh: 120, eauto_verbrauch_basis_km: 336 }],
+    }} />)
+    for (const label of LABELS) expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.getByText('120,0 kWh')).toBeInTheDocument()
+    expect(screen.getByText('336,0 km')).toBeInTheDocument()
+    expect(screen.getByText(/18 Felder/)).toBeInTheDocument()
+    weg()
+
+    // 0/0 ist ein gesendeter Wert und steht da.
+    render(<GeteilteFelderDetail v={{
+      ...PAYLOAD,
+      monatswerte: [mai, { ...juni, eauto_verbrauch_basis_kwh: 0, eauto_verbrauch_basis_km: 0 }],
+    }} />)
+    for (const label of LABELS) expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.getByText('0,0 kWh')).toBeInTheDocument()
+    expect(screen.getByText('0,0 km')).toBeInTheDocument()
+  })
+
   it('R15-8: der laufende Monat ist NICHT der Beispiel-Monat', () => {
     const heute = new Date()
     const lauf = { jahr: heute.getFullYear(), monat: heute.getMonth() + 1 }
@@ -265,5 +293,33 @@ describe('Geteilte Daten löschen (N-833 Nachtrag)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Löschen' }))
     expect(await screen.findByText('Community-Server antwortet nicht. Bitte später erneut versuchen.')).toBeInTheDocument()
     expect(refreshMock).not.toHaveBeenCalled()
+  })
+})
+
+// ─── Fachregel C-6 (16.12.2026): Text am Schalter und Hinweis nach dem Update ───
+describe('Senden nach dem Update (C-6)', () => {
+  it('Schalter nennt das Update; geteilte Anlage ohne Auto-Teilen sieht den Hinweis bis «Jetzt übertragen»', async () => {
+    aktuelleAnlage = { ...ANLAGE_NICHT_GETEILT, community_hash: 'b'.repeat(64) }
+    vi.mocked(communityApi.getPreview).mockResolvedValue({
+      vorschau: PAYLOAD, anzahl_monate: 2, community_url: 'x', bereits_geteilt: true, nicht_teilbar_grund: null,
+    })
+    vi.mocked(communityApi.getNachsendeStatus).mockResolvedValue({ erledigt: true, offen: [{ anlage_id: 1, anlagenname: 'Demo' }] })
+    shareMock.mockClear()
+    shareMock.mockResolvedValueOnce({ success: true, hinweise: [] })
+    try {
+      render(<CommunityShareBlockInhalt />)
+      expect(screen.getByText(/danach automatisch mit jedem Monatsabschluss und einmal nach jedem Update\./)).toBeInTheDocument()
+      const hinweis = await screen.findByText(/eedc wurde aktualisiert\. Übertrage deine Daten einmal neu, damit die Community mit\s+dem Stand dieser Version rechnet\./)
+      expect(hinweis).toBeInTheDocument()
+      expect(screen.queryByText(/Seit deinem letzten Teilen/)).toBeNull()
+      // Gegenprobe: nach dem Knopf verschwindet der Hinweis.
+      fireEvent.click(screen.getByText('Jetzt übertragen'))
+      await waitFor(() => expect(screen.queryByText(/eedc wurde aktualisiert/)).toBeNull())
+      expect(shareMock).toHaveBeenCalledWith(1)
+    } finally {
+      aktuelleAnlage = { ...ANLAGE_NICHT_GETEILT }
+      vi.mocked(communityApi.getPreview).mockResolvedValue(null as never)
+      vi.mocked(communityApi.getNachsendeStatus).mockResolvedValue({ erledigt: true, offen: [] })
+    }
   })
 })

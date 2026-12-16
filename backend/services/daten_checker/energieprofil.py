@@ -25,6 +25,7 @@ from backend.core.field_definitions import (
     feld_herabgestuft,
     get_feld_bedarf,
     pflicht_felder_am_geraet,
+    pv_netz_ohne_eingabe,
     sonstiges_feld_reihenfolge,
 )
 from backend.core.berechnungen.anlagen_kwp import anlagen_kwp
@@ -404,9 +405,9 @@ class EnergieprofilChecks:
         # Reihenfolge nach Typ (#214 detLAN: WP vor Wallbox), nicht DB-ID
         heute = date.today()
 
-        # Wallbox-Schwäche B (KONZEPT-WALLBOX-EAUTO.md »Bekannte Schwächen«):
+        # Wallbox-Schwäche B (Archiv docs/archive/KONZEPT-WALLBOX-EAUTO-2026-08-28.md »Bekannte Schwächen«):
         # Deckt eine aktive Wallbox mit gemapptem kWh-Zähler die Ladeenergie ab,
-        # ist ein eigener E-Auto-kWh-Zähler redundant — Phase 2a führt die
+        # ist ein kWh-Zähler an den Heim-Feldern des E-Autos redundant — Phase 2a führt die
         # Ladeenergie kanonisch an der Wallbox. Strukturelle Regel (Wallbox mit
         # Zähler vorhanden?), nicht magnitudenabhängig.
         # #425: über die eine Funktion der Beitragsschicht (verhaltensgleich zur
@@ -468,6 +469,11 @@ class EnergieprofilChecks:
             # Wallbox-kWh-Zähler gedeckt → kein eigener E-Auto-Zähler nötig.
             if inv.typ == "e-auto" and wallbox_deckt_eauto_ladung:
                 continue
+            if inv.typ == "e-auto":
+                # E-15 (Stufe 2b): genannt wird nur ein Feld, das dieses Auto führt — ein Gastfahrzeug hat keinen
+                # Fahrverbrauch (`verbrauch_kwh`), nur «Heim: gesamt» (`ladung_kwh`).
+                erwartet = [[f for f in alts if not feld_herabgestuft(inv.typ, f, inv.parameter)] for alts in erwartet]
+                erwartet = [alts for alts in erwartet if alts]
 
             # Achse C: PV/BKW über den Anlagen-Gesamtzähler gedeckt (s. oben).
             if inv.typ in ("pv-module", "balkonkraftwerk") and pv_aggregat_deckt:
@@ -655,7 +661,11 @@ class EnergieprofilChecks:
             zusatz = self._TAGES_ZUSATZFELDER.get(inv.typ)
             if not zusatz or not inv.ist_aktiv_an(heute):
                 continue
-            if inv.typ == "e-auto" and (hat_wallbox or ist_dienstlich(inv)):
+            if inv.typ == "e-auto" and (hat_wallbox or ist_dienstlich(inv)
+                                        or pv_netz_ohne_eingabe(inv.typ, inv.parameter, "ladung_pv_kwh",
+                                                                anlage.investitionen)):
+                # E-14 (15.12.2026): «Heim: PV» am privaten E-Auto ist kein Eingabefeld mehr — eine Zuordnung dort
+                # einzufordern, führte ins Leere (der PV-Anteil kommt von der Wallbox oder wird abgeleitet).
                 continue
             # B2 (05.09.2026, R1): genannt wird nur eine Größe, die eedc an
             # diesem Gerät **erwartet** — und ob es das tut, sagt die Registry

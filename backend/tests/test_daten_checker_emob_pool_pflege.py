@@ -198,9 +198,9 @@ async def test_pv_inkonsistenz_warning(db):
     """Echter Widerspruch am Auto → WARNING.
 
     ⚑ N-555 Stufe 2 (Konzept Regel 7): hier stand „PV-Anteile von Wallbox und Auto weichen
-    > 10 % ab" — nach Regel 2 misst das Auto seine eigene Ladung, verschiedene PV-Anteile
+    > 10 % ab" — nach Regel 2 trägt das Auto seine Zahl je Auto, verschiedene PV-Anteile
     sind kein Widerspruch. Der #262-Fall (Streudaten am Auto) ist jetzt gerichtet: die
-    Messungen der Autos (300 kWh) übersteigen die Wallbox (200 kWh) um mehr als die
+    Zahlen je Auto (300 kWh) übersteigen die Wallbox (200 kWh) um mehr als die
     Toleranz max(10 kWh, 10 %).
     """
     anlage = await _seed_anlage(db)
@@ -308,3 +308,13 @@ async def test_n873_eauto_km_oder_ladung_fehlt(db, monkeypatch):
     spaeter = await checker._check_eauto_km_oder_ladung_fehlt(geladen, heute=date(2025, 12, 1))
     gast_spaeter = next(e for e in spaeter if e.ziel.params["geraet"] == gast.id)
     assert "In 3 Monaten (09/2025, 10/2025, 11/2025)" in gast_spaeter.details
+    # Stufe 2a (E-15, E-16, E-19 Satz 3): dasselbe Auto als Plug-in-Hybrid ohne erfasste km bzw. als Gastfahrzeug —
+    # kein Befund mehr, der Zweitwagen bleibt (Gegenprobe oben: als Elektroauto meldet es der Checker).
+    from sqlalchemy.orm.attributes import flag_modified
+    for art in ("plug_in_hybrid", "gastfahrzeug"):
+        gast.parameter = {"fahrzeugart": art}
+        flag_modified(gast, "parameter")
+        await db.commit()
+        # ein neuer Checker: der Lauf merkt sich die Monats-Fakten (oben: ein Aufruf)
+        erg_art = await DatenChecker(db)._check_eauto_km_oder_ladung_fehlt(geladen, heute=date(2025, 11, 15))
+        assert {e.ziel.params["geraet"] for e in erg_art} == {zweit.id}, art

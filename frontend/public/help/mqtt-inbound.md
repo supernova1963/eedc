@@ -258,14 +258,14 @@ Energie-Topics:
 
 | Feld | Label | Einheit | Topic | Payload | Bedingung |
 |---|---|---|---|---|---|
-| `km_gefahren` | Gefahrene km | km | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/km_gefahren` | Zählerstand (kumuliert) | — |
-| `km_stand` | Tachostand | km | kein MQTT-Topic — nur manuell | — | — |
-| `verbrauch_kwh` | Verbrauch | kWh | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/verbrauch_kwh` | Zählerstand (kumuliert) | — |
+| `km_gefahren` | Gefahrene km — mit `plug_in_hybrid`: «Elektrisch gefahrene km» | km | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/km_gefahren` | Zählerstand (kumuliert) | `!gastfahrzeug` |
+| `km_stand` | Tachostand | km | kein MQTT-Topic — nur manuell | — | `['!gastfahrzeug', '!plug_in_hybrid']` (weich) |
+| `verbrauch_kwh` | Verbrauch | kWh | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/verbrauch_kwh` | Zählerstand (kumuliert) | `!gastfahrzeug` |
 | `ladung_pv_kwh` | Heim: PV | kWh | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/ladung_pv_kwh` | Zählerstand (kumuliert) | Anlage: `keine_dienstliche_wallbox` |
 | `ladung_netz_kwh` | Heim: Netz | kWh | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/ladung_netz_kwh` | Zählerstand (kumuliert) | Anlage: `keine_dienstliche_wallbox` |
 | `ladung_kwh` | Heim: gesamt | kWh | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/ladung_kwh` | Zählerstand (kumuliert) | Anlage: `keine_dienstliche_wallbox` |
-| `ladung_extern_kwh` | Extern | kWh | kein MQTT-Topic — Monatsabschluss (Hand oder HA-Sensor) | — | — |
-| `ladung_extern_euro` | Extern Kosten | € | kein MQTT-Topic — Monatsabschluss (Hand) | — | — |
+| `ladung_extern_kwh` | Extern | kWh | kein MQTT-Topic — Monatsabschluss (Hand oder HA-Sensor) | — | `!gastfahrzeug` |
+| `ladung_extern_euro` | Extern Kosten | € | kein MQTT-Topic — Monatsabschluss (Hand) | — | `!gastfahrzeug` |
 | `v2h_entladung_kwh` | V2H Entladung | kWh | `eedc/{anlage_id}_{name}/energy/inv/{inv_id}_{name}/v2h_entladung_kwh` | Zählerstand (kumuliert) | `v2h_faehig` |
 
 Live-Topics:
@@ -280,9 +280,10 @@ Live-Topics:
 | `restzeit_min` | Restzeit | min | `eedc/{anlage_id}_{name}/live/inv/{inv_id}_{name}/restzeit_min` | Zahl (Momentanwert) — nur Anzeige | — |
 | `zu_hause` | Zu Hause | — | `eedc/{anlage_id}_{name}/live/inv/{inv_id}_{name}/zu_hause` | Zustand: `zu_hause` (auch `home`) · `unterwegs` (auch `not_home`) — Zustands-Mitschrift (Anteil der Stunde je Wert) | — |
 
-Heimladung am Auto: entweder `ladung_pv_kwh` und `ladung_netz_kwh` oder `ladung_kwh` (gesamt, für einen Zähler, der PV
-und Netz nicht trennt — dann die beiden anderen leer lassen). Neben einer Wallbox zählt der Wert für dieses Auto, die
-Wallbox trägt den Rest.
+Heimladung am privaten E-Auto: nur `ladung_kwh` („Heim: gesamt“) — die Zahl, die Wallbox oder evcc diesem Auto
+zuordnen. Neben einer Wallbox zählt der Wert für dieses Auto, die Wallbox trägt den Rest. `ladung_pv_kwh` und
+`ladung_netz_kwh` haben am privaten E-Auto seit E-14 kein Topic mehr; den PV-Teil führt die Wallbox (`ladung_pv_kwh`
+dort). Am Dienstwagen gibt es beide Topics weiter, außer neben einer dienstlichen Wallbox.
 
 #### Wallbox
 

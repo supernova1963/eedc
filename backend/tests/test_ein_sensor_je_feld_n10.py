@@ -178,6 +178,13 @@ async def welt(db, monkeypatch, zeit: Zeit, grund: dict, a: FeldA, lage: str, *,
     w.ha_bis(P.ep(bis) - P.STUNDE)
     P.frisch(w)
     if lage in ("S", "B", "L"):
+        # E-14 (15.12.2026): an «Heim: PV/Netz» des privaten E-Autos (``inv:5``) nimmt die Route keine neue Quelle mehr an
+        # (``datenquellen._quelle_zulaessig``). Eine bestehende Zuordnung zählt weiter (Halt-Entscheid Master 15.12.2026,
+        # Option A) — die Welt legt sie deshalb wie ein Bestand von vor E-14 an, am Riegel vorbei; geprüft wird das Lesen.
+        async def _vor_e14(*_a, **_k):
+            return False
+
+        monkeypatch.setattr("backend.api.routes.datenquellen._ist_pv_netz_ohne_eingabe", _vor_e14)
         body = {"quelle": "ha_app", "entity_id": _eid(a.key, "_neu")}
         if lage != "S":
             body["grund"] = "fortsetzung" if lage == "B" else "loeschen"
@@ -482,9 +489,9 @@ async def test_regel4_strom_je_betriebsart_vor_dem_ersten_wert_des_zaehlers(dbs,
 @pytest.mark.parametrize("auto", ["gesamt", "fahrverbrauch"])
 async def test_monat_des_beginns_ist_die_summe_der_tage(dbs, monkeypatch, stehende_uhr, auto):  # noqa: F811
     """Wallbox ab T1 (02.11. 04:00, laufender Monat; die Läufe enden mit dem 02.11.), Raten verschieden (Wallbox 1,32, E-Auto 1,5).
-    ``fahrverbrauch`` (das Auto misst nur den Fahrverbrauch): *Cockpit → Monat* November (``emob_ladung_kwh``) = Σ der Tage
-    (``eauto_5`` + ``wallbox_2``) — der Monat des Beginns nimmt die Tage (``geraete_leser._beginn_im_fenster``). ``gesamt`` (das
-    Auto misst «Ladung gesamt»): es gilt die Monatsregel N-555 «eigene Messung des Autos hat im Monat Vorrang» (kein Gegenstand
+    ``fahrverbrauch`` (am Auto steht nur der Fahrverbrauch): *Cockpit → Monat* November (``emob_ladung_kwh``) = Σ der Tage
+    (``eauto_5`` + ``wallbox_2``) — der Monat des Beginns nimmt die Tage (``geraete_leser._beginn_im_fenster``). ``gesamt`` (am
+    Auto hängt eine Quelle an «Ladung gesamt»): es gilt die Monatsregel N-555 «die Zahl je Auto hat im Monat Vorrang» (kein Gegenstand
     von N10, Nachmessung Fund 3) — der Monat ist die Summe der HA-Attrappe des Autos im November. Sprengsatz (``fahrverbrauch``):
     ohne «Monat des Beginns» ⇒ der Monat ist nicht die Σ der Tage. (Nachtrag N11: bis dahin gleiche Raten, blind.)"""
     import backend.services.kanal.geraete_leser as GL

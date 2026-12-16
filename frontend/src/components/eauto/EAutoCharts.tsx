@@ -32,7 +32,7 @@ export function istRestZeile(md: InvestitionMonatsdaten): boolean {
 /** Tooltip der Rest-Kennzeichnung — ein Wortlaut für Tabelle und Probe. */
 export const REST_ZEILE_HINWEIS =
   'Für dieses Auto ist in diesem Monat nichts erfasst. eedc ordnet ihm den Rest der Wallbox zu '
-  + '(Wallbox minus die eigenen Messungen der Autos, nach Kilometern verteilt). '
+  + '(Wallbox minus die Zahlen je Auto an „Heim: gesamt“, nach Kilometern verteilt).'
   + 'Kilometer und Fahrverbrauch sind nicht erfasst.'
 
 /**
@@ -134,6 +134,16 @@ export function EAutoLadungVerlauf({ monatsdaten }: { monatsdaten: InvestitionMo
 
 /** Kostenvergleich E-Auto (Strom) vs. Verbrenner (Benzin) + Ersparnis-Zeile. */
 export function EAutoKostenvergleich({ zusammenfassung: z }: { zusammenfassung: Zusammenfassung }) {
+  // Stufe 2b (E-7, E-15, E-16): ohne Bewertung (Dienstwagen, Gastfahrzeug, Plug-in-Hybrid ohne Kilometer-Wert) liefert
+  // das Backend keine Ersparnis — leer bleibt leer, kein Vergleich mit 0 €.
+  if (z.ersparnis_vs_benzin_euro == null) {
+    return (
+      <p className="text-sm text-gray-500 dark:text-gray-400">
+        Kein Vergleich mit einem Verbrenner: ohne Kilometer-Wert, beim Dienstwagen und beim Gastfahrzeug rechnet eedc
+        keine Ersparnis.
+      </p>
+    )
+  }
   const data = [
     { name: 'E-Auto (Strom)', value: z.strom_kosten_gesamt_euro || 0, fill: GELD_COLORS.ersparnis },
     { name: 'Verbrenner (Benzin)', value: z.benzin_kosten_alternativ_euro || 0, fill: GELD_COLORS.kosten },
@@ -153,7 +163,7 @@ export function EAutoKostenvergleich({ zusammenfassung: z }: { zusammenfassung: 
       </div>
       <div className="text-center">
         <span className={`text-lg font-semibold ${GELD_TEXT_CLASS.ersparnis}`}>
-          Ersparnis: {fmtZahl(z.ersparnis_vs_benzin_euro || 0, 2)} €
+          Ersparnis: {fmtZahl(z.ersparnis_vs_benzin_euro, 2)} €
         </span>
       </div>
     </div>

@@ -40,6 +40,8 @@ from .monatsdaten import ErfassungsortChecks, MonatsdatenChecks
 from .energieprofil import EnergieprofilChecks
 from .sensoren import SensorChecks
 from .emob import EmobChecks
+from .emob_heim_zuordnung import EmobHeimZuordnungChecks
+from .emob_fahrzeugart import EmobFahrzeugartChecks
 from .waermepumpe import WaermepumpeChecks
 from .zaehler import ZaehlerChecks
 from .datenquelle import DatenquelleChecks
@@ -60,6 +62,8 @@ class DatenChecker(
     EnergieprofilChecks,
     SensorChecks,
     EmobChecks,
+    EmobHeimZuordnungChecks,
+    EmobFahrzeugartChecks,
     WaermepumpeChecks,
     ZaehlerChecks,
     DatenquelleChecks,
@@ -226,8 +230,13 @@ class DatenChecker(
         # N-873 (Issue #453): ein privates E-Auto mit Ladung ohne km (oder km ohne Energie) — zählt nicht in kWh/100 km.
         ergebnisse.extend(await self._check_eauto_km_oder_ladung_fehlt(anlage))
         ergebnisse.extend(self._check_emob_pv_ueber_gesamt(anlage))
-        ergebnisse.extend(self._check_phev_anteil_unbestimmt(anlage))
+        # E-16 (15.12.2026): `phev_anteil_unbestimmt` entfällt — eedc schätzt beim Plug-in-Hybrid keinen Fahranteil.
         ergebnisse.extend(self._check_emob_sensor_doppelmapping(anlage))
+        # E-14 (Gernot 15.12.2026): «Heim: PV/Netz» am privaten E-Auto trägt noch eine Zuordnung — lösen, Wallbox «Ladung PV».
+        ergebnisse.extend(await self._check_eauto_heim_pv_netz_zuordnung(anlage))
+        # E-15/E-16/E-19 (Stufe 2b): Kilometer eines bestehenden Hybrids bestätigen, Ladung eines Hybrids ohne km bei
+        # einem anderen Auto, Gastfahrzeug ohne Zahl, Gastfahrzeug mit Kosten.
+        ergebnisse.extend(await self._check_emob_fahrzeugart(anlage))
         ergebnisse.extend(await self._check_emob_doppelzaehlung_tage(anlage))
         ergebnisse.extend(await self._check_vergleichspreis_fehlt(anlage))
         # N-426-Nachtrag: die erste Wetterfeld-Kategorie. Anlagenweit, eine

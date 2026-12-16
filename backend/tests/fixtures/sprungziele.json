@@ -432,6 +432,18 @@
     "block": null,
     "params": {
      "geraet": 1,
+     "feld": "ladung_pv_kwh"
+    },
+    "anker": "ladung_pv_kwh"
+   },
+   "pfad": "/einstellungen/datenquellen?geraet=1&feld=ladung_pv_kwh"
+  },
+  {
+   "ziel": {
+    "bereich": "datenquellen",
+    "block": null,
+    "params": {
+     "geraet": 1,
      "feld": "leistung_w"
     },
     "anker": "leistung_w"
@@ -640,11 +652,11 @@
     "block": null,
     "params": {
      "bearbeiten": 1,
-     "feld": "elektrischer_fahranteil_prozent"
+     "feld": "entlade_vermiedener_preis_cent"
     },
-    "anker": "param_elektrischer_fahranteil_prozent"
+    "anker": "param_entlade_vermiedener_preis_cent"
    },
-   "pfad": "/einstellungen/komponenten?bearbeiten=1&feld=elektrischer_fahranteil_prozent"
+   "pfad": "/einstellungen/komponenten?bearbeiten=1&feld=entlade_vermiedener_preis_cent"
   },
   {
    "ziel": {
@@ -652,11 +664,11 @@
     "block": null,
     "params": {
      "bearbeiten": 1,
-     "feld": "entlade_vermiedener_preis_cent"
+     "feld": "fahrzeugart"
     },
-    "anker": "param_entlade_vermiedener_preis_cent"
+    "anker": "param_fahrzeugart"
    },
-   "pfad": "/einstellungen/komponenten?bearbeiten=1&feld=entlade_vermiedener_preis_cent"
+   "pfad": "/einstellungen/komponenten?bearbeiten=1&feld=fahrzeugart"
   },
   {
    "ziel": {
@@ -741,6 +753,18 @@
     "anker": "param_kennung_in_steuerung"
    },
    "pfad": "/einstellungen/komponenten?bearbeiten=1&feld=kennung_in_steuerung"
+  },
+  {
+   "ziel": {
+    "bereich": "komponenten",
+    "block": null,
+    "params": {
+     "bearbeiten": 1,
+     "feld": "km_bestaetigt_ab"
+    },
+    "anker": "param_km_bestaetigt_ab"
+   },
+   "pfad": "/einstellungen/komponenten?bearbeiten=1&feld=km_bestaetigt_ab"
   },
   {
    "ziel": {

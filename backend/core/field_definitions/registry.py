@@ -569,11 +569,20 @@ INVESTITION_FELDER: dict = {
     ],
 
     "e-auto": [
+        # E-15/E-19 Satz 5 (Stufe 2b, 15.12.2026): beim Plug-in-Hybrid heißt das Feld «Elektrisch gefahrene km» — eedc rechnet
+        # mit ihm wie beim Elektroauto (E-16); dass der Sensor nur elektrische km zählen darf, steht als Text am Feld, nicht als
+        # Befund (der Daten-Checker kennt kein Quittieren). Ein Gastfahrzeug hat keine km (Geräteklasse `gastfahrzeug`).
         {
             "feld": "km_gefahren", "label": "Gefahrene km", "einheit": "km",
             "placeholder": "z.B. 1200",
             "csv_suffix": "km",
-            "hinweis": "Gefahrene Kilometer im Monat — kumulativer km-Zähler (Auto-Integration/OBD) oder Tagessensor, sonst manuell.",
+            "bedingung": "!gastfahrzeug",
+            "label_wenn": {"plug_in_hybrid": "Elektrisch gefahrene km"},
+            "hinweis": (
+                "Gefahrene Kilometer im Monat — kumulativer km-Zähler (Auto-Integration/OBD) oder Tagessensor, sonst "
+                "manuell. Beim Plug-in-Hybrid nur die elektrisch gefahrenen Kilometer: ein zugeordneter Sensor darf nur "
+                "sie zählen, nicht den Kilometerstand des Fahrzeugs."
+            ),
         },
         # #407 (8ear): der TACHOSTAND als Handeingabe — das Zählerstand-Modell
         # aus #377 auf das Auto übertragen: eedc führt den Stand, die einzige
@@ -597,6 +606,10 @@ INVESTITION_FELDER: dict = {
             "csv_suffix": "Tachostand",
             "stand": True,
             "nur_manuell": True,
+            # E-19 Satz 5 (Stufe 2b): der Tachostand zählt alle Kilometer — beim Plug-in-Hybrid ist er erweitert (nur mit
+            # gespeichertem Wert sichtbar, kein Vorschlag daraus), beim Gastfahrzeug gibt es ihn nicht.
+            "bedingung": ["!gastfahrzeug", "!plug_in_hybrid"],
+            "weich": ("plug_in_hybrid",),
             "hinweis": (
                 "Kilometerstand am Monatsende, wie er im Auto steht. eedc rechnet "
                 "daraus die gefahrenen Kilometer (Stand dieses Monats minus Stand des "
@@ -609,62 +622,56 @@ INVESTITION_FELDER: dict = {
             "feld": "verbrauch_kwh", "label": "Verbrauch", "einheit": "kWh",
             "placeholder": "z.B. 216",
             "csv_suffix": "Verbrauch_kWh",
+            "bedingung": "!gastfahrzeug",  # E-15: kein Fahrverbrauch am Gastfahrzeug
             "hinweis": "Kumulativer kWh-Zähler des gefahrenen Energieverbrauchs (zählt fortlaufend hoch, Tagessensor geht auch) — der reine Fahrverbrauch, NICHT pro Fahrt und NICHT kWh/100 km. eedc errechnet daraus mit den km die Effizienz. Optional: fehlt der Wert, nähert eedc die kWh/100 km aus der geladenen Energie an (inkl. Ladeverluste).",
         },
-        # ⭐ N-555 Stufe 2 (Konzept Heimladung/Fahrverbrauch, Regel 2 + 8): die drei
-        # Heim-Felder werden JEDEM E-Auto angeboten, auch neben einer privaten
-        # Wallbox. Hier stand bis 26.09.2026 `bedingung_anlage: keine_wallbox`
-        # (Phase 2a, Entscheidung 1 des Wallbox-Konzepts: „die Wallbox ist die
-        # kanonische Quelle, am Auto nicht zusätzlich erfassen"). Das Modell hat sich
-        # gedreht: die Wallbox ist die SUMME (Regel 0), ein Auto mit eigener Messung
-        # trägt seine eigene Heimladung, die Wallbox den Rest (Regel 2). Ohne die
-        # Messung je Auto zählte ein Dienstwagen an der privaten Wallbox doppelt —
-        # einmal in der Stromrechnung der privaten Autos, einmal dienstlich (F4).
-        # Das Risiko, gegen das Phase 2a gebaut war (#262, Streudaten am Auto),
-        # fängt jetzt der Daten-Checker (Regel 7, „Autos zusammen mehr als die
-        # Wallbox") — er meldet, er schützt nicht (E2).
-        # Nur ein Dienstwagen neben einer dienstlichen Wallbox in Betrieb bekommt
-        # die Felder nicht (Regel 3: dort ist die Wallbox die dienstliche Ladung).
+        # ⭐ N-555 Stufe 2 (Konzept Heimladung/Fahrverbrauch, Regel 2 + 8): die Wallbox ist die SUMME
+        # (Regel 0); ein Auto, dem die Ladeseite eine eigene Zahl zuordnet, trägt sie, die Wallbox den Rest
+        # (Regel 2). Hier stand bis 26.09.2026 `bedingung_anlage: keine_wallbox` (Phase 2a). Nur ein
+        # Dienstwagen neben einer dienstlichen Wallbox in Betrieb bekommt die Felder nicht (Regel 3).
+        # ⛔ **E-14 (Gernot 13./14./15.12.2026):** «Heim: PV» und «Heim: Netz» am PRIVATEN E-Auto sind keine
+        # Eingabefelder mehr — die Registry behält sie (gespeicherte Werte, Dienstwagen E-6, CSV-Import alter
+        # Dateien); welche Fläche sie wo nicht anbietet, entscheidet `heimladung.pv_netz_ohne_eingabe`.
         {
             "feld": "ladung_pv_kwh", "label": "Heim: PV", "einheit": "kWh",
             "placeholder": "z.B. 130",
             "csv_suffix": "Ladung_PV_kWh",
             "bedingung_anlage": "keine_dienstliche_wallbox",
-            "hinweis": "Zu Hause aus PV in dieses Auto geladene Energie (kWh, kumulativ oder Tagessensor). Neben einer Wallbox: Zählt für dieses Auto. Die Wallbox trägt den Rest. Ohne Wert leitet eedc den PV-Anteil ab.",
+            "hinweis": "Nur am Dienstwagen: zu Hause aus PV in dieses Auto geladene Energie, wie die Ladeseite sie diesem Auto zuordnet (kWh, kumulativ oder Tagessensor). Am privaten E-Auto kein Eingabefeld — den PV-Teil führt die Wallbox („Ladung PV“).",
         },
         {
             "feld": "ladung_netz_kwh", "label": "Heim: Netz", "einheit": "kWh",
             "placeholder": "z.B. 50",
             "csv_suffix": "Ladung_Netz_kWh",
             "bedingung_anlage": "keine_dienstliche_wallbox",  # s. ladung_pv_kwh
-            "hinweis": "Zu Hause aus dem Netz in dieses Auto geladene Energie (kWh, kumulativ oder Tagessensor). Neben einer Wallbox: Zählt für dieses Auto. Die Wallbox trägt den Rest.",
+            "hinweis": "Nur am Dienstwagen: zu Hause aus dem Netz in dieses Auto geladene Energie, wie die Ladeseite sie diesem Auto zuordnet (kWh, kumulativ oder Tagessensor). Am privaten E-Auto kein Eingabefeld — den PV-Teil führt die Wallbox („Ladung PV“).",
         },
-        # N-555 Stufe 2 (E5, Fable-Runde 7): „Heim: gesamt" liegt auf dem BESTEHENDEN
-        # Schlüssel `ladung_kwh` — er ist in allen Pfaden schon die Gesamt-Heimladung
-        # des Autos (Kategorie, Tages-/Stundenauswahl, Heimlade-Felder, MQTT,
-        # Snapshot). Ein Wert mit Herkunft `legacy:unknown` oder ohne Herkunft ist
-        # der ALTE Gesamtwert und zählt nur ohne Wallbox (Lesezeit-Regel,
-        # `field_definitions/heimladung.py::eauto_zeile_mit_herkunft`); kein
-        # Bestand wird angefasst. Ein Zähler je Auto kennt meist nur die Summe
-        # (evcc: „Ladevorgänge: Energie [Fzg.]") — geteilt wird sie mit dem
-        # PV-Anteil der Wallbox im Monat, ohne Wallbox wie „Heim: PV/Netz" abgeleitet.
+        # N-555 Stufe 2 (E5, Fable-Runde 7): „Heim: gesamt" liegt auf dem BESTEHENDEN Schlüssel `ladung_kwh` —
+        # er ist in allen Pfaden schon die Gesamt-Heimladung des Autos (Kategorie, Tages-/Stundenauswahl,
+        # Heimlade-Felder, MQTT, Snapshot). Ein Wert mit Herkunft `legacy:unknown` oder ohne Herkunft ist der ALTE
+        # Gesamtwert und zählt nur ohne Wallbox (Lesezeit-Regel, `field_definitions/heimladung.py::ist_heim_gesamt`);
+        # kein Bestand wird angefasst. E-4b (Gernot 13./15.12.2026): die Zahl, die die Ladeseite diesem Auto
+        # zuordnet (Zähler je Ladekarte, evcc „Ladevorgänge: Energie [Fzg.]") — geteilt mit dem PV-Anteil der
+        # Wallbox im Monat, ohne Wallbox abgeleitet (BERECHNUNGEN «Heimladung und Fahrverbrauch», Regel 2).
         {
             "feld": "ladung_kwh", "label": "Heim: gesamt", "einheit": "kWh",
             "placeholder": "z.B. 180",
             "csv_suffix": "Ladung_Heim_kWh",
             "bedingung_anlage": "keine_dienstliche_wallbox",  # s. ladung_pv_kwh
-            "hinweis": "Zu Hause in dieses Auto geladene Energie gesamt (kWh, kumulativ oder Tagessensor) — für einen Zähler am Auto, der PV und Netz nicht trennt. Zählt für dieses Auto. Die Wallbox trägt den Rest. Geteilt wird mit dem PV-Anteil der Wallbox. Mit „Heim: PV“/„Heim: Netz“ leer lassen.",
+            "hinweis": "Zu Hause in dieses Auto geladene Energie – die Zahl, die Wallbox oder evcc diesem Auto zuordnen (Zähler je Ladekarte, Fahrzeug-Zähler). Die Wallbox trägt den Rest. Geteilt wird mit dem PV-Anteil der Wallbox (ohne Wallbox mit dem PV-Anteil des Tages).",
         },
         {
             "feld": "ladung_extern_kwh", "label": "Extern", "einheit": "kWh",
             "placeholder": "z.B. 36",
             "csv_suffix": "Ladung_Extern_kWh",
+            "bedingung": "!gastfahrzeug",  # E-15: ein Gastfahrzeug führt nur «Heim: gesamt»
             "hinweis": "Unterwegs geladene Energie (Autobahn, Arbeit) in kWh. Meist manuell im Monatsabschluss. Optional.",
         },
         {
             "feld": "ladung_extern_euro", "label": "Extern Kosten", "einheit": "€",
             "placeholder": "z.B. 18.00",
             "csv_suffix": "Ladung_Extern_Euro",
+            "bedingung": "!gastfahrzeug",
             "hinweis": "Kosten der externen Ladung (€). Manuell. Optional.",
         },
         # Konditionell — nur wenn v2h_faehig=true oder nutzt_v2h=true:
@@ -1067,8 +1074,8 @@ LIVE_FELDER_INV: dict = {
     "e-auto": [
         {"key": "leistung_w", "label": "Ladeleistung", "einheit": "W",
          "hinweis": "Momentane Ladeleistung des Fahrzeugs in W. Lädt das Auto an einer Wallbox mit eigenem "
-                    "Leistungssensor, zählt eedc die Ladeleistung einmal, an der Wallbox; misst das Auto mit "
-                    "eigenem Sensor, steht es darunter."},
+                    "Leistungssensor, zählt eedc die Ladeleistung einmal, an der Wallbox; hat auch das Auto "
+                    "einen Leistungssensor, steht es darunter."},
         {"key": "soc",        "label": "Ladestand",    "einheit": "%",
          "hinweis": "Ladestand der Fahrzeugbatterie in Prozent (0–100)."},
         # P-433-2b K1 (Blatt §2/§5a): was das Fahrzeug selbst meldet — Felder des Hub-Überblicks E-Auto.
