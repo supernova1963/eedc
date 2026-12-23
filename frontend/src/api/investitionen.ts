@@ -102,6 +102,8 @@ export interface ROIBerechnung {
   amortisation_annahme: string | null
   co2_einsparung_kg: number | null
   detail_berechnung: Record<string, unknown>
+  /** Symbol «siehe Daten-Checker» einer nicht bewerteten Zeile; leer, wenn bewertet. */
+  verweise?: BefundVerweis[]
   komponenten?: ROIKomponente[]  // Für PV-Systeme: aufklappbare Unterkomponenten
 }
 
@@ -109,6 +111,12 @@ export interface AmortisationsVerlaufJahr {
   jahr: number
   kapitaleinsatz_kumuliert_euro: number
   einsparung_kumuliert_euro: number
+}
+
+export interface RoiBisherImSchnittWerte {
+  roi_prozent: number | null
+  amortisation_jahre: number | null
+  jahres_ersparnis_euro: number | null
 }
 
 export interface ROIDashboardResponse {
@@ -151,6 +159,12 @@ export interface ROIDashboardResponse {
   /** Konzept §5/§8-6: die Annahme hinter Kachel, Kurve und Summenzeile. */
   amortisation_annahme: string | null
   gesamt_co2_einsparung_kg: number
+  /**
+   * Zweite Zeile unter dem Anlagenwert (23.12.2026): dieselben Werte wie die HA-Sensoren `roi_prozent`,
+   * `amortisation_jahre` und `jahres_ersparnis_euro`, gerechnet mit den Preisen der bisherigen Monate; die Zahlen
+   * oben gelten zum heutigen Tarif. `null` je Feld = kein Wert («—»); das Ganze `null` bei gewähltem Jahr.
+   */
+  bisher_im_schnitt?: RoiBisherImSchnittWerte | null
   berechnungen: ROIBerechnung[]
   // Vorgeschlagener Slider-Wert: letzter Monatsdaten-Preis (EU Weekly Oil
   // Bulletin) oder Default. Bei E-Auto-Berechnungen löst das Backend pro

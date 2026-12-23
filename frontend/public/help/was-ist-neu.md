@@ -1,11 +1,23 @@
 # Was ist neu
 
-> **Stand:** Dezember 2026 (v4.4.3)
+> **Stand:** Dezember 2026 (v4.4.4)
 > **Diese Seite** zeigt pro Version, was sich für dich als Anwender geändert hat — kürzer als der technische [CHANGELOG](https://github.com/supernova1963/eedc-homeassistant/blob/main/CHANGELOG.md), ausführlicher als die Schnellübersicht-Tabelle in der [Übersicht](BENUTZERHANDBUCH.md#was-ist-neu-seit-v316).
 >
 > **Kein Banner, kein Pop-up:** eedc zeigt diese Liste nicht ungefragt an. HA-App-Nutzer sehen den Changelog ohnehin schon im Add-on-Store, GitHub-Releases haben einen eigenen. Wer wissen will, was neu ist, schaut hier rein — Pull statt Push.
 >
 > **Lesehinweis:** Die jüngsten Versionen stehen oben. Jeder Punkt verlinkt entweder auf die zuständige Hilfe-Sektion oder direkt auf die App-Funktion (sofern erreichbar). Anker-URLs (`?doc=was-ist-neu`) sind teilbar.
+
+---
+
+## v4.4.4 — 23. Dezember 2026
+
+**Tarifwechsel mitten im Monat: du kannst den Preis des Monats eintragen.** eedc rechnet einen Monat mit dem Tarif, der am Monatsersten gilt; ein neuer Tarif ab Monatsmitte wirkt ab dem Folgemonat. Für den Wechselmonat zeigt der Monatsabschluss jetzt das Feld „Ø Strompreis“: Trag dort den Ø-Arbeitspreis aus deiner Abrechnung ein, er gilt für den Monat und seine Tage. Liegt für jeden Tag ein Netzbezug vor, bietet eedc bei Festpreis-Tarifen einen nach Tagen gewichteten Vorschlag an. Der Daten-Checker nennt den Monat, solange der Preis fehlt. Leerst du das Feld wieder, gilt der Tarif. Mehr dazu unter [Strompreise](HANDBUCH_EINSTELLUNGEN.md#22-strompreise).
+
+**Auswertungen → ROI zeigt auch den bisherigen Schnitt.** Die Kacheln rechnen mit deinem heutigen Tarif. Darunter steht jetzt „bisher im Schnitt“ mit ROI, Amortisation und €/Jahr zu den Preisen der bisherigen Monate – dieselben Werte wie deine Home-Assistant-Sensoren. Der Abstand zeigt, was die Preisänderungen ausmachen.
+
+**Auswertungen → ROI: Eine nicht bewertete Investition zeigt im Diagramm keine 0 mehr.** „Investitionen im Vergleich“ nannte dort „0 €/Jahr“ als jährliche Einsparung. Jetzt steht wie in der Tabelle „—“. Warum eedc eine Investition nicht bewertet und was du eintragen kannst, sagt der Daten-Checker: Das Symbol am „—“ in der Tabelle führt dorthin. Auch in der Spalte „Fortschritt“ steht dort jetzt „—“ statt einer Prozentzahl, in der nur die Betriebskosten standen.
+
+**Daten-Checker: Laden deine Autos zu Hause mehr als die Wallbox, beginnt der Lösungsweg an der Wallbox.** Zuerst prüfst du „Ladung gesamt“ der Wallbox, danach „Heim: gesamt“ der Autos.
 
 ---
 
