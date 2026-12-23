@@ -29,7 +29,6 @@ from backend.models.tages_energie_profil import TagesEnergieProfil, TagesZusamme
 from backend.services.einspeise_erloes_service import neg_preis_einspeisung_tageswert
 from ._shared import (
     HeatmapZelle,
-    KategorieSumme,
     KomponentenEintrag,
     MonatsAuswertungResponse,
     PeakStunde,
@@ -234,8 +233,12 @@ async def get_monatsauswertung(
     }
 
     komponenten_sum = await _komponenten_summen(db, anlage_id, von, bis, tag_rows)
-    komponenten_liste, kategorie_sum = _komponenten(komponenten_sum, inv_map, kpi.pv_sum, kpi.verbrauch_sum)
-    kategorien_liste = _kategorien(kategorie_sum, kpi.pv_sum, kpi.verbrauch_sum)
+    komponenten_liste, _ = _komponenten(komponenten_sum, inv_map, kpi.pv_sum, kpi.verbrauch_sum)
+    # Etappe 1 HA-Parität, Lauf 10: die Kategorie-Balken aus den Monats-Fakten (Regel in `monat_kategorien.py`); die
+    # Komponenten-Liste bleibt die Summe der Tageszeilen.
+    from .monat_kategorien import kategorien_des_monats
+
+    kategorien_liste = await kategorien_des_monats(db, anlage_id, jahr, monat, list(inv_map.values()))
 
     return MonatsAuswertungResponse(
         jahr=jahr,
@@ -455,13 +458,22 @@ def _kpis(mb, st: _Stunden) -> _Kpis:
 
 
 def _pv_tagesverteilung(pv_pro_tag, kanal_je_tag):
-    """Bester, schlechtester und Ø-Tag der PV; an Kanal-Tagen mit erfasster PV gilt die Kanal-Erzeugung."""
+    """Bester, schlechtester und Ø-Tag der PV; an Kanal-Tagen mit erfasster PV gilt die Kanal-Erzeugung.
+
+    HP-3 (docs/HA-PARITAET.md, Gernot 21.12.2026): ein Tag mit Lücke am Rand des PV-Zählers (Marke
+    ``KanalTag.randluecke_kategorien``, eine Stelle: ``bilanz_leser.randluecke``) zählt nicht — weder der Tag mit Teilwert
+    noch der Tag der Rückkehr mit der Menge der Lücke; beide sind Mengen des Zählers, aber keine Tagesmengen. Ein Tag mit
+    gemessener 0 zählt (Harte Regel Nr. 2 c; bis 21.12.2026 fiel er mit ``v > 0`` heraus)."""
+    from backend.services.kanal.pv_stunden import KATEGORIE_PV
+
+    je_tag = dict(pv_pro_tag)
     for d, k in kanal_je_tag.items():
         if k.bilanz.pv_erfasst:
-            pv_pro_tag[d] = k.bilanz.erzeugung_kwh
+            je_tag[d] = k.bilanz.erzeugung_kwh
+    rand = {d for d, k in kanal_je_tag.items() if KATEGORIE_PV in k.randluecke_kategorien}
 
     # Tagesverteilung PV
-    pv_tage = [v for v in pv_pro_tag.values() if v > 0]
+    pv_tage = [v for d, v in je_tag.items() if v is not None and d not in rand]
     pv_best = round(max(pv_tage), 2) if pv_tage else None
     pv_schlecht = round(min(pv_tage), 2) if pv_tage else None
     pv_schnitt = round(sum(pv_tage) / len(pv_tage), 2) if pv_tage else None
@@ -572,27 +584,3 @@ def _komponenten(komponenten_sum, inv_map, pv_sum, verbrauch_sum):
         -abs(e.kwh),
     ))
     return komponenten_liste, kategorie_sum
-
-
-def _kategorien(kategorie_sum, pv_sum, verbrauch_sum) -> list[KategorieSumme]:
-    """Erzeuger-/Verbraucher-Kategorien mit Anteil, nach Betrag absteigend; Speicher und Netz fallen heraus."""
-    kategorien_liste: list[KategorieSumme] = []
-    ERZEUGER_KAT = {k for k, (_, g, _f) in ENERGIE_KATEGORIEN.items() if g == "erzeuger"}
-    VERBRAUCHER_KAT = {k for k, (_, g, _f) in ENERGIE_KATEGORIEN.items() if g == "verbraucher"}
-    # Bidirektionale Kategorien (speicher, netz) werden nicht als Erzeuger/Verbraucher-KPI ausgewiesen,
-    # tauchen aber in der Geräteliste weiter unten auf.
-    BIDI_KAT = {"speicher", "netz"}
-    for kat, kwh in sorted(kategorie_sum.items(), key=lambda kv: -abs(kv[1])):
-        if kat in BIDI_KAT:
-            continue
-        anteil = None
-        if kat in ERZEUGER_KAT and pv_sum > 0:
-            anteil = round(abs(kwh) / pv_sum * 100, 1)
-        elif kat in VERBRAUCHER_KAT and verbrauch_sum > 0:
-            anteil = round(abs(kwh) / verbrauch_sum * 100, 1)
-        kategorien_liste.append(KategorieSumme(
-            kategorie=kat,
-            kwh=round(kwh, 2),
-            anteil_prozent=anteil,
-        ))
-    return kategorien_liste

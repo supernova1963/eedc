@@ -505,7 +505,7 @@ def test_rf52_geraete_und_feld_quellen():
     assert j["komponenten_geraete"] == {"speicher": ["A", "B"]} and j["feld_quellen"] == {"x": "b", "y": "c"}
 
 
-#: Die Schlüssel der Jahres-Antwort in ihrer Reihenfolge (am HEAD `c28461eca` gemessen; N-845 Schnitt 2: + `wp_modus_herkunft`; Stufe 2a E-Mob 15.12.2026: + die sechs Felder «nicht zugeordnet»/«Gastfahrzeuge», E-17) — die Phasen setzen die Antwort
+#: Die Schlüssel der Jahres-Antwort in ihrer Reihenfolge (am HEAD `c28461eca` gemessen; N-845 Schnitt 2: + `wp_modus_herkunft`; Stufe 2a E-Mob 15.12.2026: + die sechs Felder «nicht zugeordnet»/«Gastfahrzeuge», E-17; Etappe 1 Lauf 11 20.12.2026: + `speicher_solaranteil_ladung_kwh`/`…_netzladung_kwh`/`…_fenster`, Harte Regel Nr. 6, R-Q) — die Phasen setzen die Antwort
 #: aus Teilstücken zusammen, und die Reihenfolge ist Teil dessen, was der Golden Master `cockpit-monat` vergleicht.
 _SCHLUESSEL = """
 anlage_id anlage_name jahr monat monat_name aktualisiert_um quellen hinweise pv_erzeugung_kwh einspeisung_kwh netzbezug_kwh
@@ -515,7 +515,8 @@ autarkie_nenner_kwh autarkie_fenster eigenverbrauch_quote_prozent eigenverbrauch
 eigenverbrauch_quote_nenner_kwh eigenverbrauch_quote_fenster spez_ertrag speicher_ladung_kwh speicher_entladung_kwh
 speicher_ladung_netz_kwh speicher_wirkungsgrad_prozent speicher_vollzyklen speicher_kapazitaet_kwh
 speicher_auslastungs_basis_kwh speicher_auslastung_prozent speicher_auslastung_zaehler_kwh speicher_auslastung_nenner_kwh
-speicher_auslastung_fenster speicher_ersparnis_euro hat_speicher speicher_soc_drift_signifikant speicher_wirkungsgrad_quelle
+speicher_auslastung_fenster speicher_ersparnis_euro hat_speicher speicher_solaranteil_ladung_kwh speicher_solaranteil_netzladung_kwh speicher_solaranteil_fenster
+speicher_soc_drift_signifikant speicher_wirkungsgrad_quelle
 speicher_effektiver_ladepreis_cent speicher_effektiver_ladepreis_quelle speicher_ladung_netz_kosten_euro
 speicher_ladung_netz_preis_cent speicher_ladung_netz_preis_quelle wp_strom_kwh wp_waerme_kwh wp_heizung_kwh
 wp_warmwasser_kwh wp_strom_heizen_kwh wp_modus_strom_heizen_kwh wp_modus_strom_kuehlen_kwh wp_modus_strom_warmwasser_kwh
@@ -528,7 +529,7 @@ wp_jaz_ohne_zusatzheizung_grund wp_jaz_ohne_zusatzheizung_hinweis wp_jaz_ohne_zu
 wp_jaz_ohne_zusatzheizung_nenner_kwh wp_geraete wp_moeglich wp_kaelte_kwh wp_strom_warmwasser_kwh wp_starts_summe_monat
 wp_starts_max_tag wp_betriebsstunden_summe_monat wp_betriebsstunden_max_tag hat_waermepumpe emob_ladung_kwh emob_km
 emob_verbrauch_100km emob_verbrauch_quelle emob_verbrauch_basis_kwh emob_verbrauch_basis_km emob_ladung_gesamt_kwh
-emob_ladung_pv_kwh emob_ladung_netz_kwh emob_ladung_extern_kwh emob_v2h_kwh emob_nicht_zugeordnet_kwh
+emob_ladung_pv_kwh emob_ladung_mit_pv_wert_kwh emob_ladung_netz_kwh emob_ladung_extern_kwh emob_v2h_kwh emob_nicht_zugeordnet_kwh
 emob_nicht_zugeordnet_pv_kwh emob_nicht_zugeordnet_netz_kwh emob_gast_kwh emob_gast_pv_kwh emob_gast_netz_kwh
 hat_emobilitaet bkw_erzeugung_kwh bkw_eigenverbrauch_kwh
 hat_balkonkraftwerk sonstiges_erzeugung_kwh sonstiges_eigenverbrauch_kwh sonstiges_einspeisung_kwh sonstiges_verbrauch_kwh

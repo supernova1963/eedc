@@ -635,3 +635,79 @@ async def test_die_aufmachung_fuegt_dem_dokument_keine_zahl_hinzu(db):
         sichtbar = re.sub(r"<[^>]+>", " ", legende)
         assert not re.search(r"\d", sichtbar), \
             f"Legende trägt eine Zahl: {sichtbar.strip()[:80]}"
+
+
+def test_bester_tag_ohne_tage_mit_luecke_am_rand():
+    """HP-3 (docs/HA-PARITAET.md, Gernot 21.12.2026): bester Tag, schwächster Tag und Ø nehmen keinen Tag mit Lücke am
+    Rand des PV-Zählers — weder den Teilwert noch die Menge der Lücke am Tag der Rückkehr; eine gemessene 0 zählt.
+
+    Datenlage wie an einer Produktiv-Kopie 11/2025 (gemessen 21.12.2026): der Tag der Rückkehr trägt die Menge von gut
+    fünf Tagen und stand als «Bester Tag» im Bericht. Dieselbe Regel im PDF-Monatsbericht und im Energieprofil
+    (``energie_profil/monat._pv_tagesverteilung``); Gegenprobe ohne Marke im selben Test."""
+    from types import SimpleNamespace
+
+    from backend.api.routes.energie_profil.monat import _pv_tagesverteilung
+    from backend.services.kanal.pv_stunden import KATEGORIE_PV
+    from backend.services.pdf.builders.monatsbericht import _abschnitt_verlauf
+
+    tag = lambda d, e: SimpleNamespace(datum=date(2025, 11, d), erzeugung=e, gesamtverbrauch=10.0)  # noqa: E731
+    tage = [tag(1, 20.0), tag(2, 3.0), tag(5, 134.3), tag(6, 0.0), tag(7, 50.8), tag(8, None)]
+    rand = frozenset({date(2025, 11, 2), date(2025, 11, 5)})       # erster Tag des Ausfalls, Tag der Rückkehr
+
+    def zeilen(r: frozenset) -> dict:
+        return {z.label: z.wert for z in _abschnitt_verlauf(tage, 30, r).zeilen}
+
+    mit = zeilen(rand)
+    assert mit["Bester Tag"] == "7. · 50,8 kWh"
+    assert mit["Schwächster Tag"] == "6. · 0,0 kWh"                # gemessene 0 zählt (Nr. 2 c)
+    assert mit["Ø je Tag"] == "23,6 kWh"                            # (20 + 0 + 50,8) / 3
+    assert mit["Tage mit gemessener Erzeugung"] == "5 von 30"
+    assert mit["Tage ohne Lücke am Rand"] == "3 von 30"
+    ohne = zeilen(frozenset())                                      # Gegenprobe: ohne Marke alles wie bisher
+    assert (ohne["Bester Tag"], ohne["Schwächster Tag"]) == ("5. · 134,3 kWh", "6. · 0,0 kWh")
+    assert "Tage ohne Lücke am Rand" not in ohne
+    # Nur Tage mit Lücke am Rand: keine Aussage, aber das Chart bleibt.
+    nur_rand = {z.label: z.wert for z in _abschnitt_verlauf(tage[1:3], 30, rand).zeilen}
+    assert (nur_rand["Bester Tag"], nur_rand["Ø je Tag"], nur_rand["Tage ohne Lücke am Rand"]) == ("–", "–", "0 von 30")
+
+    # Energieprofil: dieselbe Regel; der Kanal-Tag mit Marke fällt, eine Bestands-0 zählt.
+    def kt(e: float, marke: bool) -> SimpleNamespace:
+        return SimpleNamespace(bilanz=SimpleNamespace(pv_erfasst=True, erzeugung_kwh=e),
+                               randluecke_kategorien=frozenset({KATEGORIE_PV}) if marke else frozenset())
+    pv_pro_tag = {date(2025, 11, 1): 20.0, date(2025, 11, 6): 0.0, date(2025, 11, 7): 50.8}
+    kanal = {date(2025, 11, 5): kt(134.3, True), date(2025, 11, 7): kt(50.8, False)}
+    assert _pv_tagesverteilung(dict(pv_pro_tag), kanal) == (50.8, 0.0, 23.6)
+    kanal_ohne = {date(2025, 11, 5): kt(134.3, False), date(2025, 11, 7): kt(50.8, False)}
+    assert _pv_tagesverteilung(dict(pv_pro_tag), kanal_ohne) == (134.3, 0.0, 51.28)
+
+
+def test_kategorien_wie_die_sicht_null_bleibt_restverbrauch_fehlt():
+    """Lesedurchgang 21.12.2026: «Erzeugung & Verbrauch nach Kategorie» im PDF nach derselben Regel wie die Sicht
+    (``MonatAuswertungBloecke::kategorieSegmente``, ``VerteilungsBalken``): eine gemessene 0 ist eine Zeile mit 0 (Harte
+    Regel Nr. 2 c); fehlt der Restverbrauch, steht er mit «–», ohne Anteil und ohne Leiste aus einer Teilsumme (Nr. 6);
+    eine Gruppe mit Summe 0 entfällt. Gegenprobe mit Restverbrauch im selben Test."""
+    from backend.api.routes.energie_profil._shared import KategorieSumme as K
+    from backend.services.pdf.builders.monatsbericht import _abschnitte_kategorien
+
+    def je_titel(kategorien: list) -> dict:
+        return {a.titel: a for a in _abschnitte_kategorien(kategorien)}
+
+    ohne_rest = je_titel([K(kategorie="pv_module", kwh=300.0, anteil_prozent=100.0),
+                          K(kategorie="bkw", kwh=0.0, anteil_prozent=0.0),
+                          K(kategorie="waermepumpe", kwh=120.0, anteil_prozent=None),
+                          K(kategorie="wallbox_eauto", kwh=0.0, anteil_prozent=None)])
+    erz = {z.label: (z.wert, z.hinweis) for z in ohne_rest["Erzeugung nach Kategorie"].zeilen}
+    assert erz["Balkonkraftwerk"] == ("0 kWh", "0,0 %")              # die 0 bleibt eine Zeile
+    assert len(ohne_rest["Erzeugung nach Kategorie"].balken) == 2
+    verb = ohne_rest["Verbrauch nach Kategorie"]
+    assert {z.label: (z.wert, z.hinweis) for z in verb.zeilen} == {
+        "Wärmepumpe": ("120 kWh", None), "Wallbox / E-Auto": ("0 kWh", None), "Restverbrauch": ("–", None)}
+    assert not verb.balken                                           # keine Leiste aus einer Teilsumme
+
+    mit_rest = je_titel([K(kategorie="waermepumpe", kwh=120.0, anteil_prozent=30.0),
+                         K(kategorie="haushalt", kwh=280.0, anteil_prozent=70.0)])
+    verb = mit_rest["Verbrauch nach Kategorie"]
+    assert [(z.label, z.hinweis) for z in verb.zeilen] == [("Wärmepumpe", "30,0 %"), ("Restverbrauch", "70,0 %")]
+    assert [round(b.anteil) for b in verb.balken] == [30, 70]
+    assert "Erzeugung nach Kategorie" not in mit_rest
+    assert je_titel([K(kategorie="bkw", kwh=0.0, anteil_prozent=None)]) == {}   # Summe 0: kein Abschnitt

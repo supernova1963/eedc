@@ -6,8 +6,9 @@
  * die Basis (Kapazität × Tage) als eigenes, additives Feld.
  */
 import { describe, it, expect } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 import {
-  baueSpeicherZeilen, summiereSpeicher, auslastungAus, solarAnteilFuss, jahrSpeicherParkIds,
+  JahrSpeicherTabelle, baueSpeicherZeilen, summiereSpeicher, auslastungAus, solarAnteilFuss, jahrSpeicherParkIds,
 } from './JahrSpeicherTabelle'
 import type { AktuellerMonatResponse } from '../api/aktuellerMonat'
 import { aktuellerMonat } from '../test/factories'
@@ -24,6 +25,17 @@ describe('baueSpeicherZeilen', () => {
       monat(3, { speicher_entladung_kwh: 50 }),
     ])
     expect(zeilen.map((z) => z.monat)).toEqual([3, 1])  // absteigend, Regel 0a
+  })
+  // Harte Regel «Zähler und HA-Parität» Nr. 2 c: ein Monat mit Wert 0/0 bleibt in der Tabelle (0, nicht «—»); eine
+  // Richtung ohne Wert bleibt `null` («—»), ein Monat ganz ohne Wert fehlt.
+  it('ein Monat mit 0/0 bleibt, eine Richtung ohne Wert ist null', () => {
+    const zeilen = baueSpeicherZeilen([
+      monat(4, { speicher_ladung_kwh: 0, speicher_entladung_kwh: 0 }),
+      monat(5, { speicher_ladung_kwh: 12 }),
+      monat(6),
+    ])
+    expect(zeilen.map((z) => [z.monat, z.ladung, z.entladung])).toEqual([[5, 12, null], [4, 0, 0]])
+    expect(summiereSpeicher(zeilen)).toMatchObject({ ladung: 12, entladung: 0, monate: 2 })
   })
 })
 
@@ -48,6 +60,20 @@ describe('Auslastung', () => {
       monat(1, { speicher_entladung_kwh: 100, speicher_ladung_kwh: 120 }),
     ])
     expect(auslastungAus(summiereSpeicher(zeilen))).toBeNull()
+  })
+
+  // Harte Regel «Zähler und HA-Parität» Nr. 2 c: Entladung 0 mit Wert ⇒ 0 %; Gegenprobe ohne Entladungswert ⇒ «—».
+  it('Entladung 0 mit Wert ⇒ 0 %, ohne Wert ⇒ null', () => {
+    const zeilen = baueSpeicherZeilen([
+      monat(1, { speicher_entladung_kwh: 0, speicher_ladung_kwh: 0, speicher_auslastungs_basis_kwh: 310 }),
+    ])
+    expect(auslastungAus(summiereSpeicher(zeilen))).toBe(0)
+    expect(auslastungAus({ entladung: zeilen[0].entladung, auslastungsBasis: 310 })).toBe(0)
+    const ohne = baueSpeicherZeilen([monat(2, { speicher_ladung_kwh: 12, speicher_auslastungs_basis_kwh: 280 })])
+    const summe = summiereSpeicher(ohne)
+    expect(summe.entladung).toBeNull()
+    expect(auslastungAus(summe)).toBeNull()
+    expect(summe.ladung).toBe(12)
   })
 })
 
@@ -97,6 +123,67 @@ describe('Summen', () => {
     const s = summiereSpeicher(zeilen)
     expect(s.vollzyklen).toBe(5)
     expect(s.ersparnis).toBe(55)
+  })
+
+  // Harte Regel Nr. 6 (Etappe 1, Lauf 8): eine Summe über einen Teil der Monate heißt «unvollständig», die Auslastung
+  // aus ihr zeigt «—» — Fuß- und Saisonzeile. Gegenprobe im selben Test: derselbe Monat mit Entladung 0 ist vollständig.
+  it('Summe über einen Teil der Monate: «unvollständig», Auslastung «—»; eine 0 ist ein Wert', () => {
+    const jan = monat(1, { speicher_entladung_kwh: 100, speicher_ladung_kwh: 120, speicher_auslastungs_basis_kwh: 310,
+                           speicher_vollzyklen: 2, speicher_ersparnis_euro: 22 })
+    const feb = (entladung: number | null) => monat(2, {
+      speicher_entladung_kwh: entladung, speicher_ladung_kwh: 50, speicher_auslastungs_basis_kwh: 280,
+      speicher_vollzyklen: 1, speicher_ersparnis_euro: 11,
+    })
+    const teil = summiereSpeicher(baueSpeicherZeilen([jan, feb(null)]))
+    expect(teil.entladung).toBe(100)
+    expect(teil.teilweise).toEqual({ ladung: false, entladung: true, vollzyklen: false, ersparnis: false, basis: false })
+    expect(auslastungAus(teil)).toBeNull()
+    const { unmount } = render(<JahrSpeicherTabelle monate={[jan, feb(null)]} />)
+    const tabellen = screen.getAllByRole('table')
+    const fuss = within(within(tabellen[0]).getAllByRole('row').at(-1)!).getAllByRole('cell')
+    expect(fuss[1]).toHaveTextContent(/^170$/)
+    expect(fuss[2]).toHaveTextContent('100unvollständig')
+    expect(fuss[5]).toHaveTextContent('—')
+    const winter = within(within(tabellen[1]).getAllByRole('row').at(-1)!).getAllByRole('cell')
+    expect(winter[1]).toHaveTextContent('100unvollständig')
+    expect(winter[3]).toHaveTextContent('—')
+    unmount()
+
+    const voll = summiereSpeicher(baueSpeicherZeilen([jan, feb(0)]))
+    expect(voll.teilweise.entladung).toBe(false)
+    expect(auslastungAus(voll)).toBeCloseTo(100 / 590 * 100, 6)
+    render(<JahrSpeicherTabelle monate={[jan, feb(0)]} />)
+    expect(screen.queryByText('unvollständig')).not.toBeInTheDocument()
+  })
+
+  // Etappe 1 Lauf 11 (Harte Regel Nr. 6): ein Monat mit Speicher in Betrieb ohne Wert hat keine Zeile — die Zahl steht im
+  // Jahr-Kopf, die Gesamtzeile heißt «unvollständig»; den Solar-Anteil bildet der Kopf paarweise (R-Q), die Fußzeile zeigt
+  // ihn ohne eigene Regel («—» nur, wenn der Kopf keinen trägt). Gegenprobe: vollständiger Kopf ⇒ kein «unvollständig».
+  it('Kopf nennt Monate ohne Wert: «unvollständig»; Solar-Anteil wie der Kopf', () => {
+    const zeilen = [monat(1, { speicher_ladung_kwh: 120, speicher_entladung_kwh: 100, speicher_ladung_netz_kwh: 20,
+                               speicher_vollzyklen: 2, speicher_ersparnis_euro: 22 })]
+    const kopf = (werte: Partial<AktuellerMonatResponse>) => monat(1, {
+      speicher_ladung_kwh: 120, speicher_ladung_netz_kwh: 20, speicher_solaranteil_prozent: 83, ...werte })
+    const fussZellen = () => within(within(screen.getAllByRole('table')[0]).getAllByRole('row').at(-1)!)
+      .getAllByRole('cell')
+    const { unmount } = render(<JahrSpeicherTabelle monate={zeilen} kopf={kopf({ speicher_monate_ohne_wert: 1 })} />)
+    let fuss = fussZellen()
+    expect(fuss[1]).toHaveTextContent('120unvollständig')
+    expect(fuss[2]).toHaveTextContent('100unvollständig')
+    expect(fuss[4]).toHaveTextContent('83 %')
+    expect(fuss[6]).toHaveTextContent('unvollständig')
+    unmount()
+
+    const { unmount: weg } = render(<JahrSpeicherTabelle monate={zeilen} kopf={kopf({
+      speicher_solaranteil_prozent: null, speicher_monate_ohne_wert: 0 })} />)
+    expect(fussZellen()[4]).toHaveTextContent(/^—$/)
+    weg()
+
+    render(<JahrSpeicherTabelle monate={zeilen} kopf={kopf({ speicher_monate_ohne_wert: 0 })} />)
+    fuss = fussZellen()
+    expect(fuss[1]).toHaveTextContent(/^120$/)
+    expect(fuss[4]).toHaveTextContent('83 %')
+    expect(screen.queryByText('unvollständig')).not.toBeInTheDocument()
   })
 })
 

@@ -26,7 +26,9 @@ danebensteht, deshalb liegt sie jetzt hier und hat zwei Aufrufer.
 **Der laufende Tag zählt voll mit.** Er ist die konservative Wahl: ihn
 wegzulassen machte den Nenner kleiner und die Quote **höher** — also genau die
 Richtung, aus der der Fehler kam. Dieselbe Begründung trägt die
-Abdeckungs-Angabe des Connectors („2 von 31 Tagen", #360).
+Abdeckungs-Angabe des Connectors („2 von 31 Tagen", #360). Das gilt für Tage
+im **Nenner**; die Grundlast-Energie trägt ihre Tage im Zähler und zählt bis zur
+letzten vollen Stunde (`tage_bis_volle_stunde`, N-886).
 
 **Ein Monat in der Zukunft hat null Tage.** Anteilig ist sein SOLL dann 0, und
 die Anzeige-Sites lassen die Quote weg (sie prüfen `> 0`), statt eine
@@ -37,7 +39,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
 
@@ -76,6 +78,27 @@ def monatsfenster(jahr: int, monat: int, heute: Optional[date] = None) -> Monats
     if (jahr, monat) < (heute.year, heute.month):
         return Monatsfenster(tage=tage_gesamt, tage_gesamt=tage_gesamt)
     return Monatsfenster(tage=min(heute.day, tage_gesamt), tage_gesamt=tage_gesamt)
+
+
+def tage_bis_volle_stunde(jahr: int, monat: int, jetzt: datetime) -> float:
+    """Wie viele Tage des Monats (jahr, monat) bis zur letzten vollen Stunde vor `jetzt` vergangen sind (Bruchteil).
+
+    Für eine Größe, deren Tage im **Zähler** stehen und die einer Monatsmenge gegenübersteht, die nur bis zur letzten
+    vollen Stunde reicht — die Grundlast-Energie des laufenden Monats (`grundlast.berechne_grundlast`, N-886). Dort
+    wäre der volle laufende Tag die Richtung des Fehlers: am 1. um 12 Uhr stand die Grundlast für 24 Stunden gegen
+    den Verbrauch von 12 Stunden, der Anteil doppelt so hoch. Die Monatsmenge der Sicht reicht bis zur letzten vollen
+    Stunde (Kanal- und HA-Stundenzeilen; gemessen 22.12.2026 an der Kopie prod-2026-12-06, Cockpit → Monat).
+
+    Laufender Monat: ``(Tag − 1) + jetzt.hour / 24`` · vergangener Monat: alle Tage · künftiger Monat: 0.
+    Das SOLL (Tage im Nenner) zählt weiter über `monatsfenster` mit dem vollen laufenden Tag (oben, N-69).
+    `jetzt` ist ein Parameter, damit Tests die Uhr nicht brauchen.
+    """
+    tage_gesamt = monthrange(jahr, monat)[1]
+    if (jahr, monat) > (jetzt.year, jetzt.month):
+        return 0.0
+    if (jahr, monat) < (jetzt.year, jetzt.month):
+        return float(tage_gesamt)
+    return (jetzt.day - 1) + jetzt.hour / 24
 
 
 def monatsfenster_investition(
@@ -184,3 +207,28 @@ def soll_im_laufmonat(
     if not fenster.ist_angefangen:
         return soll_kwh
     return anteilig(soll_kwh, fenster) or 0.0
+
+
+def soll_ist_monat(
+    ist_kwh: Optional[float],
+    soll_kwh: float,
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    """IST gegen SOLL einer Monatszeile — ``(abweichung_kwh, abweichung_prozent, performance_ratio)``.
+
+    Harte Regel «Zähler und HA-Parität» Nr. 2 b und Nr. 6: hat der Monat kein IST (die Quelle führt für ihn keinen
+    Wert), ist jede der drei Größen ``None`` («—»), nie «IST 0 gegen SOLL». Ein IST von 0 ist ein Wert: Abweichung
+    ``−SOLL``, Performance Ratio 0. Prozent und Performance Ratio brauchen ein SOLL über 0.
+
+    Aufrufer: `api/routes/cockpit/pv_strings.py` (Block „SOLL/IST pro PV-String“ unter Auswertungen → Prognose) — die
+    Monatszeile je String und der Monatsverlauf der Anlage (Σ der Strings, `monatsverlauf`); bis dahin rechnete der
+    Client die Abweichung des Monatsverlaufs selbst und nahm einen Monat ohne Wert als 0. Dazu die Anlagen-Summe des
+    Jahres (`ist_gesamt_kwh`/`abweichung_gesamt_kwh`): ohne einen String mit Jahreswert kein IST, keine Abweichung.
+    Die Laufzeit-Antwort (`/pv-strings-gesamtlaufzeit`; «Alle Jahre» desselben Blocks, Block «Vergleich» im
+    Komponenten-Hub der PV-Anlage) nimmt dieselbe Regel je Jahr, je String über die Jahre und für die Anlage.
+    """
+    if ist_kwh is None:
+        return None, None, None
+    abweichung = ist_kwh - soll_kwh
+    if soll_kwh <= 0:
+        return abweichung, None, None
+    return abweichung, abweichung / soll_kwh * 100, ist_kwh / soll_kwh

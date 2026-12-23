@@ -14,10 +14,12 @@ import {
 } from 'recharts'
 import { CHART_COLORS, COLORS, VERLUST_FARBE, xAchse, achsenEinheit, achsenTick, ACHSEN_MARGIN_TOP, fmtZahl } from '../../lib'
 import { ChartLegende, eedcTooltipProps, Table, TableHead, TableBody } from '../ui'
+import BefundVerweis from '../ui/BefundVerweis'
 import { useLegendenToggle } from '../../hooks'
 import { ZELLE, KOPF_ZELLE } from '../ui/tabelleMasse'
 import { Parkbar } from '../park'
 import type { SpeicherJahresWert } from '../../api/investitionen'
+import type { BefundVerweis as BefundVerweisDaten } from '../../api/energie_profil'
 import { mitAnzahl } from '../../lib/plural'
 
 const KEINE_IDS: string[] = []
@@ -25,11 +27,17 @@ const BILANZ_IDS = ['info:speicher-bilanz', 'chart:speicher-jahresbilanz', 'tabe
 
 interface JahrBilanz {
   jahr: number
-  pvLadung: number
+  /** `null`: kein Monat des Jahres trägt eine Ladung */
+  pvLadung: number | null
   netzLadung: number
-  entladung: number
-  verlust: number
-  ladungGesamt: number
+  /** `null`: kein Monat des Jahres trägt eine Entladung — «—», kein Balken (dann auch kein Verlust) */
+  entladung: number | null
+  /** `null` auch, wenn ein Monat des Jahres keine Ladung oder keine Entladung trägt */
+  verlust: number | null
+  ladungGesamt: number | null
+  /** Symbol «siehe Daten-Checker» am Jahr: einem Monat fehlt Ladung oder Entladung, ein Befund nennt ihn
+   *  (Harte Regel Nr. 6, die Summen zählen die vorhandenen Werte); leer ohne Befund */
+  verweise: BefundVerweisDaten[]
 }
 
 const SERIEN = [
@@ -53,11 +61,12 @@ export function prepSpeicherJahresbilanz(jahresbilanz: SpeicherJahresWert[]): Ja
     entladung: j.entladung_kwh,
     verlust: j.verlust_kwh,
     ladungGesamt: j.ladung_gesamt_kwh,
+    verweise: j.verweise ?? [],
   }))
 }
 
-const fmt = (v: number) => Math.round(v).toLocaleString('de-DE')
-const pct = (v: number, ganz: number) => (ganz > 0 ? `${fmtZahl((v / ganz) * 100, 0)} %` : '—')
+const fmt = (v: number | null) => (v === null ? '—' : Math.round(v).toLocaleString('de-DE'))
+const pct = (v: number | null, ganz: number | null) => (v !== null && ganz !== null && ganz > 0 ? `${fmtZahl((v / ganz) * 100, 0)} %` : '—')
 
 export function SpeicherJahresbilanz({ jahresbilanz, embed = false, melde }: { jahresbilanz: SpeicherJahresWert[]; embed?: boolean; melde?: (ids: string[]) => void }) {
   const daten = prepSpeicherJahresbilanz(jahresbilanz)
@@ -116,7 +125,12 @@ export function SpeicherJahresbilanz({ jahresbilanz, embed = false, melde }: { j
           <TableBody>
             {[...daten].reverse().map((d) => (
               <tr key={d.jahr} className="border-b border-gray-100 dark:border-gray-800">
-                <td className={`${ZELLE} text-gray-700 dark:text-gray-300`}>{d.jahr}</td>
+                <td className={`${ZELLE} text-gray-700 dark:text-gray-300`}>
+                  <span className="inline-flex items-center">
+                    {d.jahr}
+                    {d.verweise.length > 0 && <BefundVerweis verweise={d.verweise} />}
+                  </span>
+                </td>
                 <td className={`${ZELLE} text-right tabular-nums text-gray-900 dark:text-white`}>{fmt(d.pvLadung)} <span className="text-gray-400 dark:text-gray-500">({pct(d.pvLadung, d.ladungGesamt)})</span></td>
                 {hatNetz && <td className={`${ZELLE} text-right tabular-nums text-gray-900 dark:text-white`}>{fmt(d.netzLadung)} <span className="text-gray-400 dark:text-gray-500">({pct(d.netzLadung, d.ladungGesamt)})</span></td>}
                 <td className={`${ZELLE} text-right tabular-nums text-gray-900 dark:text-white`}>{fmt(d.entladung)} <span className="text-gray-400 dark:text-gray-500">({pct(d.entladung, d.ladungGesamt)})</span></td>

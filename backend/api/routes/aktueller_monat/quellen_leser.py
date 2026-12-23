@@ -2,7 +2,7 @@
 
 Aus ``__init__.py`` wortgleich herausgelöst (Serie „Funktion vor Datei", RF-12 — die Datei lag über 900 netto): der
 gespeicherte Zweig (``_collect_saved_data``, ADR-002/P10), die Kanal-Leser des Kalendermonats (HA-Bauform E4a-2/E4c/E4d),
-die Regeln der gemessenen 0 (N-585, E4d) und die Wandlungsverluste (N-588). Hier steht nur, was kein Test am Paketmodul
+die Regeln der gemessenen 0 (N-585, E4d, N-881) und die Wandlungsverluste (N-588). Hier steht nur, was kein Test am Paketmodul
 tauscht und was weder die Uhr noch einen Sammler liest; Sammler, Endpunkt, Orchestrator und seine Phasen bleiben in
 ``__init__.py`` (Modul-Docstring dort), das diese Namen importiert und ruft.
 """
@@ -13,37 +13,32 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.routes.aktueller_monat.schemas import DatenquelleInfo
+from backend.core.field_definitions import basis_feld_key, ist_zaehler_differenz_feld
 from backend.models.anlage import Anlage
 from backend.services.monats_fakten import NETZFELDER, MonatsFakt, netzfeld_ist_erfasst
 
 
-#: N-585 — Felder, deren **gemessene 0** ein Monatswert ist (``KONZEPT-UNVOLLSTAENDIGE-WERTE.md`` §3): die
-#: Basis-Zähler (Einspeisung, Netzbezug, Anlagen-PV-Zähler) …
+#: N-585 — die Basis-Zähler (Einspeisung, Netzbezug, Anlagen-PV-Zähler), deren **gemessene 0** ein Monatswert ist.
 _NULL_IST_MESSWERT_BASIS = frozenset({"einspeisung_kwh", "netzbezug_kwh", "pv_erzeugung_kwh"})
-#: … und die Gerätefelder dieser Typen. ⛔ **Nicht** Wärmepumpe und PV-String (Bauplan N-585, „Nicht in diesem
-#: Bau"): für eine WP-0 fehlt eine Darstellungsregel für „kein Betrieb" — die Grund-Texte sagten „kein
-#: Stromverbrauch erfasst", die Ergebnis-Leiter „WP-Ersparnis fehlt" (Betriebsart-Kanäle der HA-Bauform). Vor N-609
-#: (Teil B) hätte eine durchgelassene WP-0 über den damaligen Aggregat-Zweig zusätzlich eine Phantom-Ersparnis
-#: erzeugt (gemessen 8,64 / 86,40 €). Eine String-0 neben dem Anlagenzähler nähme dem String dessen Rest — eine
-#: sichtbare Änderung der PV-Achse ohne Matrix-Form. Für beide bleibt es bei „über 0".
-_NULL_IST_MESSWERT_TYPEN = frozenset({"speicher", "balkonkraftwerk", "wallbox", "e-auto", "waermepumpe"})
-#: ⭐ **Seit HA-Bauform E4d auch die Wärmepumpe** (Bauplan §8a, Rest N-585): die Darstellungsregel steht — eine gemessene
-#: 0 beim Strom ist erfasst (F-5); Strom 0 und Wärme 0 sind Stufe 3 der Grund-Kette („kein Heizbetrieb in diesem
-#: Zeitraum" bzw. „keine Warmwasserbereitung …", Klasse Zeitraum), Mengen 0, Ersparnis 0 €, die Ergebnis-Leiter führt
-#: die Zeile nicht als „fehlt". Der Absatz oben beschreibt den Stand davor.
 
 
-def _null_ist_messwert(feld_name: str, typ_je_inv: dict[str, str]) -> bool:
-    """Gilt eine gemessene 0 dieses Felds als Wert? Basisfelder immer, Gerätefelder je Typ (N-585).
+def _null_ist_messwert(feld_name: str) -> bool:
+    """Gilt eine gemessene 0 dieses Felds als Wert? Basis-Zähler und **jedes Gerätefeld, das ein Zählerfeld ist**
+    (``ist_zaehler_differenz_feld``, Innengeräte-Keys über ``basis_feld_key``), für jeden Gerätetyp.
 
-    ``typ_je_inv`` kommt aus den geladenen Investitionen der Anlage; sind sie nicht geladen, ist es leer und es
-    gelten nur die Basisfelder.
+    ⭐ **N-881 (Grundregel Quellentreue, 17.12.2026):** eine 0 der Quelle ist eine 0 — auch an einem PV-String, einem
+    Wechselrichter und einem Sonstiges-Gerät. Steht der Zähler eines Strings, während der Anlagenzähler läuft, zeigt
+    Cockpit → Monat die Summe der Strings (der stehende mit 0), nicht einen Anteil am Anlagenwert. Ein eingefrorener
+    Sensor ist ein Fehler der Quelle; ihn benennt der Daten-Checker. Bis 17.12.2026 galt die 0 nur für die Typen
+    Speicher, Balkonkraftwerk, Wallbox, E-Auto und (seit HA-Bauform E4d) Wärmepumpe (Bauplan N-585 «Nicht in diesem
+    Bau»: «eine String-0 neben dem Anlagenzähler nähme dem String dessen Rest»). Ein Feld, das kein Zählerfeld ist (eine
+    Preis-Spreizung, eine Temperatur), kommt weiter nur mit Werten über 0.
     """
     if feld_name in _NULL_IST_MESSWERT_BASIS:
         return True
     if feld_name.startswith("inv_"):
-        inv_id = feld_name[len("inv_"):].split("_", 1)[0]
-        return typ_je_inv.get(inv_id) in _NULL_IST_MESSWERT_TYPEN
+        teile = feld_name[len("inv_"):].split("_", 1)
+        return len(teile) == 2 and ist_zaehler_differenz_feld(basis_feld_key(teile[1]))
     return False
 
 
@@ -151,7 +146,7 @@ async def _ha_statistik_aus_kanaelen_mit_marke(
         feld = sensor_to_feld.get(sid)
         if not feld:
             continue
-        if w.differenz > 0 or (w.differenz == 0 and w.intervalle >= 1 and _null_ist_messwert(feld, typ_je_inv)):
+        if w.differenz > 0 or (w.differenz == 0 and w.intervalle >= 1 and _null_ist_messwert(feld)):
             out[feld] = (w.differenz, quelle)
         else:
             out.pop(feld, None)
@@ -243,7 +238,7 @@ def _emob_aus_kanaelen(g, emob_zeile: bool, out: dict, typ_je_inv: dict[str, str
             for feld, wert in zeile.items():
                 key = f"inv_{inv_id}_{feld}"
                 wert = round(wert, 2)
-                if wert > 0 or (wert == 0 and _null_ist_messwert(key, typ_je_inv)):
+                if wert > 0 or (wert == 0 and _null_ist_messwert(key)):
                     out[key] = (wert, quelle)
                 else:
                     out.pop(key, None)
@@ -348,14 +343,13 @@ async def _wp_aus_kanaelen(
         return ha_stats, None, {}
     abgeleitet = set(MODUS_STROM_FELD.values()) | {MODUS_ABDECKUNG_FELD}
     out = dict(ha_stats)
-    typ_je_inv = {str(i.id): i.typ for i in investitionen}
     for inv_id, zeile in z.zeilen.items():
         for feld, wert in zeile.items():
             if feld in abgeleitet:
                 continue                      # Teilmengen und Abdeckung sind keine Felder der Quellen-Kaskade
             key = f"inv_{inv_id}_{feld}"
             wert = round(wert, 2)
-            if wert > 0 or (wert == 0 and _null_ist_messwert(key, typ_je_inv)):
+            if wert > 0 or (wert == 0 and _null_ist_messwert(key)):
                 out[key] = (wert, quelle)
             else:
                 out.pop(key, None)
@@ -380,20 +374,29 @@ def _wp_sicht(monats_fakt, wp):
 
 
 def _collect_saved_data(
-    fakt: Optional[MonatsFakt],
+    fakt: Optional[MonatsFakt], *, null_ist_wert: bool = False,
 ) -> dict[str, tuple[float, DatenquelleInfo]]:
     """Der **gespeicherte** Zweig der Quellen-Kaskade (Konfidenz 85 %).
 
     Faltet nichts mehr selbst: die Mengen kommen aus den Monats-Fakten
     (ADR-002/**P10**), wo Zeitfilter (``aktiv`` · Anschaffung · Stilllegung),
     Dienstwagen-Filter, P7-Auflösung der PV und der Monatstarif genau einmal
-    gelten. Übrig bleibt hier die **Merge-Semantik** — und die ist bewusst
-    unverändert:
+    gelten. Übrig bleibt hier die **Merge-Semantik**:
 
-    - Die ``> 0``-Gates sind keine Rechenregel, sondern die Präzedenz-Regel der
-      Kaskade: ein Feld, das ``saved`` nicht setzt, darf von einer stärkeren
-      Quelle (Connector · MQTT · HA-Statistics) kommen. ``is not None`` daraus
-      zu machen wäre eine andere Route, nicht dieselbe mit anderer Herkunft.
+    - ⭐ **N-881 Teil 2 (Entscheid Gernot 17.12.2026): im abgeschlossenen Monat ist eine 0 des Monatsabschlusses 0**
+      («Wenn der Monatsabschluss (manuell oder Import) = 0 ist, dann zeigt Monat und Jahr 0»). Mit ``null_ist_wert``
+      (der Aufrufer setzt es für jeden Monat außer dem laufenden) steht ein Feld auch mit 0 im Zweig, wenn seine Zeile
+      einen Wert trägt — die Marken der Fakten (``MetaFakten.mengen_mit_wert``, ``WpFakten.strom_gemessen``/
+      ``waerme_gemessen``); ohne Marke (kein Feld in der Zeile) bleibt es frei, und HA-Statistik, Connector oder Kanal
+      füllen es wie bisher. Im **laufenden** Monat bleibt das ``> 0``-Gate: dort ist der gespeicherte Wert ein
+      Zwischenstand, und ein gespeichertes Feld sperrt die Geräte-Werte der stärkeren Quellen (``direct_fields`` in
+      ``aggregation.aggregiere_typen``) — eine 0 würde den laufenden Zähler verdecken.
+    - Die ``> 0``-Gates ohne Marke sind keine Rechenregel, sondern die Präzedenz-Regel der Kaskade: ein Feld, das
+      ``saved`` nicht setzt, darf von einer stärkeren Quelle (Connector · MQTT · HA-Statistics) kommen. Ohne Marke
+      stehen hier der Kühlanteil, die Heimladung und die Kosten der externen Ladung: die Heimladung entscheidet der
+      Pool (``aggregation.emob_heimladung_pool``, dort gilt die gespeicherte 0 im abgeschlossenen Monat); Kühlanteil
+      und externe Kosten eines abgeschlossenen Monats füllt keine andere Quelle (gemessen 17.12.2026, Nacharbeit
+      N-881 Teil 2).
     - Einspeisung/Netzbezug kommen weiter direkt von der ``Monatsdaten``-Zeile
       und **nur, wenn sie dort erfasst sind** (``netzfeld_ist_erfasst``, N-734):
       die Spalten sind ``NOT NULL`` mit Default 0, eine Zeile ohne gelieferte
@@ -425,34 +428,38 @@ def _collect_saved_data(
             if netzfeld_ist_erfasst(md, feld):
                 resolved[feld] = (getattr(md, feld), quelle)
 
-    for feld, wert in (
+    mit_wert = fakt.meta.mengen_mit_wert if null_ist_wert else frozenset()
+    for feld, wert, hat_wert in (
         # Module (P7-aufgelöst) + BKW — die PV-Achse der Anlage.
-        ("pv_erzeugung_kwh", fakt.erzeugung.pv_kwh),
-        ("speicher_ladung_kwh", fakt.speicher.ladung_kwh),
-        ("speicher_entladung_kwh", fakt.speicher.entladung_kwh),
+        ("pv_erzeugung_kwh", fakt.erzeugung.pv_kwh, "pv" in mit_wert),
+        ("speicher_ladung_kwh", fakt.speicher.ladung_kwh, "speicher_ladung" in mit_wert),
+        ("speicher_entladung_kwh", fakt.speicher.entladung_kwh, "speicher_entladung" in mit_wert),
         # #183: bei getrennter Strommessung ist der Gesamt-Strom bereits im
         # Resolver summiert; `waerme` = waerme_kwh oder Heiz+WW.
-        ("wp_strom_kwh", fakt.wp.strom_kwh),
-        ("wp_waerme_kwh", fakt.wp.waerme_kwh),
+        ("wp_strom_kwh", fakt.wp.strom_kwh, null_ist_wert and fakt.wp.strom_gemessen),
+        ("wp_waerme_kwh", fakt.wp.waerme_kwh, null_ist_wert and fakt.wp.waerme_gemessen),
         # #263 K-2 (E-B): der Kühlanteil — Teilmenge von `wp_strom_kwh`, hier
         # nur mitgeführt, damit die Ersparnis-Rechnung ihn herausnehmen kann.
-        ("wp_modus_kuehlen_kwh", fakt.wp.modus_strom_kuehlen_kwh),
+        ("wp_modus_kuehlen_kwh", fakt.wp.modus_strom_kuehlen_kwh, False),
         # Heimladungs-Trias aus EINER Quelle (#262) — Dienstwagen sind in der
         # Schicht bereits heraus ([[feedback_dienstwagen_alle_checks]]).
-        ("emob_ladung_kwh", fakt.emob.ladung_kwh),
-        ("emob_km", fakt.emob.km),
-        ("emob_verbrauch_kwh", fakt.emob.fahrverbrauch_kwh),
-        ("emob_pv_ladung_kwh", fakt.emob.ladung_pv_kwh),
-        ("emob_ladung_extern_euro", fakt.emob.extern_euro),
-        ("bkw_erzeugung_kwh", fakt.bkw.erzeugung_kwh),
-        ("bkw_eigenverbrauch_kwh", fakt.bkw.eigenverbrauch_gemessen_kwh),
+        ("emob_ladung_kwh", fakt.emob.ladung_kwh, False),
+        ("emob_km", fakt.emob.km, "eauto_km" in mit_wert),
+        ("emob_verbrauch_kwh", fakt.emob.fahrverbrauch_kwh, "eauto_verbrauch" in mit_wert),
+        ("emob_pv_ladung_kwh", fakt.emob.ladung_pv_kwh, False),
+        ("emob_ladung_extern_euro", fakt.emob.extern_euro, False),
+        ("bkw_erzeugung_kwh", fakt.bkw.erzeugung_kwh, "bkw_erzeugung" in mit_wert),
+        ("bkw_eigenverbrauch_kwh", fakt.bkw.eigenverbrauch_gemessen_kwh, "bkw_eigenverbrauch" in mit_wert),
         # Sonstiger Erzeuger (BHKW) speist hinter den Hauszähler.
-        ("sonstiges_erzeugung_kwh", fakt.sonstiges.erzeugung_kwh),
+        ("sonstiges_erzeugung_kwh", fakt.sonstiges.erzeugung_kwh, "sonstiges_erzeugung" in mit_wert),
         # §9.2: Abgabe an Dritte — wird in der Bilanz unten vom Eigenverbrauch abgezogen.
-        ("sonstiges_abgabe_kwh", fakt.sonstiges.abgabe_kwh),
+        ("sonstiges_abgabe_kwh", fakt.sonstiges.abgabe_kwh, "sonstiges_abgabe" in mit_wert),
     ):
-        if wert > 0:
+        if wert > 0 or hat_wert:
             resolved[feld] = (wert, quelle)
+    # N-878 (E-11b): ein PV-Teil mit Wert ist auch als 0 ein Wert («0 %»); ohne Wert bleibt das Feld leer («—»).
+    if fakt.emob.ladung_mit_pv_wert_kwh > 0 and "emob_pv_ladung_kwh" not in resolved:
+        resolved["emob_pv_ladung_kwh"] = (fakt.emob.ladung_pv_kwh, quelle)
     return resolved
 
 
@@ -460,10 +467,11 @@ def _wp_gemessene_null_aus_fakt(resolved: dict, fakt: Optional[MonatsFakt]) -> N
     """HA-Bauform E4d (Bauplan §8a, Rest N-585): die GEMESSENE 0 der Wärmepumpe aus der Monatszeile — als LETZTE Quelle.
 
     Die Zeile trägt Strom bzw. Wärme mit 0 (``WpFakten.strom_gemessen``/``waerme_gemessen``): „kein Betrieb im
-    Zeitraum", kein fehlender Zähler. ⚠ **Nicht in ``_collect_saved_data``** — dort sind die ``> 0``-Gates die
-    Präzedenz der Kaskade (eine gespeicherte 0 darf eine stärkere Quelle nicht sperren, Docstring dort). Deshalb erst
-    NACH der Kaskade und NACH der Aggregation der Gerätefelder: nur ein Feld, das keine Quelle gefüllt hat, bekommt die
-    gemessene 0 der Zeile. Ändert ``resolved`` an Ort und Stelle."""
+    Zeitraum", kein fehlender Zähler. Im **abgeschlossenen** Monat steht diese 0 seit N-881 Teil 2 schon im
+    gespeicherten Zweig (``_collect_saved_data(null_ist_wert=True)``) und gewinnt dort; diese Funktion ändert dann
+    nichts mehr. Sie bleibt für den **laufenden** Monat, in dem der gespeicherte Wert ein Zwischenstand ist: dort erst
+    NACH der Kaskade und NACH der Aggregation der Gerätefelder — nur ein Feld, das keine Quelle gefüllt hat, bekommt
+    die gemessene 0 der Zeile. Ändert ``resolved`` an Ort und Stelle."""
     if fakt is None:
         return
     md = fakt.meta.monatsdaten
@@ -509,10 +517,11 @@ _GRUND_BASIS = {"pv_erzeugung_kwh": "pv_gesamt", "einspeisung_kwh": "einspeisung
 _GRUND_FELDER = tuple(_GRUND_BASIS)
 
 
-async def zugeordnete_grundfelder(db: AsyncSession, anlage: Anlage) -> frozenset[str]:
-    """N-838: welche der Monatsfelder mit Grund-Satz (PV, Einspeisung, Netzbezug) heute einen Zähler haben — die eine Regel
-    ``snapshot.keys.feld_hat_zaehler`` (HA-Sensor oder angekommene MQTT-Zählerstände; «Keine» schlägt beides), dieselbe wie
-    der Grund des Tageswerts. Damit rät der Grund-Satz einem zugeordneten Feld nicht mehr «den Zähler zuordnen»."""
+async def zugeordnete_grundzaehler(db: AsyncSession, anlage: Anlage) -> dict[str, frozenset[str]]:
+    """Je Monatsfeld mit Grund-Satz (PV, Einspeisung, Netzbezug) die Kanal-Schlüssel seiner heute zugeordneten Zähler —
+    die eine Regel ``snapshot.keys.feld_hat_zaehler`` (HA-Sensor oder angekommene MQTT-Zählerstände; «Keine» schlägt
+    beides), dieselbe wie der Grund des Tageswerts. PV: der Anlagenzähler ``basis:pv_gesamt`` und jedes Gerätefeld
+    ``inv:<id>:pv_erzeugung_kwh``. Ein Feld ohne zugeordneten Zähler fehlt im Ergebnis."""
     from backend.services.snapshot.keys import feld_hat_zaehler, quellen_aus_mapping
     from backend.services.snapshot.reader import mqtt_zaehler_keys
 
@@ -520,11 +529,20 @@ async def zugeordnete_grundfelder(db: AsyncSession, anlage: Anlage) -> frozenset
     basis = mapping.get("basis") if isinstance(mapping.get("basis"), dict) else {}
     inv = mapping.get("investitionen") if isinstance(mapping.get("investitionen"), dict) else {}
     quellen, mqtt = quellen_aus_mapping(mapping), await mqtt_zaehler_keys(db, anlage.id)
-    out = {f for f, b in _GRUND_BASIS.items() if feld_hat_zaehler(basis.get(b), f"basis:{b}", quellen, mqtt)}
+    out: dict[str, set[str]] = {}
+    for f, b in _GRUND_BASIS.items():
+        if feld_hat_zaehler(basis.get(b), f"basis:{b}", quellen, mqtt):
+            out.setdefault(f, set()).add(f"basis:{b}")
     pv = {k for k in (*quellen, *mqtt) if k.startswith("inv:") and k.endswith(":pv_erzeugung_kwh")}
     pv |= {f"inv:{i}:pv_erzeugung_kwh" for i, d in inv.items()
            if isinstance(d, dict) and "pv_erzeugung_kwh" in (d.get("felder") or {})}
-    if any(feld_hat_zaehler(((inv.get(k.split(":")[1]) or {}).get("felder") or {}).get("pv_erzeugung_kwh"), k, quellen, mqtt)
-           for k in pv):
-        out.add("pv_erzeugung_kwh")
-    return frozenset(out)
+    for k in sorted(pv):
+        if feld_hat_zaehler(((inv.get(k.split(":")[1]) or {}).get("felder") or {}).get("pv_erzeugung_kwh"), k, quellen, mqtt):
+            out.setdefault("pv_erzeugung_kwh", set()).add(k)
+    return {f: frozenset(keys) for f, keys in out.items()}
+
+
+async def zugeordnete_grundfelder(db: AsyncSession, anlage: Anlage) -> frozenset[str]:
+    """N-838: welche der Monatsfelder mit Grund-Satz (PV, Einspeisung, Netzbezug) heute einen Zähler haben
+    (``zugeordnete_grundzaehler``). Damit rät der Grund-Satz einem zugeordneten Feld nicht mehr «den Zähler zuordnen»."""
+    return frozenset(await zugeordnete_grundzaehler(db, anlage))

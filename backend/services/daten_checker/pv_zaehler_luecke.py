@@ -1,8 +1,9 @@
 """Daten-Checker — ein PV-Zähler liefert keine Stundenwerte (``pv_zaehler_ohne_stundenwerte``).
 
 **Warum es das gibt.** eedc zählt Zählerlücken wie Home Assistant: fehlen einem PV-Zähler Stundenwerte, steht die Menge
-der Lücke in der ersten Stunde, die er wieder liefert; die Tage dazwischen tragen für ihn nichts, und Prognosegüte und
-Spanne zählen sie so (BERECHNUNGEN §4.1f/§4.1g). Kein anderer Befund nennt das: ``erfassung_stillstand`` kennzeichnet eine
+der Lücke in der ersten Stunde, die er wieder liefert; ein Tag dazwischen ohne Zeile hat für ihn keinen Wert («—», Harte
+Regel «Zähler und HA-Parität» Nr. 2 b — bis Etappe 1 Lauf 4 stand hier «tragen für ihn nichts»), und Prognosegüte und
+Spanne zählen ihn nicht (BERECHNUNGEN §4.1f/§4.1g). Die übrigen Zähler nennt ``zaehler_luecke.py``. Kein anderer Befund nennt das: ``erfassung_stillstand`` kennzeichnet eine
 Lücke nur der PV-Achse bewusst nicht (``tagesbilanz._paarung_der_zeile`` — ein Wechselrichter, der nachts keine Zeilen
 schreibt), und eine Lücke, die noch andauert, hat noch keine Nachtragsstunde; ``leere_tage_trotz_zaehler`` und
 ``stundenwerte_ha_fuehrt_teil_nicht`` vergleichen eedc mit Home Assistant und schweigen, wenn die Quelle selbst nichts
@@ -21,7 +22,11 @@ Schnee: die Zeilen sind da, nur ohne Zuwachs — kein Befund). Ein Zähler, der 
 Zeile am selben Tag — kein Befund; seine Tage tragen ihre Menge. Erst wenn alle Stunden mit Sonne eines Tages ohne Zeile
 vorbei sind, ist sicher, dass die Menge dieses Tages nicht an diesem Tag steht — vorher kann eine späte Zeile die Stunden
 noch nachtragen (Wechselrichter, der spät aufwacht). Die Ausfall-Tage einer Lücke bilden einen Zeitraum: von der Stunde
-nach der letzten Zeile bis zur nächsten Zeile (``None``: dauert an).
+nach der letzten Zeile bis zur nächsten Zeile (``None``: dauert an). Beginnt ein Zeitraum am ersten Tag des Fensters oder
+davor, nennt der Text seinen wirklichen Beginn (die Stunde nach der letzten Zeile, die ``zeilen_des_zaehlers`` schon vor dem
+Fenster liest) und sagt, dass die Tageszahl nur die letzten ``FENSTER_TAGE`` Tage zählt (:func:`anzahl_tage`; Etappe 1
+Lauf 8 — vorher stand dort nur die Zahl im Fenster neben einem früheren Beginn). Die Schwester ``zaehler_luecke.py`` baut
+ihre Texte gleich.
 
 **Welche Zähler.** Die PV-Zähler der Bilanz (Kategorie ``pv``: PV-Module, Balkonkraftwerke, Anlagenzähler «PV gesamt»)
 der heute aktiven Geräte, über dieselbe Zuordnung wie Bilanz und PV-Ist (``kanal.bilanz_leser.bilanz_stamm``); ein Feld
@@ -78,25 +83,32 @@ SATZ_ZEITRAUM_VORBEI = ("Vom {von} bis {bis} fehlten die Stundenwerte ({tage} mi
                         "steht in der Stunde ab {bis}.")
 SATZ_WEITERE = "Dazu {n} ältere Zeiträume."
 SATZ_REGEL = ("eedc schätzt die fehlenden Stunden nicht und verteilt keine Menge: wie in Home Assistant steht die "
-              "Menge einer Lücke in der ersten Stunde, die der Zähler wieder liefert, und die Tage der Lücke tragen "
-              "für ihn nichts.")
+              "Menge einer Lücke in der ersten Stunde, die der Zähler wieder liefert, und ein Tag der Lücke ohne "
+              "Stundenwert hat für ihn keinen Wert («—»).")
 SATZ_WEG = ("Zu tun ist etwas an der Quelle: prüfen, ob der Sensor in Home Assistant (bzw. das MQTT-Topic) Werte "
             "liefert und Home Assistant für ihn eine Langzeitstatistik führt.")
+#: Schwere des Befunds — auch die Farbe des Symbols «siehe Daten-Checker» am Wert.
+SCHWERE = CheckSeverity.INFO
+#: Die eine Zeile am Symbol «siehe Daten-Checker» neben dem «—» eines Tages, den dieser Befund nennt.
+ZEILE_VERWEIS = "Der PV-Zähler hat an diesem Tag keine Stundenwerte geliefert — siehe Daten-Checker."
 
 
 @dataclass
 class Zeitraum:
     """Eine Lücke eines PV-Zählers mit mindestens einem Ausfall-Tag: ``von`` = Beginn der ersten Stunde ohne Zeile,
-    ``bis`` = Beginn der nächsten Zeile (``None``: dauert an), ``tage`` = die Ausfall-Tage im Fenster."""
+    ``bis`` = Beginn der nächsten Zeile (``None``: dauert an), ``tage`` = die Ausfall-Tage im Fenster,
+    ``ab_fensteranfang``: der Zeitraum beginnt am ersten Tag des Fensters oder davor (die Tageszahl zählt nur das Fenster)."""
 
     von: int
     bis: Optional[int]
     tage: list[date] = field(default_factory=list)
+    ab_fensteranfang: bool = False
 
 
 def stunden_mit_sonne(tag: date, lat: Optional[float], lon: Optional[float]) -> list[int]:
     """Beginn (Unix-Sekunden, Ortszeit der Anlage = Ortszeit des Prozesses) jeder vollen Stunde des Tages, deren Mitte
     zwischen Sonnenauf- und -untergang liegt; ohne Koordinaten jede Stunde des Tages."""
+    from backend.core.berechnungen.spannen import stunde_mit_sonne
     from backend.services.solar_forecast_service import sonnenauf_unter_stunde
 
     beginn = int(datetime.combine(tag, time()).timestamp())
@@ -104,14 +116,8 @@ def stunden_mit_sonne(tag: date, lat: Optional[float], lon: Optional[float]) -> 
     stunden = list(range(beginn, ende, _STUNDE))
     if lat is None or lon is None:
         return stunden
-    auf, unter = sonnenauf_unter_stunde(tag.isoformat(), lat, lon)
-    out = []
-    for ts in stunden:
-        dt = datetime.fromtimestamp(ts)
-        mitte = dt.hour + dt.minute / 60 + 0.5
-        if auf <= mitte <= unter:
-            out.append(ts)
-    return out
+    auf_unter = sonnenauf_unter_stunde(tag.isoformat(), lat, lon)
+    return [ts for ts in stunden if stunde_mit_sonne(datetime.fromtimestamp(ts), auf_unter)]
 
 
 def zeitraeume(zeilen: Sequence[int], heute: date, jetzt_ts: int, lat: Optional[float],
@@ -131,6 +137,9 @@ def zeitraeume(zeilen: Sequence[int], heute: date, jetzt_ts: int, lat: Optional[
         vor = zeilen[k - 1]
         z = je_luecke.setdefault(vor, Zeitraum(vor + _STUNDE, zeilen[k] if k < len(zeilen) else None))
         z.tage.append(tag)
+    erster_tag = heute - timedelta(days=FENSTER_TAGE - 1)
+    for z in je_luecke.values():
+        z.ab_fensteranfang = date.fromtimestamp(z.von) <= erster_tag
     return sorted(je_luecke.values(), key=lambda z: z.von)
 
 
@@ -174,7 +183,7 @@ async def zeilen_des_zaehlers(db, kanal_id: int, von_ts: int, bis_ts: int) -> li
     return ([vor] if vor is not None else []) + im
 
 
-def _quelle_laeuft(z: PvZaehler) -> Optional[str]:
+def quelle_laeuft(z: PvZaehler) -> Optional[str]:
     """``None``, wenn eedc die Quelle des Zählers gerade übernimmt; sonst der Grund für «nicht ausführbar». Eine Quelle
     ohne laufende Übernahme (nachgefüllte Stände, eingefrorene Werte) ⇒ ``""`` (still übergangen)."""
     from backend.models.kanal import FAMILIE_MITSCHRIFT, FAMILIE_SPIEGEL
@@ -202,29 +211,34 @@ def _zeitpunkt(ts: int) -> str:
     return f"{fmt_datum(dt.date())}, {dt.hour} Uhr"
 
 
-def _tage(n: int) -> str:
-    return f"{fmt_zahl(n)} Tag" if n == 1 else f"{fmt_zahl(n)} Tagen"
-
-
-def _tage_nom(n: int) -> str:
-    return f"{fmt_zahl(n)} Tag" if n == 1 else f"{fmt_zahl(n)} Tage"
+def anzahl_tage(n: int, *, dativ: bool, nur_fenster: bool = False) -> str:
+    """Die Tageszahl eines Befunds — «3 Tage»/«an 3 Tagen»; zählt sie nur das Fenster, weil die Lücke am ersten Tag des
+    Fensters oder davor beginnt, «89 der letzten 90 Tage» (beide Lücken-Befunde gleich)."""
+    if nur_fenster:
+        return f"{fmt_zahl(n)} der letzten {fmt_zahl(FENSTER_TAGE)} Tage"
+    if n == 1:
+        return f"{fmt_zahl(n)} Tag"
+    return f"{fmt_zahl(n)} Tagen" if dativ else f"{fmt_zahl(n)} Tage"
 
 
 def texte(name: str, quelle: str, zr: list[Zeitraum]) -> tuple[str, str]:
     """Meldung und Details (die Schritte stehen im Lösungsweg ``docs/daten-checker/<code>.md``)."""
     alle = [t for z in zr for t in z.tage]
+    fenster = zr[0].ab_fensteranfang          # nur der älteste Zeitraum kann am Fensteranfang beginnen
     laufend = zr[-1] if zr[-1].bis is None else None
     if laufend is not None:
         meldung = SATZ_LAUFEND.format(name=name, seit=_zeitpunkt(laufend.von))
     else:
-        meldung = SATZ_VORBEI.format(name=name, tage=_tage(len(alle)), von=fmt_datum(min(alle)), bis=fmt_datum(max(alle)))
-    saetze = [SATZ_EINLEITUNG.format(tage=_tage(len(alle)), quelle=quelle)]
+        von = date.fromtimestamp(zr[0].von) if fenster else min(alle)
+        meldung = SATZ_VORBEI.format(name=name, tage=anzahl_tage(len(alle), dativ=True, nur_fenster=fenster),
+                                     von=fmt_datum(von), bis=fmt_datum(max(alle)))
+    saetze = [SATZ_EINLEITUNG.format(tage=anzahl_tage(len(alle), dativ=True, nur_fenster=fenster), quelle=quelle)]
     for z in list(reversed(zr))[:MAX_ZEITRAEUME]:
+        tage = anzahl_tage(len(z.tage), dativ=False, nur_fenster=z.ab_fensteranfang)
         if z.bis is None:
-            saetze.append(SATZ_ZEITRAUM_LAUFEND.format(von=_zeitpunkt(z.von), tage=_tage_nom(len(z.tage))))
+            saetze.append(SATZ_ZEITRAUM_LAUFEND.format(von=_zeitpunkt(z.von), tage=tage))
         else:
-            saetze.append(SATZ_ZEITRAUM_VORBEI.format(von=_zeitpunkt(z.von), bis=_zeitpunkt(z.bis),
-                                                      tage=_tage_nom(len(z.tage))))
+            saetze.append(SATZ_ZEITRAUM_VORBEI.format(von=_zeitpunkt(z.von), bis=_zeitpunkt(z.bis), tage=tage))
     if len(zr) > MAX_ZEITRAEUME:
         saetze.append(SATZ_WEITERE.format(n=len(zr) - MAX_ZEITRAEUME))
     return meldung, " ".join(saetze + [SATZ_REGEL, SATZ_WEG])
@@ -242,7 +256,7 @@ def _befund(name: str, z: PvZaehler, zr: list[Zeitraum]) -> CheckErgebnis:
     teile = z.schluessel.split(":")
     return CheckErgebnis(
         kategorie=CheckKategorie.ENERGIEPROFIL_ABDECKUNG.value,
-        schwere=CheckSeverity.INFO,
+        schwere=SCHWERE,
         meldung=meldung,
         details=details,
         investition_id=int(teile[1]) if len(teile) == 3 and teile[0] == "inv" and teile[1].isdigit() else None,
@@ -256,6 +270,43 @@ def _befund(name: str, z: PvZaehler, zr: list[Zeitraum]) -> CheckErgebnis:
     )
 
 
+@dataclass(frozen=True)
+class PvDeckung:
+    """Die Zeiträume mit Ausfall-Tagen je PV-Zähler einer Anlage (einmal geladen) — :meth:`deckt` ohne Datenbank-Runde.
+    Eine Regel, ein Ort: der Befund nennt genau diese Tage, und das Symbol «siehe Daten-Checker» am «—» der Erzeugung
+    in Cockpit → Tag steht genau an ihnen.
+
+    ``gruende``: warum die Prüfung für einen Teil der Zähler nicht ausführbar war (Quelle nicht erreichbar); deren Tage
+    stehen nicht in der Deckung."""
+
+    zaehler: tuple[tuple[PvZaehler, tuple[Zeitraum, ...]], ...] = ()
+    gruende: frozenset[str] = frozenset()
+
+    def deckt(self, tag: date) -> bool:
+        """Steht dieser Tag für irgendeinen PV-Zähler der Anlage im Befund?"""
+        return any(tag in zr.tage for _z, zrs in self.zaehler for zr in zrs)
+
+
+async def lade_pv_deckung(db, anlage: Anlage, *, jetzt: Optional[datetime] = None) -> PvDeckung:
+    """Die Deckung einer Anlage (Regel im Kopf) — eine Abfrage-Folge je PV-Zähler, danach ohne Datenbank."""
+    jetzt = jetzt or uhr()
+    jetzt_ts, heute = int(jetzt.timestamp()), jetzt.date()
+    von_ts = int(datetime.combine(heute - timedelta(days=FENSTER_TAGE - 1), time()).timestamp())
+    zaehler: list[tuple[PvZaehler, tuple[Zeitraum, ...]]] = []
+    gruende: set[str] = set()
+    for z in await pv_zaehler(db, anlage, heute, jetzt_ts):
+        grund = quelle_laeuft(z)
+        if grund is not None:
+            if grund:
+                gruende.add(grund)
+            continue
+        zr = zeitraeume(await zeilen_des_zaehlers(db, z.kanal_id, von_ts, jetzt_ts), heute, jetzt_ts,
+                        anlage.latitude, anlage.longitude)
+        if zr:
+            zaehler.append((z, tuple(zr)))
+    return PvDeckung(tuple(zaehler), frozenset(gruende))
+
+
 class PvZaehlerLueckeChecks:
     """Befund je PV-Zähler mit Ausfall-Tagen in den letzten 90 Tagen (Regel im Kopf)."""
 
@@ -263,30 +314,16 @@ class PvZaehlerLueckeChecks:
         from backend.models.investition import Investition
         from backend.services.daten_checker.datenquelle.geloescht import feld_name
 
-        jetzt = uhr()
-        jetzt_ts, heute = int(jetzt.timestamp()), jetzt.date()
-        von_ts = int(datetime.combine(heute - timedelta(days=FENSTER_TAGE - 1), time()).timestamp())
+        deckung = await lade_pv_deckung(self.db, anlage)
         out: list[CheckErgebnis] = []
-        gruende: set[str] = set()
-        invs = None
-        for z in await pv_zaehler(self.db, anlage, heute, jetzt_ts):
-            grund = _quelle_laeuft(z)
-            if grund is not None:
-                if grund:
-                    gruende.add(grund)
-                continue
-            zr = zeitraeume(await zeilen_des_zaehlers(self.db, z.kanal_id, von_ts, jetzt_ts), heute, jetzt_ts,
-                            anlage.latitude, anlage.longitude)
-            if not zr:
-                continue
-            if invs is None:
-                invs = {str(i.id): i for i in (await self.db.execute(
-                    select(Investition).where(Investition.anlage_id == anlage.id))).scalars().all()}
-            out.append(_befund(feld_name(invs, z.schluessel), z, zr))
-        for grund in sorted(gruende):
+        if deckung.zaehler:
+            invs = {str(i.id): i for i in (await self.db.execute(
+                select(Investition).where(Investition.anlage_id == anlage.id))).scalars().all()}
+            out = [_befund(feld_name(invs, z.schluessel), z, list(zr)) for z, zr in deckung.zaehler]
+        for grund in sorted(deckung.gruende):
             self._nicht_ausfuehrbar_merken(PRUEFUNG, grund)
         return out
 
 
-__all__ = ["CODE", "FENSTER_TAGE", "PvZaehlerLueckeChecks", "Zeitraum", "pv_zaehler", "stunden_mit_sonne",
-           "zeitraeume", "zeilen_des_zaehlers"]
+__all__ = ["CODE", "FENSTER_TAGE", "SCHWERE", "PvDeckung", "PvZaehlerLueckeChecks", "ZEILE_VERWEIS", "Zeitraum", "anzahl_tage",
+           "lade_pv_deckung", "pv_zaehler", "quelle_laeuft", "stunden_mit_sonne", "zeitraeume", "zeilen_des_zaehlers"]

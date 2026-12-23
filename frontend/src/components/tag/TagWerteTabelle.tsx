@@ -94,6 +94,46 @@ export function berechneHausverbrauch(
 }
 
 /**
+ * «Verfügbare Energie» einer Stunde = PV + Batterie-Entladung + sonstige Erzeuger — eine **Summe**.
+ *
+ * Harte Regel «Zähler und HA-Parität» Nr. 2 b und Nr. 6: trägt **kein** Summand der Stunde einen Wert, hat die Zelle
+ * keinen Wert («—»), keine 0. Trägt mindestens einer einen, steht die Summe der vorhandenen — ohne Marke je Stunde: die
+ * Menge einer Stunde ohne Zeile steht am Messpunkt der Rückkehr (Nr. 3), sie fehlt nicht. Eine Batterie-Stunde mit
+ * Ladung (negativ) ist ein Wert mit Entladung 0; eine gemessene 0 bleibt 0.
+ *
+ * Bis 21.12.2026 rechnete die Spalte `(pv ?? 0) + max(0, batterie ?? 0) + …` und zeigte «0,00» in jeder Stunde, in
+ * der PV und Batterie «—» waren (Lab, PV-Zähler ohne Nachtzeilen).
+ */
+export function verfuegbareEnergie(s: StundenWert, extraErzeuger: SerieInfo[]): number | null {
+  const entladung = s.batterie_kw == null ? null : Math.max(0, s.batterie_kw)
+  const erzeuger = extraErzeuger.map((es) => {
+    const roh = s.komponenten?.[es.key]
+    return roh == null ? null : Math.max(0, roh)
+  })
+  const vorhanden = [s.pv_kw, entladung, ...erzeuger].filter((v): v is number => v != null)
+  if (vorhanden.length === 0) return null
+  return round2(vorhanden.reduce((a, v) => a + v, 0))
+}
+
+/**
+ * Text einer Zahl in Zelle und Σ-Zeile — ein negativer Rest, der auf die Stellen gerundet 0 ist, steht als «0,00»,
+ * nicht als «-0,00» (Lab 21.12.2026, Batterie-Spalte). Jede andere Zahl unverändert.
+ */
+export function zellenText(v: number, dec: number): string {
+  const text = v.toLocaleString('de-DE', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+  return /^-0(,0*)?$/.test(text) ? text.slice(1) : text
+}
+
+/**
+ * Dieselbe Regel für die CSV-Zelle: Maschinenformat (Punkt, keine Tausender), ein negativer Rest, der auf die Stellen
+ * gerundet 0 ist, ohne Minus — bis 21.12.2026 stand er dort als «-0.00», in der Tabelle als «0,00».
+ */
+export function csvZahl(v: number, dec: number): string {
+  const text = v.toFixed(dec) /* de-de-allow: CSV-Zellenwert (maschinenlesbar, kein Display) */
+  return /^-0(\.0*)?$/.test(text) ? text.slice(1) : text
+}
+
+/**
  * Rohwert einer Komponenten-Serie → **Anzeigewert** für Tabelle, Σ-Zeile und CSV.
  *
  * **Der Befund (N-261).** `TagesEnergieProfil.komponenten` trägt die Vorzeichen-
@@ -312,10 +352,10 @@ export function TagWerteTabelle({
   )
 
   // Berechnete Werte pro Stunde
-  const calcGesamterzeugung = useCallback((s: StundenWert): number => {
-    const erzS = extraErzeuger.reduce((a, es) => a + Math.max(0, s.komponenten?.[es.key] ?? 0), 0)
-    return round2((s.pv_kw ?? 0) + Math.max(0, s.batterie_kw ?? 0) + erzS)
-  }, [extraErzeuger])
+  const calcGesamterzeugung = useCallback(
+    (s: StundenWert) => verfuegbareEnergie(s, extraErzeuger),
+    [extraErzeuger],
+  )
   // N-95: die Abdeckung des TAGES, einmal erhoben — sie trennt „Gerät gibt es
   // nicht" von „diese Stunde fehlt". Nur mit ihr ist die Differenz unten
   // entscheidbar (`erfassteSenken`).
@@ -465,13 +505,13 @@ export function TagWerteTabelle({
       stundenBereich(row.h, row.s?.raster ?? tagesRaster),
       ...allCols.map(c => {
         const v = row.vals[c.key]
-        return v != null ? v.toFixed(c.decimals) : '' /* de-de-allow: CSV-Zellenwert (maschinenlesbar, kein Display) */
+        return v != null ? csvZahl(v, c.decimals) : ''
       }),
     ])
     // Summenzeile
     csvRows.push(['Σ/kWh', ...allCols.map(c => {
       const v = summen[c.key]
-      return v != null ? v.toFixed(c.decimals) : '—' /* de-de-allow: CSV-Zellenwert (maschinenlesbar, kein Display) */
+      return v != null ? csvZahl(v, c.decimals) : '—'
     })])
     exportToCSV(headers, csvRows, `energieprofil_${datum}.csv`) /* de-de-allow: Dateiname (ISO sortierbar) */
   }
@@ -485,7 +525,7 @@ export function TagWerteTabelle({
 
   const dash = <span className="text-gray-300 dark:text-gray-600">—</span>
   function cell(v: number | null, dec: number) {
-    return v != null ? v.toLocaleString('de-DE', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : dash
+    return v != null ? zellenText(v, dec) : dash
   }
 
   return (

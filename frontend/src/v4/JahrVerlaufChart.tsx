@@ -32,27 +32,29 @@ interface ChartPunkt {
   /** Jahr + Monatsnummer — Drill-in-Ziel (B3, Balken-Klick → Cockpit/Monat). */
   jahr: number
   monatNr: number
-  eigenverbrauch: number
-  einspeisung: number
-  netzbezug: number
-  direktverbrauch: number
-  speicherEntladung: number
+  eigenverbrauch: number | null
+  einspeisung: number | null
+  netzbezug: number | null
+  direktverbrauch: number | null
+  speicherEntladung: number | null
   autarkie: number | null
   // R17/Vergleich-Modus (ungestackt) — Serien-Keys aus verlaufVergleich.
-  pvAnlage: number
-  bkw: number
+  pvAnlage: number | null
+  bkw: number | null
   /** N-621: davon geschätzt (kWp-Anteil) — der Anteil am Anlagenwert, so wie das Backend ihn liefert. */
-  bkwGeschaetzt: number
-  neg51: number
-  speicherLadung: number
-  netzladung: number
-  eautoLadung: number
-  eautoKm: number
+  bkwGeschaetzt: number | null
+  neg51: number | null
+  speicherLadung: number | null
+  netzladung: number | null
+  eautoLadung: number | null
+  eautoKm: number | null
   /** N-121: Monat ohne Monatsabschluss — Größen aus der lokalen Tagesebene. */
   ausTageswerten: boolean
 }
 
-const round1 = (v: number | null | undefined): number => (v == null ? 0 : Math.round(v * 10) / 10)
+// Harte Regel «Zähler und HA-Parität» Nr. 2/4: ein Monat ohne Wert bleibt «—» (Lücke im Chart, «—» in der Tabelle),
+// keine 0 — wie `baueChartDaten` der Monat-Sicht. Bis Etappe 1 Lauf 8 stand hier `v == null ? 0`.
+const round1 = (v: number | null | undefined): number | null => (v == null ? null : Math.round(v * 10) / 10)
 
 /** Pro Monat des Jahres die Bilanz-Werte (aufsteigend nach Monat). */
 export function baueJahrChartDaten(monate: AggregierteMonatsdaten[]): ChartPunkt[] {
@@ -67,7 +69,7 @@ export function baueJahrChartDaten(monate: AggregierteMonatsdaten[]): ChartPunkt
       netzbezug: round1(m.netzbezug_kwh),
       direktverbrauch: round1(m.direktverbrauch_kwh),
       speicherEntladung: round1(m.speicher_entladung_kwh),
-      autarkie: m.autarkie_prozent != null ? round1(m.autarkie_prozent) : null,
+      autarkie: round1(m.autarkie_prozent),
       pvAnlage: round1(m.pv_module_kwh),
       bkw: round1(m.bkw_kwh),
       bkwGeschaetzt: round1(m.bkw_aus_anlagenwert_kwh),
@@ -220,8 +222,11 @@ export function JahrVerlaufChart({ monate }: { monate: AggregierteMonatsdaten[] 
               </>
             )}
 
+            {/* Harte Regel Nr. 2/4 (Etappe 1, Lauf 12): ein Monat ohne Autarkie-Wert hat keinen Punkt, die Linie bricht dort
+                ab (kein `connectNulls`, wie das Liniendiagramm in Home Assistant bei einer fehlenden Periode); die kleinen
+                Punkte halten einen einzelnen Monat zwischen zwei Lücken sichtbar. Eine 0 bleibt ein Punkt bei 0. */}
             {showAutarkie && view !== 'vergleich' && (
-              <Line yAxisId="pct" type="monotone" dataKey="autarkie" name="Autarkie" stroke={CHART_COLORS.autarkie} strokeWidth={2} dot={false} connectNulls hide={legende.istVersteckt('autarkie')} />
+              <Line yAxisId="pct" type="monotone" dataKey="autarkie" name="Autarkie" stroke={CHART_COLORS.autarkie} strokeWidth={2} dot={{ r: 2, fill: CHART_COLORS.autarkie, strokeWidth: 0 }} hide={legende.istVersteckt('autarkie')} />
             )}
           </ComposedChart>
         </ResponsiveContainer>

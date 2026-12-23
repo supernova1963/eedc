@@ -157,6 +157,9 @@ class SerieInfo(BaseModel):
     typ: str        # z.B. "sonstiges", "pv-module", "virtual"
     kategorie: str  # z.B. "sonstige", "pv", "netz"
     seite: str      # "quelle" | "senke" | "bidirektional"
+    #: HP-1 (docs/HA-PARITAET.md, Regel Nr. 4): an einem Kanal-Tag ist dem Gerät ein Zähler zugeordnet (HA oder MQTT) —
+    #: fehlt sein Tageswert, füllt ihn die Stunden-Σ der Leistung nicht (``v4/TagKomponenten.tsx``). Nur ``/stunden``.
+    zaehler: bool = False
 
 
 class StundenWertResponse(BaseModel):
@@ -609,6 +612,14 @@ class VerteilungVerlaufResponse(BaseModel):
     ohne_stundenform_kwh: Optional[float] = None
 
 
+class BefundVerweisResponse(BaseModel):
+    """Symbol «siehe Daten-Checker» an einem Wert: der Code des Befunds, der den Fall nennt, seine Schwere (Farbe des
+    Symbols) und die eine Zeile Text. Der Client bildet nichts davon (``services/daten_checker/verweis.py``)."""
+    code: str
+    schwere: str
+    zeile: str
+
+
 class TagWerteResponse(BaseModel):
     """Tageszeile für die Werte/Tabelle-Embed-Sicht in Tagesgranularität
     (IA v4 E3, Cockpit/Monat). Feldnamen sind **deckungsgleich mit den
@@ -636,6 +647,10 @@ class TagWerteResponse(BaseModel):
     # HA. ``None``: kein Nachtrag (oder Tag von vor N-567). Keine Anzeigeregel; der
     # Daten-Checker nennt die Tage.
     nachtrag: Optional[dict[str, float]] = None
+    # Symbol «siehe Daten-Checker» am «—» eines Werts: ``{feld: Verweis}`` für ``erzeugung``, ``einspeisung`` und
+    # ``netzbezug``, wenn der Wert fehlt und ein Befund den Tag nennt (``services/daten_checker/verweis.py``); ``None``:
+    # kein Wert des Tages trägt einen Verweis. Nur die Route ``/tage-werte`` setzt es.
+    verweise: Optional[dict[str, BefundVerweisResponse]] = None
     # Energie (additive kWh) — Registry-Keys.
     # `erzeugung`/`eigenverbrauch` sind `None`, wenn für den Tag keine einzige
     # Stunde einen PV-Wert trug (kein kWh-Zähler je Erzeuger — z. B. wenn die PV
@@ -645,9 +660,10 @@ class TagWerteResponse(BaseModel):
     # `docs/KONZEPT-UNVOLLSTAENDIGE-WERTE.md`, Träger `TagesBilanz.pv_erfasst`.
     erzeugung: Optional[float] = None
     # R17/Verlauf-Vergleich: PV-Anlage vs. BKW getrennt (Σ == PV+BKW-Anteil der
-    # Erzeugung; ein evtl. sonstiger Erzeuger/BHKW steckt zusätzlich in `erzeugung`).
-    pv_anlage: float = 0.0
-    bkw: float = 0.0
+    # Erzeugung; ein evtl. sonstiger Erzeuger/BHKW steckt zusätzlich in `erzeugung`). Harte Regel Nr. 2 (Etappe 1,
+    # Lauf 2): `None` ohne Schlüssel am Tag (kein Zähler, oder der Zähler führt keine Zeile — HP-1), eine 0 ist 0.
+    pv_anlage: Optional[float] = None
+    bkw: Optional[float] = None
     eigenverbrauch: Optional[float] = None
     # Ebenfalls `None`, wenn die jeweilige Achse an keiner Stunde des Tages
     # einen Wert trug (Träger `TagesBilanz.einspeisung_erfasst` /
@@ -713,9 +729,10 @@ class TagWerteResponse(BaseModel):
     # Finanzen (€) — einfaches lineares Modell wie createMonatsZeitreihe.
     # `None`, wenn die Menge fehlt, auf der der Betrag steht: `ev_ersparnis`
     # ohne erfassten Eigenverbrauch, `netzbezug_kosten` ohne erfassten
-    # Netzbezug, und die beiden Summen erben die Lücke ihres Summanden. Der
-    # Einspeise-Erlös steht dagegen auf einer gemessenen Menge und bleibt.
-    einspeise_erloes: float = 0.0
+    # Netzbezug, und die beiden Summen erben die Lücke ihres Summanden. Seit
+    # HP-1 (docs/HA-PARITAET.md, Regel Nr. 6) gilt das auch für den
+    # Einspeise-Erlös: ohne erfasste Einspeisung kein Betrag (bis 18.12.2026: 0,00 €).
+    einspeise_erloes: Optional[float] = None
     ev_ersparnis: Optional[float] = None
     netzbezug_kosten: Optional[float] = None
     netto_ertrag: Optional[float] = None
@@ -875,6 +892,9 @@ class EmobHeuteZeile(BaseModel):
     pv_anteil_prozent: Optional[int] = None
     km: Optional[float] = None
     fahrverbrauch_kwh: Optional[float] = None
+    #: HP-1 (docs/HA-PARITAET.md): ``True``, wenn der Ladezähler des Geräts für den Tag gewählt ist, aber keine Zeile führt
+    #: (``ladung_kwh`` bleibt leer) — die Karte zeigt «—», nicht die Live-Ladung aus der Leistung (Harte Regel Nr. 4).
+    zaehler_ohne_zeile: Optional[bool] = None
 
 
 class TagDetailResponse(BaseModel):

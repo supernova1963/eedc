@@ -43,6 +43,7 @@ import { wandlungsverlusteVerlaufZeile, type Unterzeile } from '../lib/wandlungs
 import { monatsdatenApi, type AggregierteMonatsdaten } from '../api/monatsdaten'
 import {
   PV_ANLAGE_KPI, SPEICHER_KPI, WP_KPI, EAUTO_KPI, WALLBOX_KPI, BKW_KPI,
+  ARBEITSZAHL_TITEL, ARBEITSZAHL_JE_FUNKTION, ARBEITSZAHL_PARK_SCHLUESSEL,
   SONSTIGES_ERZEUGER_KPI, SONSTIGES_VERBRAUCHER_KPI, SONSTIGES_SPEICHER_KPI,
   SONSTIGES_ZAEHLER_KPI, SONSTIGES_ABGABE_KPI,
   type KpiStyle, type KomponentenColor,
@@ -51,6 +52,7 @@ import type { KpiStripItem } from '../components/blocks'
 import type { VerteilungSegment, WertHerkunft } from '../components/blocks'
 import type { VerlaufBar, VerlaufRow } from './KomponentenVerlaufChart'
 import type { Investition } from '../types'
+import type { BefundVerweis as BefundVerweisDaten } from '../api/energie_profil'
 import { herleitungMengen } from './wpFunktionsGruppen'
 import { emobRestGastZeilen } from '../lib/emobRestGast'
 
@@ -271,6 +273,11 @@ function k(
   return { title, value, unit, color, icon, ...extra }
 }
 
+/** Symbol «siehe Daten-Checker» an einer Kachel (Style-Guide A7), nur wenn die Antwort einen Befund trägt. */
+function mitVerweis(item: KpiStripItem, verweis: BefundVerweisDaten | undefined): KpiStripItem {
+  return verweis ? { ...item, onClick: undefined, verweis } : item
+}
+
 /** KPI als **„nicht bewertet"** statt Fake-0 — abgeleitete Kennzahl, deren
  *  Quellgröße fehlt bzw. (Sonstiger Erzeuger/BHKW) ohne Brennstoffmodell nicht
  *  bewertbar ist. Wert `—`, neutrale Farbe, erklärende Zweitzeile. Setzt die
@@ -437,14 +444,17 @@ function pvVerlauf(
   // reine PV-Anlage soll keine toten Legenden-Einträge sehen.
   const zusatzAktiv = ERZ_ZUSATZ.filter((z) => agg.some((r) => z.wert(r) > 0))
   // Gemessene Modulwerte je Jahr, sofern der String-Endpoint sie liefert.
-  const gemessen = new Map<number, Map<number, number>>()  // invId → jahr → kWh
+  // Ein Jahr ohne Wert des Moduls kommt als `null` (Harte Regel Nr. 6); im Stapel ist es kein Segment.
+  const gemessen = new Map<number, Map<number, number | null>>()  // invId → jahr → kWh
   for (const s of pvStrings?.strings ?? []) {
     gemessen.set(s.investition_id, new Map(s.jahreswerte.map((j) => [j.jahr, j.ist_kwh])))
   }
   const hatModulwerte = module.some((m) => gemessen.has(m.id))
   const kwpAnteil = (m: Investition, erz: number) => totalKwp > 0 ? erz * (m.leistung_kwp_effektiv ?? 0) / totalKwp : 0
-  const modulWert = (m: Investition, j: number, erz: number) => hatModulwerte
-    ? (gemessen.get(m.id)?.get(j) ?? 0)
+  // Ein Jahr ohne Wert des Moduls ist `null` — die Zeile trägt dann keinen Schlüssel des Moduls: Tooltip und
+  // Monatstabelle zeigen kein «0 kWh» (Tabelle «—»); eine gemessene 0 bleibt 0 (Harte Regel Nr. 2 c und Nr. 6).
+  const modulWert = (m: Investition, j: number, erz: number): number | null => hatModulwerte
+    ? (gemessen.get(m.id)?.get(j) ?? null)
     : kwpAnteil(m, erz)
   // Kennzeichnung datengetrieben: nur wenn das Backend die Werte als verteilt
   // meldet (oder der Fallback greift), ist hier gerechnet statt gemessen.
@@ -467,15 +477,19 @@ function pvVerlauf(
   const rows: VerlaufRow[] = [...jahr.keys()].sort((a, b) => a - b).map((j) => {
     const y = jahr.get(j)!
     const row: VerlaufRow = { name: String(j), direkt: Math.round(y.direkt), sladung: Math.round(y.speicher), einsp: Math.round(y.einsp) }
-    for (const m of module) row[`m${m.id}`] = Math.round(modulWert(m, j, y.erz))
+    for (const m of module) {
+      const w = modulWert(m, j, y.erz)
+      if (w != null) row[`m${m.id}`] = Math.round(w)
+    }
     for (const z of zusatzAktiv) row[z.key] = Math.round(y.zusatz[z.key] ?? 0)
     if (y.bkwGeschaetzt > 0) row.bkwGeschaetzt = Math.round(y.bkwGeschaetzt)
     return row
   })
   const ges = [...jahr.values()].reduce((a, v) => ({ erz: a.erz + v.erz, direkt: a.direkt + v.direkt, speicher: a.speicher + v.speicher, einsp: a.einsp + v.einsp }), { erz: 0, direkt: 0, speicher: 0, einsp: 0 })
   const gesZusatz = (key: string) => [...jahr.values()].reduce((s, v) => s + (v.zusatz[key] ?? 0), 0)
-  const modulSumme = (m: Investition) => hatModulwerte
-    ? (pvStrings?.strings.find((s) => s.investition_id === m.id)?.ist_gesamt_kwh ?? 0)
+  // Ein String ohne Jahr mit Wert hat keine Summe (`null`): der Verteilungsbalken zeigt «—», nicht «0 kWh» (wie `modulWert`).
+  const modulSumme = (m: Investition): number | null => hatModulwerte
+    ? (pvStrings?.strings.find((s) => s.investition_id === m.id)?.ist_gesamt_kwh ?? null)
     : kwpAnteil(m, ges.erz)
   return {
     bars, rows, gestapelt: true,
@@ -572,8 +586,20 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
         investitionenApi.list(anlageId).catch(() => [] as Investition[]),
       ])
       return ds.map(({ investition: inv, zusammenfassung: z, monatsdaten: md }) => {
-      // η-Alarm färbt die Wirkungsgrad-Kachel rot (IST-getreu, #264).
-      const wirkungsgradKpi = kpi(SPEICHER_KPI.wirkungsgrad, n0(z.ist_wirkungsgrad_prozent ?? z.effizienz_prozent), '%')
+      // Symbol «siehe Daten-Checker» an den Mengen-Summen: je Summe der Befund ihres Feldes (die Antwort trägt ihn nur,
+      // wenn ein Befund den fehlenden Monat nennt); die Summe zählt die vorhandenen Werte.
+      const verweisLadung = z.datenlage_verweise?.find((v) => v.code === 'geraet_feld_fehlt_monate')
+      const verweisEntladung = z.datenlage_verweise?.find((v) => v.code === 'md_geraet_entladung_fehlt')
+      // R-Q (22.12.2026): Wirkungsgrad, Verlust und Ersparnis rechnet das Backend über die Monate mit Ladung UND
+      // Entladung — fehlt einem Monat eine der beiden, trägt der Wert das Symbol des Befunds, der den Monat nennt;
+      // ohne Wert («—», kein Monat trägt beide) kein Symbol.
+      const verweisPaar = verweisLadung ?? verweisEntladung
+      const mitPaarVerweis = (item: KpiStripItem, wert: number | null | undefined, verweis = verweisPaar) =>
+        wert != null ? mitVerweis(item, verweis) : item
+      // η-Alarm färbt die Wirkungsgrad-Kachel rot (IST-getreu, #264). Der gemessene Wirkungsgrad hat bei einem Monat
+      // ohne Wert keinen (wie der HA-Sensor); dann steht der Wirkungsgrad der Paar-Monate.
+      const wirkungsgradWert = z.ist_wirkungsgrad_prozent ?? z.effizienz_prozent
+      const wirkungsgradKpi = mitPaarVerweis(kpi(SPEICHER_KPI.wirkungsgrad, n0(wirkungsgradWert), '%'), wirkungsgradWert)
       // R15-5a: Netzladung-Kosten als reiner AUSWEIS — die Energie läuft über
       // den Hauszähler, die Kosten stecken bereits in den Netzbezug-Kosten der
       // Anlage (kein neuer Kostenposten, sonst Doppelzählung).
@@ -617,28 +643,28 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
         status: [
           kpi(SPEICHER_KPI.vollzyklen, n0(z.vollzyklen)),
           wirkungsgradKpi,
-          kpi(SPEICHER_KPI.durchsatz, energie(z.gesamt_entladung_kwh).wert, energie(z.gesamt_entladung_kwh).einheit),
-          kpi(SPEICHER_KPI.ersparnis, n0(z.ersparnis_euro), '€'),
+          mitVerweis(kpi(SPEICHER_KPI.durchsatz, energie(z.gesamt_entladung_kwh).wert, energie(z.gesamt_entladung_kwh).einheit), verweisEntladung),
+          mitPaarVerweis(kpi(SPEICHER_KPI.ersparnis, n0(z.ersparnis_euro), '€'), z.ersparnis_euro),
         ],
         hinweise: hinweise.length ? hinweise : undefined,
         // ① Kennzahlen (IST-Summary-Karten): Ladung/Entladung gesamt, Zyklen/Monat, Verlust.
         kennzahlen: {
           titel: 'Kennzahlen', kpis: [
-            k('Ladung gesamt', n0(z.gesamt_ladung_kwh), 'kWh', 'blue', Battery),
-            k('Entladung gesamt', n0(z.gesamt_entladung_kwh), 'kWh', 'green', Zap),
+            mitVerweis(k('Ladung gesamt', n0(z.gesamt_ladung_kwh), 'kWh', 'blue', Battery), verweisLadung),
+            mitVerweis(k('Entladung gesamt', n0(z.gesamt_entladung_kwh), 'kWh', 'green', Zap), verweisEntladung),
             // A6 (K-3): Der Divisor stand auf keiner Fläche — „Anzahl Monate"
             // war eine Division, deren zweite Zahl nirgends zu sehen war.
-            // `anzahl_monate` ist DERSELBE Wert, mit dem das Backend
-            // `zyklen_pro_monat` bildet (beide `len(monatsdaten)`,
-            // `dashboards.py:1813-1815` gegen `:1827`) — keine Client-Rechnung.
-            k('Zyklen/Monat', n1(z.zyklen_pro_monat), undefined, 'purple', Activity, {
-              formel: 'Vollzyklen ÷ Anzahl Monate',
-              berechnung: (z.vollzyklen != null && z.anzahl_monate > 0)
-                ? `${n1(z.vollzyklen)} Vollzyklen ÷ ${z.anzahl_monate} ${z.anzahl_monate === 1 ? 'Monat' : 'Monate'}`
+            // `zyklen_monate` ist DERSELBE Wert, mit dem das Backend
+            // `zyklen_pro_monat` bildet (die Monate, deren Entladung in den
+            // Vollzyklen zählt; 22.12.2026) — keine Client-Rechnung.
+            mitPaarVerweis(k('Zyklen/Monat', n1(z.zyklen_pro_monat), undefined, 'purple', Activity, {
+              formel: 'Vollzyklen ÷ Monate mit Entladung',
+              berechnung: (z.vollzyklen != null && z.zyklen_monate > 0)
+                ? `${n1(z.vollzyklen)} Vollzyklen ÷ ${z.zyklen_monate} ${z.zyklen_monate === 1 ? 'Monat' : 'Monate'}`
                 : undefined,
-            }),
+            }), z.zyklen_pro_monat, verweisEntladung),
             // Päckchen BB: die Differenz kommt aus dem Backend (`zusammenfassung.verlust_kwh`, Layer `speicher_bilanz`).
-            k('Verlust', n0(z.verlust_kwh), 'kWh', 'gray', TrendingUp, { formel: 'Ladung − Entladung' }),
+            mitPaarVerweis(k('Verlust', n0(z.verlust_kwh), 'kWh', 'gray', TrendingUp, { formel: 'Ladung − Entladung' }), z.verlust_kwh),
           ],
         },
         // ① Sekundär: Arbitrage (Netzladung) — schlanker Hinweis, Tiefe in #142/B11 (K-O2).
@@ -687,7 +713,7 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
             })(),
           ],
         } as KompStruktur,
-        aufteilung: z.gesamt_ladung_kwh > 0 ? {
+        aufteilung: z.gesamt_ladung_kwh != null && z.gesamt_ladung_kwh > 0 && z.pv_ladung_kwh != null ? {
           titel: 'Ladung nach Quelle', segmente: [
             { label: 'PV-Ladung', wert: z.pv_ladung_kwh, farbe: SEG.pv },
             { label: 'Netz-Ladung', wert: z.arbitrage_kwh ?? 0, farbe: SEG.netz },
@@ -749,7 +775,7 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
       // Gesamt-Arbeitszahl in `KomponentenSektionen`.
       const jazJeFunktion = (
         wert: number | null | undefined, grund: string | null | undefined,
-        label: string, farbe: KomponentenColor, icon: typeof Flame, formel: string,
+        label: string, parkSchluessel: string, farbe: KomponentenColor, icon: typeof Flame, formel: string,
         zaehler?: number | null, nenner?: number | null,
       ) => {
         if (wert != null) {
@@ -758,39 +784,46 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
           const berechnung = (zaehler != null && nenner != null)
             ? `${n1(zaehler)} kWh ÷ ${n1(nenner)} kWh`
             : undefined
-          sek.push(k(label, formatEffizienz(wert).wert, undefined, farbe, icon, { formel, berechnung }))
+          sek.push({ ...k(label, formatEffizienz(wert).wert, undefined, farbe, icon, { formel, berechnung }), parkSchluessel })
         } else if (grund) {
           // `color` wird von `unbewertet` auf 'gray' überschrieben — die
           // Farbrolle der Kennzahl gilt nur, wo es eine Zahl gibt.
-          sek.push(unbewertet({ title: label, icon, color: farbe }, grund))
+          sek.push({ ...unbewertet({ title: label, icon, color: farbe }, grund), parkSchluessel })
         }
       }
-      // P-433-3 S2 (#432, E-P3-5): «AZ ohne Zusatzheizung» — die Ausweis-Zahl NEBEN der JAZ, nur mit Heizstab-Zähler
+      // P-433-3 S2 (#432, E-P3-5): «Arbeitszahl ohne Zusatzheizung» (bis N-882 «AZ …») — die Ausweis-Zahl NEBEN der
+      // Arbeitszahl, nur mit Heizstab-Zähler
       // (B2). Wert ODER Grund, Zähler/Nenner und der Herkunfts-Satz kommen fertig aus dem Layer (H-B bleibt die
       // Hauptzahl, Ersparnis und CO₂ lesen sie nicht).
       if (z.gesamt_heizstab_kwh != null) {
         if (z.jaz_ohne_zusatzheizung != null) {
-          sek.push(k('AZ ohne Zusatzheizung', formatEffizienz(z.jaz_ohne_zusatzheizung).wert, undefined, 'orange', WP_KPI.jaz.icon, {
+          sek.push({ ...k(ARBEITSZAHL_JE_FUNKTION.ohneZusatzheizung, formatEffizienz(z.jaz_ohne_zusatzheizung).wert, undefined, 'orange', WP_KPI.jaz.icon, {
             subtitle: z.jaz_ohne_zusatzheizung_hinweis ?? undefined,
             formel: '(Wärme − Heizstab-Strom) ÷ (Strom − Heizstab-Strom)',
             // P-433-3 S3-9: dieselbe Herleitung wie am Tag («Je Funktion»), eine Formatierungsstelle.
             berechnung: herleitungMengen(z.jaz_ohne_zusatzheizung_zaehler_kwh, z.jaz_ohne_zusatzheizung_nenner_kwh)
               ?? undefined,
-          }))
+          }), parkSchluessel: ARBEITSZAHL_PARK_SCHLUESSEL.ohneZusatzheizung })
         } else if (z.jaz_ohne_zusatzheizung_grund) {
-          sek.push(unbewertet({ title: 'AZ ohne Zusatzheizung', icon: WP_KPI.jaz.icon, color: 'orange' }, z.jaz_ohne_zusatzheizung_grund))
+          sek.push({
+            ...unbewertet({ title: ARBEITSZAHL_JE_FUNKTION.ohneZusatzheizung, icon: WP_KPI.jaz.icon, color: 'orange' }, z.jaz_ohne_zusatzheizung_grund),
+            parkSchluessel: ARBEITSZAHL_PARK_SCHLUESSEL.ohneZusatzheizung,
+          })
         }
       }
-      jazJeFunktion(z.jaz_heizen, z.jaz_heizen_grund, 'JAZ Heizen', 'orange', Flame, 'Heizwärme ÷ Strom Heizen',
+      jazJeFunktion(z.jaz_heizen, z.jaz_heizen_grund, ARBEITSZAHL_JE_FUNKTION.heizen, ARBEITSZAHL_PARK_SCHLUESSEL.heizen,
+        'orange', Flame, 'Heizwärme ÷ Strom Heizen',
         z.jaz_heizen_zaehler_kwh, z.jaz_heizen_nenner_kwh)
-      jazJeFunktion(z.jaz_warmwasser, z.jaz_warmwasser_grund, 'JAZ Warmwasser', 'cyan', Droplet, 'Warmwasser ÷ Strom Warmwasser',
+      jazJeFunktion(z.jaz_warmwasser, z.jaz_warmwasser_grund, ARBEITSZAHL_JE_FUNKTION.warmwasser,
+        ARBEITSZAHL_PARK_SCHLUESSEL.warmwasser, 'cyan', Droplet, 'Warmwasser ÷ Strom Warmwasser',
         z.jaz_warmwasser_zaehler_kwh, z.jaz_warmwasser_nenner_kwh)
-      // W-5: „JAZ Kühlen", nicht „SEER" — dieselbe Bauform, andere Größe.
+      // W-5: „Arbeitszahl Kühlen" (bis N-882 „JAZ Kühlen"), nicht „SEER" — dieselbe Bauform, andere Größe.
       // Farbe `blue`: Die KPI-Palette kennt kein `sky` (die Rollenfarbe der
       // Kühlung in `ROLLEN_BG`), und `cyan` trägt hier schon das Warmwasser.
       // `blue` ist von beiden Nachbarn unterscheidbar — keine neue Farbe für
       // eine Achse, die es in der Palette nicht gibt.
-      jazJeFunktion(z.jaz_kuehlen, z.jaz_kuehlen_grund, 'JAZ Kühlen', 'blue', Snowflake, 'Kältemenge ÷ Strom Kühlen',
+      jazJeFunktion(z.jaz_kuehlen, z.jaz_kuehlen_grund, ARBEITSZAHL_JE_FUNKTION.kuehlen, ARBEITSZAHL_PARK_SCHLUESSEL.kuehlen,
+        'blue', Snowflake, 'Kältemenge ÷ Strom Kühlen',
         z.jaz_kuehlen_zaehler_kwh, z.jaz_kuehlen_nenner_kwh)
       if (z.kompressor_starts_summe_erfasst != null) sek.push(k('Kompressor-Starts', n0(z.kompressor_starts_summe_erfasst), undefined, 'purple', Power, {
         subtitle: z.kompressor_starts_max_tag != null ? `Max/Tag: ${n0(z.kompressor_starts_max_tag)}` : undefined,
@@ -813,10 +846,13 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
           // 26.08. aus dem Layer; der Endpoint rechnete vorher selbst und konnte
           // deshalb keines von beidem liefern. ⭐ Genau diesen Satz sagt die
           // Melder-Antwort an dietmar1968 für **diese** Fläche zu.
+          // N-882: «Arbeitszahl» (Gesamt, `ARBEITSZAHL_TITEL.gesamt`); die Park-ID bleibt `kpi:status-jaz`.
           z.durchschnitt_cop == null && z.durchschnitt_cop_grund
-            ? unbewertet(WP_KPI.jaz, z.durchschnitt_cop_grund)
+            ? { ...unbewertet({ ...WP_KPI.jaz, title: ARBEITSZAHL_TITEL.gesamt }, z.durchschnitt_cop_grund),
+                parkSchluessel: ARBEITSZAHL_PARK_SCHLUESSEL.gesamt }
             : {
-                ...kpi(WP_KPI.jaz, formatEffizienz(z.durchschnitt_cop).wert),
+                ...kpi({ ...WP_KPI.jaz, title: ARBEITSZAHL_TITEL.gesamt }, formatEffizienz(z.durchschnitt_cop).wert),
+                parkSchluessel: ARBEITSZAHL_PARK_SCHLUESSEL.gesamt,
                 ...(z.durchschnitt_cop_hinweis
                   ? { subtitle: z.durchschnitt_cop_hinweis } : {}),
               },
@@ -838,7 +874,7 @@ export const KOMPONENTEN_ADAPTER: Record<string, KompAdapter> = {
             ...(z.ersparnis_vorbehalt ? { subtitle: z.ersparnis_vorbehalt } : {}),
           },
         ],
-        sekundaer: sek.length ? { titel: 'Betrieb & getrennte JAZ', kpis: sek } : undefined,
+        sekundaer: sek.length ? { titel: 'Betrieb & getrennte Arbeitszahlen', kpis: sek } : undefined,
         // ① CO₂-Ersparnis gegenüber fossiler Heizung (IST-getreu, eigene Kennzahl).
         kennzahlen: z.co2_ersparnis_kg != null ? {
           titel: 'Umwelt', kpis: [k('CO₂-Ersparnis', n0(z.co2_ersparnis_kg), 'kg', 'green', Leaf, {

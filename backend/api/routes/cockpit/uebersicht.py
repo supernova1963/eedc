@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.exceptions import not_found
 from backend.core.berechnungen.erzeuger_traeger import erzeuger_traeger
-from backend.core.berechnungen.waermepumpe_kennzahl import hub_hilft, systemarbeitszahl
+from backend.core.berechnungen.waermepumpe_kennzahl import hub_hilft, systemarbeitszahl, vorbehalt_mit_luecke
 from backend.core.investition_kennwerte import get_erzeuger_kwp, get_speicher_kapazitaet_kwh
 from backend.api.deps import get_db
 from backend.models.anlage import Anlage
@@ -62,6 +62,7 @@ from backend.services.monats_fakten import (
     stromrechnung_euro,
     bewertbare_wandlungsverluste_aus_fakten,
     finanz_zeile_eingabe,
+    speicher_entladung_der_fakten,
     lade_monats_fakten,
     netzladung_der_fakten,
     pv_unvollstaendig_hinweis,
@@ -69,7 +70,7 @@ from backend.services.monats_fakten import (
 )
 from backend.core.investition_parameter import ist_dienstlich, ist_gast_eauto
 from backend.core.wirtschaftlichkeit_defaults import NETZBEZUG_DEFAULT_CENT
-from backend.services.wp_wirtschaftlichkeit import wp_ersparnis_monat
+from backend.services.wp_wirtschaftlichkeit import wp_ersparnis_monat_mit_luecke
 from backend.services.eauto_wirtschaftlichkeit import berechne_eauto_ersparnis_periode
 
 router = APIRouter()
@@ -127,7 +128,11 @@ class CockpitUebersichtResponse(BaseModel):
     #: Begründung fiel unterwegs weg, und die Jahres-Kachel zeigte ein nacktes
     #: „—". Genau das ist die häufigste Beschwerde dieser Fläche.
     wp_cop_grund: Optional[str]
-    wp_ersparnis_euro: float
+    #: Lauf 11 (Harte Regel Nr. 6): Σ der Monate mit Wert; ``None``, wenn eine Wärmepumpe aktiv war und kein Monat
+    #: einen Wert trägt.
+    wp_ersparnis_euro: Optional[float]
+    #: Lauf 11: Monate, denen eine aktive Wärmepumpe ohne Zeile fehlt — die Summe darüber ist dann unvollständig.
+    wp_ersparnis_monate_ohne_wert: int = 0
     hat_waermepumpe: bool
     # B4 (05.09.2026, C-1): Das Jahr baute seinen Wärme/Klima-Block im Client aus
     # den Monatsantworten und verlor dabei 16 von 33 WP-Feldern — JAZ ohne Grund,
@@ -319,6 +324,8 @@ async def get_cockpit_uebersicht(
     # gemessenen Monate davor — und eine Wallbox mit 0 im September den Monat nicht.
     emob_ladung = sum(f.emob.ladung_kwh for f in fakten)
     emob_pv_ladung = sum(f.emob.ladung_pv_kwh for f in fakten)
+    # N-878 (E-11b): der Nenner des PV-Anteils nur aus der Ladung mit PV-Wert.
+    emob_ladung_mit_pv_wert = sum(f.emob.ladung_mit_pv_wert_kwh for f in fakten)
     emob_km = sum(f.emob.km for f in fakten)
     # Ø Verbrauch (kWh/100 km), N-557: Σ Monatswerte ÷ Σ km — jeder Monat nach der
     # Layer-Regel (gemessener Fahrverbrauch vor Heim + Extern). Bis 25.09.2026
@@ -420,7 +427,7 @@ async def get_cockpit_uebersicht(
     )
     wp_ersparnis, wp_felder = await _waermepumpe(db, k, mengen)
 
-    hat_emobilitaet, emob_pv_anteil = _emob_anzeige(k, emob_ladung, emob_pv_ladung)
+    hat_emobilitaet, emob_pv_anteil = _emob_anzeige(k, emob_ladung_mit_pv_wert, emob_pv_ladung)
     # #260: per-Monat-korrekter Benzinpreis (EU-OB-Monatspreis aus Monatsdaten),
     # km-gewichtet — derselbe Pfad wie E-Auto-Dashboard + Monatsberichte. Vorher
     # rief die Übersicht den Skalar-Helper mit dem statischen Inv-Parameter-Preis
@@ -565,10 +572,11 @@ async def get_cockpit_uebersicht(
     )
     _co2 = berechne_co2_bilanz(
         eigenverbrauch_kwh=eigenverbrauch_ohne_verluste,
-        wp_waerme_kwh=mengen.wp_waerme,
-        wp_strom_kwh=mengen.wp_strom,
-        # #263 K-2 (E-B): Kühlen ersetzt keine Heizung.
-        wp_strom_kuehlen_kwh=sum(f.wp.modus_strom_kuehlen_kwh for f in fakten),
+        # N-885 (N-88/F2b, N-256): nur die Geräte, die eine Heizung ersetzen — deren Wärme, Strom und Kühlstrom
+        # (#263 K-2, E-B); `mengen.wp_*` bleiben die Mengen der Anlage für die Anzeige.
+        wp_waerme_kwh=sum(f.wp.waerme_mit_ersatz_kwh for f in fakten),
+        wp_strom_kwh=sum(f.wp.strom_mit_ersatz_kwh for f in fakten),
+        wp_strom_kuehlen_kwh=sum(f.wp.strom_kuehlen_mit_ersatz_kwh for f in fakten),
         emob_km=emob_km,
         # CO₂ wie Geld (Gernot 15.12.2026): ohne die Ladung der Hybride in Monaten ohne erfasste km.
         emob_netz_ladung_kwh=sum(emob_ladung_der_co2_bilanz(f.emob)[1] for f in fakten),
@@ -596,8 +604,13 @@ async def get_cockpit_uebersicht(
     # Erzeugung ohnehin 0, weil dann `ev_ersparnis` ihn trägt). Bis 2026-07-31
     # stand er hier zusätzlich — der ROI-Fortschritt war bei BKW-Besitzern um
     # die BKW-Ersparnis zu hoch.
-    kumulative_ersparnis = netto_ertrag + wp_ersparnis + emob_ersparnis - betriebskosten_zeitraum
-    roi_fortschritt = (kumulative_ersparnis / investition_gesamt * 100) if investition_gesamt > 0 else None
+    # Harte Regel Nr. 6 (21.12.2026): fehlt einem Monat die WP-Ersparnis (``wp_ersparnis_monate_ohne_wert`` > 0), ist
+    # die Rendite eine Quote mit fehlendem Eingang — «—» statt einer Zahl aus der Teilsumme. Bis 21.12.2026 ging die
+    # fehlende Ersparnis als 0 ein (Lauf 11, offener Punkt).
+    _wp_luecke = bool(wp_felder.get("wp_ersparnis_monate_ohne_wert"))
+    kumulative_ersparnis = netto_ertrag + (wp_ersparnis or 0.0) + emob_ersparnis - betriebskosten_zeitraum
+    roi_fortschritt = (
+        (kumulative_ersparnis / investition_gesamt * 100) if investition_gesamt > 0 and not _wp_luecke else None)
 
     # P4/§3 Regel 2: das Flag wird im selben Schritt ausgeliefert, in dem es
     # gesetzt wird. Grundgesamtheit ist `md_pv` — dieselbe Menge, aus der die
@@ -629,13 +642,13 @@ async def get_cockpit_uebersicht(
         # eine Messung (geladen, nichts entnommen), keine fehlende Angabe.
         speicher_effizienz_prozent=round(speicher_effizienz, 1) if speicher_effizienz is not None else None,
         speicher_effizienz_quelle=_eta_speicher.quelle,
-        speicher_vollzyklen=round(speicher_vollzyklen, 1) if speicher_vollzyklen else None,
+        speicher_vollzyklen=round(speicher_vollzyklen, 1) if speicher_vollzyklen is not None else None,
         speicher_kapazitaet_kwh=round(speicher_kapazitaet, 1),
         hat_speicher=hat_speicher,
         **wp_felder,
         emob_km=round(emob_km, 0),
         emob_ladung_kwh=round(emob_ladung, 1),
-        emob_pv_anteil_prozent=round(emob_pv_anteil, 1) if emob_pv_anteil else None,
+        emob_pv_anteil_prozent=round(emob_pv_anteil, 1) if emob_pv_anteil is not None else None,  # N-878: 0 % ist ein Wert
         emob_ersparnis_euro=round(emob_ersparnis, 2),
         emob_verbrauch_100km=round(emob_eff.wert, 1) if emob_eff.wert is not None else None,
         emob_verbrauch_quelle=emob_eff.quelle,
@@ -908,12 +921,13 @@ def _speicher_kennzahlen(k: _Kontext, speicher_ladung: float, speicher_entladung
     # liegen genau um den Speicher-Wirkungsgrad auseinander; die Begründung
     # („ein Vollzyklus ist die einmal entnommene Kapazität") steht im Docstring
     # von `vollzyklen`. Der Wert hatte hier keinen Client-Leser — mit dem
-    # Speicher-Block in Cockpit → Jahr (#358 Phase 1) bekommt er einen.
-    speicher_vollzyklen = berechne_vollzyklen(speicher_entladung, speicher_kapazitaet)
+    # Speicher-Block in Cockpit → Jahr (#358 Phase 1) bekommt er einen. Eingang: die Entladung der Monate mit Wert, auch
+    # 0 (Harte Regel «Zähler und HA-Parität» Nr. 2 c) — ohne einen Monat mit Wert keine Zahl statt 0.
+    speicher_vollzyklen = berechne_vollzyklen(speicher_entladung_der_fakten(k.fakten), speicher_kapazitaet)
     return hat_speicher, speicher_kapazitaet, _eta_speicher, speicher_effizienz, speicher_vollzyklen
 
 
-async def _waermepumpe(db: AsyncSession, k: _Kontext, mengen: _Mengen) -> tuple[float, dict]:
+async def _waermepumpe(db: AsyncSession, k: _Kontext, mengen: _Mengen) -> tuple[Optional[float], dict]:
     """RF-32 Phase: der Wärmepumpen-Block — Kennzahlen je Gerät, Jahreskennzahlen, Arbeitszahl (E1b-Schranke),
     WP-Ersparnis (N-609) und die `wp_*`-Felder der Antwort (gleiche Ausdrücke wie zuvor im Antwort-Aufruf)."""
     anlage_id, investitionen, today, fakten = k.anlage_id, k.investitionen, k.today, k.fakten
@@ -1018,7 +1032,15 @@ async def _waermepumpe(db: AsyncSession, k: _Kontext, mengen: _Mengen) -> tuple[
     # Hier stand bis dahin ein Aggregat über die Jahresmengen mit dem Parametersatz der ERSTEN Wärmepumpe und dem
     # HEUTIGEN Tarif, ohne Monats-Gaspreis: zwei WP 50 statt 110 €, Tarifwechsel 0 statt 25 €, Gaspreis 25 statt
     # 65 €, Zusatzkosten 85 statt 105 €. Die Zahl geht in `kumulative_ersparnis` → `jahres_rendite_prozent`.
-    wp_ersparnis = sum(wp_ersparnis_monat(f, inv_by_id) or 0.0 for f in fakten)
+    # Etappe 1 Lauf 11 (Harte Regel Nr. 6): Σ über die Monate mit Wert; ein Monat, dem eine aktive Wärmepumpe ohne
+    # Zeile fehlt, steht in `wp_ersparnis_monate_ohne_wert` — ohne einen Monat mit Wert ist die Summe kein Wert.
+    _wp_monate = [wp_ersparnis_monat_mit_luecke(f, inv_by_id) for f in fakten]
+    _wp_werte = [w for w, _ in _wp_monate if w is not None]
+    wp_ersparnis_monate_ohne_wert = sum(1 for _, fehlt in _wp_monate if fehlt)
+    # R1 (Lauf 13): ein Monat, in dem neben einer Wärmepumpe mit Wert einer anderen der Wert fehlt, macht die Summe
+    # «unvollständig» (`vorbehalt_mit_luecke` unten) — ein Monat ganz ohne Wert ist die Lücke des Monats, nicht des Geräts.
+    wp_ersparnis: Optional[float] = (
+        sum(_wp_werte) if _wp_werte or not wp_ersparnis_monate_ohne_wert else None)
     wp_felder = dict(
         wp_waerme_kwh=round(mengen.wp_waerme, 1),
         wp_strom_kwh=round(mengen.wp_strom, 1),
@@ -1026,7 +1048,8 @@ async def _waermepumpe(db: AsyncSession, k: _Kontext, mengen: _Mengen) -> tuple[
         wp_warmwasser_kwh=round(mengen.wp_warmwasser, 1) if mengen.wp_warmwasser is not None else None,
         wp_cop=round(wp_cop, 2) if wp_cop else None,
         wp_cop_grund=_wp_az.grund,
-        wp_ersparnis_euro=round(wp_ersparnis, 2),
+        wp_ersparnis_euro=round(wp_ersparnis, 2) if wp_ersparnis is not None else None,
+        wp_ersparnis_monate_ohne_wert=wp_ersparnis_monate_ohne_wert,
         hat_waermepumpe=hat_waermepumpe,
         wp_cop_hinweis=_wp_az.hinweis,
         wp_cop_ist_schranke=_wp_az.ist_schranke,
@@ -1044,7 +1067,7 @@ async def _waermepumpe(db: AsyncSession, k: _Kontext, mengen: _Mengen) -> tuple[
         wp_jaz_nenner_kwh=_wp_az.nenner_kwh,
         wp_waerme_abgeleitet=_wp_abgeleitet,
         wp_waerme_herkunft=_wp_herkunft,
-        wp_ersparnis_vorbehalt=_wp_vorbehalt,
+        wp_ersparnis_vorbehalt=vorbehalt_mit_luecke(_wp_vorbehalt, any(w is not None and fehlt for w, fehlt in _wp_monate)),
         wp_strom_heizen_kwh=round(_wp_strom_heizen, 1) if _wp_hat_split else None,
         wp_strom_warmwasser_kwh=round(_wp_strom_ww, 1) if _wp_hat_split else None,
         wp_jaz_heizen=(
@@ -1103,7 +1126,8 @@ def _ohne_zusatzheizung_zeitraum(fakten, wp_az) -> dict:
 
 
 def _emob_anzeige(k: _Kontext, emob_ladung: float, emob_pv_ladung: float):
-    """RF-32 Phase: E-Mobilitäts-Flag (ohne Dienstwagen) und PV-Anteil der Heimladung."""
+    """RF-32 Phase: E-Mobilitäts-Flag (ohne Dienstwagen) und PV-Anteil der Heimladung — ``emob_ladung`` ist die Ladung
+    mit PV-Wert (N-878)."""
     investitionen, today = k.investitionen, k.today
     emob_invs = [
         i for i in investitionen

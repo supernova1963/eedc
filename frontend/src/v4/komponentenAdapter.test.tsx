@@ -128,19 +128,58 @@ describe('KOMPONENTEN_ADAPTER', () => {
     // Zwei Alarme (Degradation + Durchsatz-Invariante)
     expect(g.hinweise).toHaveLength(2)
     expect(g.hinweise!.every((h) => h.ton === 'warning')).toBe(true)
+    // vollständig: kein Symbol an den Summen
+    expect(g.kennzahlen!.kpis.map((x) => x.verweis)).toEqual([undefined, undefined, undefined, undefined])
+  })
+
+  it('Speicher: fehlt einem Monat Ladung oder Entladung — Wirkungsgrad, Verlust und Euro der Paar-Monate mit Symbol', async () => {
+    // R-Q (Entscheid 22.12.2026): das Backend rechnet Wirkungsgrad, Verlust und Ersparnis über die Monate mit Ladung
+    // UND Entladung; der gemessene Wirkungsgrad ist dann wie der HA-Sensor `null`, die Kachel zeigt den Wirkungsgrad
+    // der Paar-Monate. Jeder dieser Werte trägt das Symbol des Befunds, der den Monat nennt; Zyklen/Monat das der
+    // Entladung. Bis 21.12.2026 standen sie als «—».
+    const ent = { code: 'md_geraet_entladung_fehlt', schwere: 'warning' as const, zeile: 'Speicher-Entladung fehlt: 06/2025 — siehe Daten-Checker.' }
+    const zusammenfassung = { vollzyklen: 40, effizienz_prozent: 80, ist_wirkungsgrad_prozent: null,
+      gesamt_entladung_kwh: 400, gesamt_ladung_kwh: 500, zyklen_pro_monat: 20, zyklen_monate: 2,
+      arbitrage_faehig: true, arbitrage_kwh: 50, ersparnis_euro: 30, pv_anteil_euro: 25, arbitrage_gewinn_euro: 5,
+      verlust_kwh: 100, pv_ladung_kwh: 450, unvollstaendig: true, datenlage_verweise: [ent] }
+    getSpeicherDashboard.mockResolvedValue([{
+      investition: inv({ typ: 'speicher' }), zusammenfassung,
+      monatsdaten: [{ jahr: 2025, monat: 6, verbrauch_daten: { ladung_kwh: 100 } }],
+    }])
+    const [g] = await KOMPONENTEN_ADAPTER.speicher.fetch(1)
+    const md = 'md_geraet_entladung_fehlt'
+    expect(g.status.map((x) => [x.value, x.verweis?.code])).toEqual([
+      ['40', undefined], ['80', md], ['400', md], ['30', md]])
+    expect(g.kennzahlen!.kpis.map((x) => [x.title, x.verweis?.code])).toEqual([
+      ['Ladung gesamt', undefined], ['Entladung gesamt', md], ['Zyklen/Monat', md], ['Verlust', md]])
+    expect(g.kennzahlen!.kpis.find((x) => x.title === 'Zyklen/Monat')!.berechnung).toBe('40,0 Vollzyklen ÷ 2 Monate')
+    // Gegenprobe: kein Monat trägt beide Mengen — «—» ohne Symbol, keine Wirtschaftlichkeits-Aufstellung
+    getSpeicherDashboard.mockResolvedValue([{
+      investition: inv({ typ: 'speicher' }),
+      zusammenfassung: { ...zusammenfassung, effizienz_prozent: null, ersparnis_euro: null, pv_anteil_euro: null,
+        arbitrage_gewinn_euro: null, verlust_kwh: null },
+      monatsdaten: [{ jahr: 2025, monat: 6, verbrauch_daten: { ladung_kwh: 100 } }],
+    }])
+    const [leer] = await KOMPONENTEN_ADAPTER.speicher.fetch(1)
+    expect(leer.status.map((x) => [x.value, x.verweis?.code])).toEqual([
+      ['40', undefined], ['—', undefined], ['400', md], ['—', undefined]])
+    expect(leer.kennzahlen!.kpis.find((x) => x.title === 'Verlust')!.verweis).toBeUndefined()
+    expect(leer.sekundaer!.kpis.find((x) => x.title === 'Arbitrage-Gewinn')!.value).toBe('—')
+    expect(leer.wirtschaftlichkeit).toBeUndefined()
   })
 
   // ── A6 (N-365): „Zyklen/Monat" nennt seinen Divisor ──────────────────────
   //
   // Die Kachel zeigte eine Division, deren zweite Zahl NIRGENDS auf der Seite
   // stand: „Anzahl Monate" ist keine Kachel, keine Zweitzeile, keine Kopfzeile.
-  // `anzahl_monate` liegt fertig in derselben Antwort und ist DERSELBE Wert,
-  // mit dem das Backend `zyklen_pro_monat` bildet (beide `len(monatsdaten)`) —
-  // deshalb nachgerüstet statt als Ausnahme geführt.
+  // `zyklen_monate` liegt fertig in derselben Antwort und ist DERSELBE Wert,
+  // mit dem das Backend `zyklen_pro_monat` bildet (die Monate, deren Entladung
+  // zählt; bis 22.12.2026 `anzahl_monate`) — deshalb nachgerüstet statt als
+  // Ausnahme geführt.
   it('Speicher A6: Zyklen/Monat nennt Vollzyklen und Monate einzeln', async () => {
     getSpeicherDashboard.mockResolvedValue([{
       investition: inv({ typ: 'speicher' }),
-      zusammenfassung: { vollzyklen: 99.2, zyklen_pro_monat: 12.4, anzahl_monate: 8,
+      zusammenfassung: { vollzyklen: 99.2, zyklen_pro_monat: 12.4, zyklen_monate: 8,
         effizienz_prozent: 90, gesamt_entladung_kwh: 4100, gesamt_ladung_kwh: 4500,
         arbitrage_kwh: 0, ersparnis_euro: 286 },
       monatsdaten: [{ jahr: 2025, monat: 11, verbrauch_daten: { ladung_kwh: 100, entladung_kwh: 90 } }],
@@ -148,7 +187,7 @@ describe('KOMPONENTEN_ADAPTER', () => {
     const [g] = await KOMPONENTEN_ADAPTER.speicher.fetch(1)
     const zyklen = g.kennzahlen!.kpis.find((k) => k.title === 'Zyklen/Monat')!
     expect(zyklen.value).toBe('12,4')
-    expect(zyklen.formel).toBe('Vollzyklen ÷ Anzahl Monate')
+    expect(zyklen.formel).toBe('Vollzyklen ÷ Monate mit Entladung')
     expect(zyklen.berechnung).toBe('99,2 Vollzyklen ÷ 8 Monate')
   })
 
@@ -158,21 +197,21 @@ describe('KOMPONENTEN_ADAPTER', () => {
     // Rauschen — der Grund steht als Hinweis daneben.
     getSpeicherDashboard.mockResolvedValue([{
       investition: inv({ typ: 'speicher' }),
-      zusammenfassung: { vollzyklen: null, zyklen_pro_monat: null, anzahl_monate: 8,
+      zusammenfassung: { vollzyklen: null, zyklen_pro_monat: null, zyklen_monate: 8,
         kapazitaet_fehlt: true, effizienz_prozent: 90, gesamt_entladung_kwh: 4100,
         gesamt_ladung_kwh: 4500, arbitrage_kwh: 0, ersparnis_euro: 286 },
       monatsdaten: [{ jahr: 2025, monat: 11, verbrauch_daten: { ladung_kwh: 100, entladung_kwh: 90 } }],
     }])
     const [g] = await KOMPONENTEN_ADAPTER.speicher.fetch(1)
     const zyklen = g.kennzahlen!.kpis.find((k) => k.title === 'Zyklen/Monat')!
-    expect(zyklen.formel).toBe('Vollzyklen ÷ Anzahl Monate')
+    expect(zyklen.formel).toBe('Vollzyklen ÷ Monate mit Entladung')
     expect(zyklen.berechnung).toBeUndefined()
   })
 
   it('Speicher A6: EIN Monat heißt „Monat", nicht „Monate"', async () => {
     getSpeicherDashboard.mockResolvedValue([{
       investition: inv({ typ: 'speicher' }),
-      zusammenfassung: { vollzyklen: 3, zyklen_pro_monat: 3, anzahl_monate: 1,
+      zusammenfassung: { vollzyklen: 3, zyklen_pro_monat: 3, zyklen_monate: 1,
         effizienz_prozent: 90, gesamt_entladung_kwh: 100, gesamt_ladung_kwh: 110,
         arbitrage_kwh: 0, ersparnis_euro: 7 },
       monatsdaten: [{ jahr: 2025, monat: 11, verbrauch_daten: { ladung_kwh: 100, entladung_kwh: 90 } }],
@@ -274,7 +313,19 @@ describe('KOMPONENTEN_ADAPTER', () => {
     expect(g.vergleich?.jahre).toEqual([{ jahr: 2024, summe: 50 }, { jahr: 2025, summe: 70 }])
   })
 
-  it('Wärmepumpe: JAZ + Heizung/Warmwasser-Aufteilung', async () => {
+  it('Wallbox: PV-Anteil 0 ist «0 %», ohne Monat mit PV-Wert (null) «—» (N-878)', async () => {
+    const z = (pv: number | null) => ({
+      gesamt_heim_ladung_kwh: 100, pv_anteil_prozent: pv, gesamt_ladevorgaenge: 0,
+      ersparnis_vs_extern_euro: 0, ladung_pv_kwh: 0, ladung_netz_kwh: 100,
+    })
+    for (const [pv, erwartet] of [[0, '0'], [null, '—']] as const) {
+      getWallboxDashboard.mockResolvedValue([{ investition: inv({ typ: 'wallbox' }), zusammenfassung: z(pv), monatsdaten: [] }])
+      const [g] = await KOMPONENTEN_ADAPTER.wallbox.fetch(1)
+      expect(g.status[1].value).toBe(erwartet)
+    }
+  })
+
+  it('Wärmepumpe: Arbeitszahl (Gesamt, N-882) + Heizung/Warmwasser-Aufteilung', async () => {
     getWaermepumpeDashboard.mockResolvedValue([{
       investition: inv({ typ: 'waermepumpe' }),
       zusammenfassung: { durchschnitt_cop: 3.8, gesamt_waerme_kwh: 12400, gesamt_stromverbrauch_kwh: 3300,
@@ -282,7 +333,9 @@ describe('KOMPONENTEN_ADAPTER', () => {
       monatsdaten: [{ jahr: 2025, monat: 11, verbrauch_daten: { heizenergie_kwh: 800, warmwasser_kwh: 200 } }],
     }])
     const [g] = await KOMPONENTEN_ADAPTER.waermepumpe.fetch(1)
-    expect(titles(g.status)).toEqual(['JAZ', 'Wärme erzeugt', 'Strom verbraucht', 'Ersparnis vs. Alternative'])
+    // N-882 (Fachregel WK-12): «Gesamt» heißt «Arbeitszahl», nie «JAZ»; die Park-ID bleibt `kpi:status-jaz`.
+    expect(titles(g.status)).toEqual(['Arbeitszahl', 'Wärme erzeugt', 'Strom verbraucht', 'Ersparnis vs. Alternative'])
+    expect(g.status[0].parkSchluessel).toBe('JAZ')
     expect(g.aufteilung?.segmente.map((s) => s.label)).toEqual(['Heizung', 'Warmwasser'])
     // CO₂-Ersparnis als eigene Kennzahl (IST-getreu)
     expect(titles(g.kennzahlen!.kpis)).toEqual(['CO₂-Ersparnis'])
@@ -403,6 +456,43 @@ describe('KOMPONENTEN_ADAPTER', () => {
     // Gemessen ⇒ KEINE Kennzeichnung (weder am Chart-Kopf noch am Balken)
     expect(g.verlauf?.herkunft).toBeUndefined()
     expect(erzeugung?.herkunft).toBeUndefined()
+  })
+
+  it('PV ④ Verlauf: ein Jahr ohne Wert des Moduls trägt keinen Schlüssel (kein «0 kWh»), eine gemessene 0 bleibt 0', async () => {
+    zweiModule()
+    listAggregiert.mockResolvedValue([
+      { jahr: 2024, pv_erzeugung_kwh: 800, eigenverbrauch_kwh: 300, einspeisung_kwh: 500 },
+      { jahr: 2025, pv_erzeugung_kwh: 1000, eigenverbrauch_kwh: 400, einspeisung_kwh: 600 },
+    ])
+    getPVStringsGesamtlaufzeit.mockResolvedValue({
+      ist_quelle: 'gemessen',
+      strings: [
+        { investition_id: 11, ist_quelle: 'gemessen', ist_gesamt_kwh: 1500,
+          jahreswerte: [{ jahr: 2024, ist_kwh: 800 }, { jahr: 2025, ist_kwh: 700 }] },
+        // Nord: 2024 ohne Wert (null), 2025 gemessen 0.
+        { investition_id: 12, ist_quelle: 'gemessen', ist_gesamt_kwh: 0,
+          jahreswerte: [{ jahr: 2024, ist_kwh: null }, { jahr: 2025, ist_kwh: 0 }] },
+      ],
+    })
+    let [g] = await KOMPONENTEN_ADAPTER['pv-module'].fetch(1)
+    const [r24, r25] = g.verlauf!.rows
+    expect(r24).toMatchObject({ name: '2024', m11: 800 })
+    expect('m12' in r24).toBe(false)
+    expect(r25).toMatchObject({ name: '2025', m11: 700, m12: 0 })
+    // Verteilungsbalken: die gemessene Summe 0 bleibt 0; ein String ohne Jahr mit Wert hat keine Summe (null ⇒ «—»).
+    const summen = () => g.verlauf?.verteilungen?.find((v) => v.titel === 'Erzeugung nach Modul')?.segmente.map((s) => s.wert)
+    expect(summen()).toEqual([1500, 0])
+    getPVStringsGesamtlaufzeit.mockResolvedValue({
+      ist_quelle: 'gemessen',
+      strings: [
+        { investition_id: 11, ist_quelle: 'gemessen', ist_gesamt_kwh: 1500,
+          jahreswerte: [{ jahr: 2024, ist_kwh: 800 }, { jahr: 2025, ist_kwh: 700 }] },
+        { investition_id: 12, ist_quelle: 'fehlt', ist_gesamt_kwh: null,
+          jahreswerte: [{ jahr: 2024, ist_kwh: null }, { jahr: 2025, ist_kwh: null }] },
+      ],
+    })
+    ;[g] = await KOMPONENTEN_ADAPTER['pv-module'].fetch(1)
+    expect(summen()).toEqual([1500, null])
   })
 
   it('PV ④ Verlauf: quelle = verteilt ⇒ Werte vom Endpoint MIT Kennzeichnung (A4/b2)', async () => {
@@ -715,7 +805,7 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
     expect(g.struktur?.art).toBe('referenz') // eigenständig
   })
 
-  it('WP ① Sekundär: getrennte JAZ + #238 nur wenn gepflegt', async () => {
+  it('WP ① Sekundär: getrennte Arbeitszahlen + #238 nur wenn gepflegt', async () => {
     getWaermepumpeDashboard.mockResolvedValue([{
       investition: inv({ typ: 'waermepumpe' }),
       zusammenfassung: { durchschnitt_cop: 3.8, gesamt_waerme_kwh: 100, gesamt_stromverbrauch_kwh: 30,
@@ -727,7 +817,10 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
       monatsdaten: [],
     }])
     const [g] = await KOMPONENTEN_ADAPTER.waermepumpe.fetch(1)
-    expect(titles(g.sekundaer!.kpis)).toEqual(['JAZ Heizen', 'JAZ Warmwasser', 'Kompressor-Starts', 'Betriebsstunden', 'Ø Laufzeit/Start'])
+    expect(titles(g.sekundaer!.kpis)).toEqual(['Arbeitszahl Heizen', 'Arbeitszahl Warmwasser', 'Kompressor-Starts', 'Betriebsstunden', 'Ø Laufzeit/Start'])
+    expect(g.sekundaer!.titel).toBe('Betrieb & getrennte Arbeitszahlen')
+    // Die Park-IDs der umbenannten Kacheln bleiben (`kpi:status-sekundaer-jaz-heizen` …).
+    expect(g.sekundaer!.kpis.slice(0, 2).map((k) => k.parkSchluessel)).toEqual(['JAZ Heizen', 'JAZ Warmwasser'])
     // Lab rc13 (28.10.2026): Laufzeit als Dauer, nicht «0,73 h».
     const laufzeit = g.sekundaer!.kpis.find((x) => x.title === 'Ø Laufzeit/Start')!
     expect([laufzeit.value, laufzeit.unit]).toEqual(['44 min', undefined])
@@ -735,7 +828,7 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
     expect(titles(g.sekundaer!.kpis)).not.toContain('Starts/Betriebsstunde')
   })
 
-  it('WP ① W-4: gesperrte JAZ je Funktion zeigt „—" MIT Grund statt zu verschwinden', async () => {
+  it('WP ① W-4: gesperrte Arbeitszahl je Funktion zeigt „—" MIT Grund statt zu verschwinden', async () => {
     // **S3.** Bis 26.08.2026 lieferte das Backend hier eine 0 — „Arbeitszahl
     // null" statt „unbekannt" (ADR-002/P4). Jetzt kommt `null` plus Grund, und
     // die Kachel bleibt: ein erklärtes „—" sagt mehr als eine fehlende Kachel.
@@ -748,7 +841,7 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
       monatsdaten: [],
     }])
     const [g] = await KOMPONENTEN_ADAPTER.waermepumpe.fetch(1)
-    expect(titles(g.sekundaer!.kpis)).toEqual(['JAZ Heizen', 'JAZ Warmwasser'])
+    expect(titles(g.sekundaer!.kpis)).toEqual(['Arbeitszahl Heizen', 'Arbeitszahl Warmwasser'])
     expect(g.sekundaer!.kpis[0].value).toBe('—')
     expect(g.sekundaer!.kpis[0].subtitle).toBe('Ein weiterer Verbraucher auf dem WP-Zähler (z. B. Heizstab)')
   })
@@ -812,14 +905,14 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
     return k!
   }
 
-  it('WP A6: JAZ Heizen/Warmwasser/Kühlen nennen Zähler und Nenner einzeln', async () => {
+  it('WP A6: Arbeitszahl Heizen/Warmwasser/Kühlen nennen Zähler und Nenner einzeln', async () => {
     getWaermepumpeDashboard.mockResolvedValue([wpMitFunktionsJaz()])
     const [g] = await KOMPONENTEN_ADAPTER.waermepumpe.fetch(1)
-    const heizen = sekundaer(g, 'JAZ Heizen')
+    const heizen = sekundaer(g, 'Arbeitszahl Heizen')
     expect(heizen.formel).toBe('Heizwärme ÷ Strom Heizen')
     expect(heizen.berechnung).toBe('1.000,0 kWh ÷ 250,0 kWh')
-    expect(sekundaer(g, 'JAZ Warmwasser').berechnung).toBe('150,0 kWh ÷ 50,0 kWh')
-    expect(sekundaer(g, 'JAZ Kühlen').berechnung).toBe('350,0 kWh ÷ 100,0 kWh')
+    expect(sekundaer(g, 'Arbeitszahl Warmwasser').berechnung).toBe('150,0 kWh ÷ 50,0 kWh')
+    expect(sekundaer(g, 'Arbeitszahl Kühlen').berechnung).toBe('350,0 kWh ÷ 100,0 kWh')
   })
 
   it('WP A6: ohne Nenner bleibt die Herleitung leer, die Formel steht weiter da', async () => {
@@ -829,11 +922,11 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
       jaz_heizen_nenner_kwh: null,
     })])
     const [g] = await KOMPONENTEN_ADAPTER.waermepumpe.fetch(1)
-    const heizen = sekundaer(g, 'JAZ Heizen')
+    const heizen = sekundaer(g, 'Arbeitszahl Heizen')
     expect(heizen.formel).toBe('Heizwärme ÷ Strom Heizen')
     expect(heizen.berechnung).toBeUndefined()
     // Gegenprobe in derselben Antwort: Warmwasser trägt seine Rechnung weiter.
-    expect(sekundaer(g, 'JAZ Warmwasser').berechnung).toBe('150,0 kWh ÷ 50,0 kWh')
+    expect(sekundaer(g, 'Arbeitszahl Warmwasser').berechnung).toBe('150,0 kWh ÷ 50,0 kWh')
   })
 
   it('WP A6: eine gesperrte Arbeitszahl bleibt ihr Grund, ohne Rechnung', async () => {
@@ -842,7 +935,7 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
       jaz_heizen_zaehler_kwh: null, jaz_heizen_nenner_kwh: null,
     })])
     const [g] = await KOMPONENTEN_ADAPTER.waermepumpe.fetch(1)
-    const heizen = sekundaer(g, 'JAZ Heizen')
+    const heizen = sekundaer(g, 'Arbeitszahl Heizen')
     expect(heizen.berechnung).toBeUndefined()
     expect(heizen.formel).toBeUndefined()
     expect(heizen.subtitle).toBe('Wärme ist gerechnet, nicht gemessen')
@@ -901,9 +994,9 @@ describe('KOMPONENTEN_ADAPTER — spezifische Blöcke (Inc. 3b)', () => {
     // Keine Ein-Segment-Aufteilung, und nichts nennt die Gesamtmenge „Heizung".
     expect(g.aufteilung).toBeUndefined()
     // Die beiden Funktions-Zeilen sagen, warum es sie nicht gibt (S3).
-    expect(sekundaer(g, 'JAZ Heizen').subtitle).toBe('Wärme nicht je Funktion gemessen')
-    expect(String(sekundaer(g, 'JAZ Heizen').value ?? '')).not.toContain('5')
-    expect(sekundaer(g, 'JAZ Warmwasser').subtitle).toBe('Wärme nicht je Funktion gemessen')
+    expect(sekundaer(g, 'Arbeitszahl Heizen').subtitle).toBe('Wärme nicht je Funktion gemessen')
+    expect(String(sekundaer(g, 'Arbeitszahl Heizen').value ?? '')).not.toContain('5')
+    expect(sekundaer(g, 'Arbeitszahl Warmwasser').subtitle).toBe('Wärme nicht je Funktion gemessen')
   })
 
   it('WP: keine Sekundär ohne getrennte/238-Daten', async () => {

@@ -126,6 +126,31 @@ async def _mit_betrieb_stunden(db, anlage, investitionen_by_id, datum, zeilen: l
     ]
 
 
+async def _mit_wp_zaehlern(db, anlage, investitionen_by_id, datum, zeilen: list) -> list:
+    """Fachregel WK-13 (21.12.2026): die Gerätezeilen des Tages mit Kompressor-Starts und Betriebsstunden **je Gerät**
+    aus ``TagesZusammenfassung.komponenten_starts`` — dieselbe Tageszeile und dieselbe Gerätemenge (aktiv im Monat) wie
+    der Tageswert der Kachel (``tage_werte_zusatz._wp_zaehler``). Ohne Schlüssel bleibt das Feld ``None``."""
+    from backend.services.energie_profil.tage_werte_zusatz import wp_zaehler_je_geraet
+    from backend.services.waerme_klima_block import mit_wp_zaehlern
+
+    wps = {str(i.id): i.bezeichnung for i in investitionen_by_id.values()
+           if i.typ == "waermepumpe" and i.ist_aktiv_im_monat(datum.year, datum.month)}
+    if not wps:
+        return zeilen
+    komp = (await db.execute(
+        select(TagesZusammenfassung.komponenten_starts).where(
+            TagesZusammenfassung.anlage_id == anlage.id, TagesZusammenfassung.datum == datum)
+    )).scalar_one_or_none()
+    starts = wp_zaehler_je_geraet(komp, "wp_starts_anzahl", set(wps))
+    stunden = wp_zaehler_je_geraet(komp, "wp_betriebsstunden", set(wps))
+    # WK-13 (21.12.2026): ein Gerät nur mit Zählerwert bekommt seine Zeile (Name aus `wps`), auch ohne andere Zeilen.
+    return mit_wp_zaehlern(zeilen, {
+        inv_id: {"wp_starts": int(starts[inv_id]) if inv_id in starts else None,
+                 "wp_betriebsstunden": stunden.get(inv_id)}
+        for inv_id in set(starts) | set(stunden)
+    }, wps)
+
+
 async def _mit_emob_betrieb(db, anlage, investitionen_by_id, datum) -> list:
     """P-433-2b K3 (Karte «Betrieb heute» E-Mobilität): je aktiver Wallbox/E-Auto und Mitschrift-Feld
     (``MITSCHRIFT_LIVE_FELDER``) die Stunden je Zustand — Tagesleser ``kanal_stunden.zustand_anteile_je_stunde``, Formel
@@ -185,7 +210,17 @@ def _emob_heute_wallbox(inv_id: str, komp: dict, pv_je_inv: dict) -> EmobHeuteZe
     pv = pv_je_inv.get(inv_id)
     return EmobHeuteZeile(
         investition_id=int(inv_id), typ="wallbox", ladung_kwh=_gerundet(ladung), ladung_pv_kwh=_gerundet(pv),
-        pv_anteil_prozent=pv_anteil_prozent(pv, ladung, stellen=0, gedeckelt=True))
+        pv_anteil_prozent=pv_anteil_prozent(pv, ladung, stellen=0, gedeckelt=True),
+        zaehler_ohne_zeile=_zaehler_ohne_zeile(komp, f"wallbox_{inv_id}"))
+
+
+def _zaehler_ohne_zeile(komp: dict, key: str) -> Optional[bool]:
+    """HP-1 (docs/HA-PARITAET.md), Harte Regel Nr. 4: ``True``, wenn der Ladezähler hinter ``key`` am Tag gewählt ist, aber
+    keine Zeile führt (``kanal_stunden.ohne_wert_der``) — die Karte «Heute» zeigt dann «—» statt der Live-Ladung aus der
+    Leistung. Sonst ``None`` (ein Gerät ohne Zähler behält den Live-Wert)."""
+    from backend.services.energie_profil.kanal_stunden import ohne_wert_der
+
+    return True if key in ohne_wert_der(komp) else None
 
 
 def _emob_heute_eauto(inv, inv_id: str, komp: dict, fahrt: dict, wallbox_deckt: bool, datum: date) -> EmobHeuteZeile:
@@ -198,14 +233,16 @@ def _emob_heute_eauto(inv, inv_id: str, komp: dict, fahrt: dict, wallbox_deckt: 
     return EmobHeuteZeile(
         investition_id=int(inv_id), typ="e-auto", km=_gerundet(km_des_tages(inv, werte.get("km"), datum)),
         fahrverbrauch_kwh=_gerundet(werte.get("verbrauch_kwh")),
-        ladung_kwh=None if wallbox_deckt else _gerundet(_betrag(komp.get(f"eauto_{inv_id}"))))
+        ladung_kwh=None if wallbox_deckt else _gerundet(_betrag(komp.get(f"eauto_{inv_id}"))),
+        zaehler_ohne_zeile=None if wallbox_deckt else _zaehler_ohne_zeile(komp, f"eauto_{inv_id}"))
 
 
 async def _mit_emob_heute(db, anlage, investitionen_by_id, datum, tagesdetail) -> list:
     """P-433-2b K4 (K4-5, Karten «Heute» E-Mobilität): je aktiver Wallbox/E-Auto die Tagesmengen — Wallbox-Ladung aus
     ``komponenten_der_tage`` (die eine Mischung, E-Mob-Gruppe), gemessene PV-Ladung aus ``werte_je_inv`` (nur, wenn
     ``grund_je_feld`` für ``emob_ladung_pv_kwh`` leer ist: «nur gemessen», P2), Fahrt aus ``fahrt_je_tag``. Eigene
-    Phase wie ``_mit_emob_betrieb``; eine Zeile nur mit mindestens einem Wert."""
+    Phase wie ``_mit_emob_betrieb``; eine Zeile nur mit mindestens einem Wert — oder mit der Marke
+    ``zaehler_ohne_zeile`` (HP-1: der Ladezähler führt für den Tag keine Zeile, die Karte zeigt «—»)."""
     from backend.services.energie_profil.kanal_stunden import fahrt_je_tag
 
     geraete = _emob_geraete(investitionen_by_id, datum)
@@ -244,7 +281,8 @@ async def _emob_komp_und_deckung(db, anlage, investitionen_by_id: dict, datum: d
 
     from backend.services.snapshot.feld_bis_grenze import mapping_des_tags
 
-    komp = (await komponenten_der_tage(db, anlage.id, datum, datum, gruppen=(GRUPPE_EMOB,))).get(datum) or {}
+    komp = (await komponenten_der_tage(db, anlage.id, datum, datum, gruppen=(GRUPPE_EMOB,))).get(datum)
+    komp = komp if komp is not None else {}     # HP-1: eine leere Mischung trägt ihre Schlüssel «gewählt, ohne Wert»
     mapping = await mapping_des_tags(db, anlage, datum)     # K1 «Keine», Abschnitt 2i: die Wallbox-Regel gilt je Tag
     deckt = wallbox_deckt_ladung_ab(
         investitionen_by_id.values(), mapping, datum=datum,
@@ -256,7 +294,7 @@ async def _emob_komp_und_deckung(db, anlage, investitionen_by_id: dict, datum: d
 def _emob_ladung_zaehler(geraete: list[str], investitionen_by_id: dict, komp: dict, deckt: bool) -> Optional[float]:
     """Zählerpfad der Tagesladung (BB2): Σ ``|wallbox_<id>|`` der Wallboxen plus ``|eauto_<id>|`` der E-Autos nur ohne
     deckende Wallbox (N-555) — dieselben Schlüssel und derselbe Betrag wie ``emob_heute`` (``_betrag``, K4-N1).
-    ``None``, wenn keiner der Schlüssel am Tag steht (dann gilt der Leistungspfad)."""
+    ``None``, wenn keiner der Schlüssel am Tag steht (dann gilt der Leistungspfad, nur für Geräte ohne Zähler, HP-1)."""
     werte = []
     for i in geraete:
         if investitionen_by_id[i].typ == "wallbox":
@@ -270,12 +308,15 @@ def _emob_ladung_zaehler(geraete: list[str], investitionen_by_id: dict, komp: di
     return sum(werte) if werte else None
 
 
-def _emob_ladung_leistung(zeilen: list, geraete: list[str], investitionen_by_id: dict, datum: date) -> Optional[float]:
+def _emob_ladung_leistung(zeilen: list, geraete: list[str], investitionen_by_id: dict, datum: date,
+                          ohne_rueckfall: frozenset[str] = frozenset()) -> Optional[float]:
     """Leistungspfad der Tagesladung (BB2, Rückfall): je Serie ``wallbox``/``eauto`` der Geräte die Σ der Stunden-
     ``komponenten`` (dieselben Zeilen und Schlüssel wie ``/stunden``), davon der Betrag, summiert — Reihenfolge und
     Betrag je Serien-Summe wie bis dahin der Client (``TagKomponenten.tsx``: ``Math.abs`` der Tagessumme). Die
     N-555-Serienregel beim Lesen (``emob_auto_verdraengt`` über ``verdraengte_autos``): Bestandsstunden vor dem 25.9.2026
-    können Wallbox- und E-Auto-Serie derselben Ladung tragen. ``None`` ohne Serie."""
+    können Wallbox- und E-Auto-Serie derselben Ladung tragen. ``ohne_rueckfall`` (HP-1, Harte Regel Nr. 4): Geräte, deren
+    Serie nicht zählt — sie verdrängen ein E-Auto trotzdem (die Serie des Autos trägt dann dieselbe Ladung wie die der
+    Wallbox). ``None`` ohne zählende Serie."""
     from backend.services.live_sensor_config import verdraengte_autos
     from ._shared import _key_to_serie_info
 
@@ -291,7 +332,9 @@ def _emob_ladung_leistung(zeilen: list, geraete: list[str], investitionen_by_id:
     # keine, fällt es wie bisher — dieselbe Stelle wie Live und Langzeitstatistik (``verdraengte_autos``).
     werte = {i: [(z.komponenten or {}).get(key) for z in zeilen] for kat, i, key in serien}
     weg = verdraengte_autos(((kat, i) for kat, i, _ in serien), investitionen_by_id, datum, werte)
-    serien = [s for s in serien if s[0] != "eauto" or str(s[1]) not in weg]
+    serien = [s for s in serien if (s[0] != "eauto" or str(s[1]) not in weg) and s[1] not in ohne_rueckfall]
+    if not serien:
+        return None
     summe = 0
     for _, _, key in serien:
         serie = 0
@@ -302,15 +345,30 @@ def _emob_ladung_leistung(zeilen: list, geraete: list[str], investitionen_by_id:
     return summe
 
 
+def _emob_ohne_rueckfall(geraete: list[str], investitionen_by_id: dict, deckt: bool,
+                         mit_zaehler: frozenset[str]) -> frozenset[str]:
+    """HP-1 (docs/HA-PARITAET.md, Harte Regel Nr. 4): die Geräte, deren Ladung am Tag NICHT aus dem Leistungspfad kommen
+    darf — jedes Gerät mit zugeordnetem Zähler (``mit_zaehler``: ``serien._geraete_mit_zaehler_am_kanal_tag``, an einem
+    Tag des Bestands leer); führt seine Quelle am Tag keine Zeile, bleibt es ohne Wert. Deckt eine Wallbox mit Zähler die
+    Ladung ab (N-555), dazu jedes E-Auto; sonst verdrängt ihre Serie ein E-Auto mit Serie im Leistungspfad
+    (``_emob_ladung_leistung``). Quelle der Heimladung ist die Ladeseite (Fachregel E-1): die Serie eines E-Autos füllt
+    die Lücke der Wallbox nicht."""
+    ohne = {i for i in geraete if i in mit_zaehler}
+    if deckt and any(investitionen_by_id[i].typ == "wallbox" for i in ohne):
+        ohne |= {i for i in geraete if investitionen_by_id[i].typ == "e-auto"}
+    return frozenset(ohne)
+
+
 async def _emob_ladung_tag(ctx: "_TagKontext") -> None:
     """Phase von ``get_tag_detail`` (Päckchen BB2, N-783): die Ladung des Tages für den Block «E-Mobilität» —
-    **Zählerpfad hat Vorrang, Leistungspfad ist der Rückfall** («Zählerlücken wie HA», wie BKW und Sonstiges am Tag),
+    **Zählerpfad hat Vorrang, Leistungspfad ist der Rückfall nur für Geräte ohne Zähler** (HP-1, Harte Regel Nr. 4:
+    ``_emob_ohne_rueckfall``; ein Gerät mit Zähler ohne Zeile der Quelle bleibt ohne Wert, «—»),
     über die privaten, am Tag aktiven Geräte (Heimladung wie *Cockpit → Monat*). Bis dahin summierte der Client nur die
     Stunden-Serien, und der Block fehlte an jedem Tag ohne Leistungspfad-Komponente der Wallbox (Produktiv-Box 108 von
     130 Ladetagen). Dazu ``emob_km`` = Σ der gefahrenen km der privaten E-Autos (``fahrt_je_tag``, wie ``emob_heute``).
     Ohne Ladung > 0 bleibt ``emob_ladung_kwh`` leer (der Tag ohne Ladung zeigt keinen Block, wie bisher)."""
     from backend.services.energie_profil.kanal_stunden import fahrt_je_tag
-    from .serien import zeilen_der_stunden_sicht
+    from .serien import _geraete_mit_zaehler_am_kanal_tag, zeilen_der_stunden_sicht
 
     geraete = _emob_geraete(ctx.investitionen_by_id, ctx.datum, nur_privat=True)
     if not geraete:
@@ -318,8 +376,12 @@ async def _emob_ladung_tag(ctx: "_TagKontext") -> None:
     komp, deckt = await _emob_komp_und_deckung(ctx.db, ctx.anlage, ctx.investitionen_by_id, ctx.datum)
     ladung, quelle = _emob_ladung_zaehler(geraete, ctx.investitionen_by_id, komp, deckt), "zaehler"
     if ladung is None:
-        _vortag, zeilen = await zeilen_der_stunden_sicht(ctx.db, ctx.anlage.id, ctx.datum)
-        ladung, quelle = _emob_ladung_leistung(zeilen, geraete, ctx.investitionen_by_id, ctx.datum), "leistung"
+        mit_zaehler = await _geraete_mit_zaehler_am_kanal_tag(ctx.db, ctx.anlage.id, ctx.datum)
+        ohne = _emob_ohne_rueckfall(geraete, ctx.investitionen_by_id, deckt, mit_zaehler)
+        if set(geraete) - ohne:
+            _vortag, zeilen = await zeilen_der_stunden_sicht(ctx.db, ctx.anlage.id, ctx.datum)
+            ladung = _emob_ladung_leistung(zeilen, geraete, ctx.investitionen_by_id, ctx.datum, ohne)
+            quelle = "leistung"
     mit_ladung = ladung is not None and ladung > 0
     autos = [i for i in geraete if ctx.investitionen_by_id[i].typ == "e-auto"]
     fahrt = await fahrt_je_tag(ctx.db, ctx.anlage, ctx.investitionen_by_id, ctx.datum) if autos else {}
@@ -1348,9 +1410,9 @@ async def _antwort(ctx: _TagKontext) -> TagDetailResponse:
     # über dieselbe Frage, und die Dedup-Regel des Kastens hinge dann an einer
     # zweiten Liste.
     # P-433-2c: am Tag tragen die Zeilen zusätzlich die Stunden je Betriebsart (Phase, nicht im Block-Bauer).
-    _wp_block_geraete = await _mit_betrieb_stunden(
+    _wp_block_geraete = await _mit_wp_zaehlern(db, anlage, investitionen_by_id, datum, await _mit_betrieb_stunden(
         db, anlage, investitionen_by_id, datum, geraete_zeilen(ctx.wp_kennzahlen_je_geraet),
-    )
+    ))
 
     # ── Aktive Geräte je Typ (Namen) für die „aggregiert aus …"-Hinweise ──
     #

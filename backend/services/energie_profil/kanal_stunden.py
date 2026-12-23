@@ -40,7 +40,8 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.berechnungen.energie import (
-    SONSTIGES_KOMPONENTEN_PREFIX, WAERMEPUMPE_KOMPONENTEN_PREFIXE, WALLBOX_KOMPONENTEN_PREFIXE, summe_pv_bkw_kwh, verbraucher_als_betrag,
+    SONSTIGES_KOMPONENTEN_PREFIX, WAERMEPUMPE_KOMPONENTEN_PREFIXE, WALLBOX_KOMPONENTEN_PREFIXE, pv_ist_gemessen_kwh,
+    summe_pv_bkw_kwh, verbraucher_als_betrag,
 )
 from backend.core.berechnungen.slot_konvention import (
     FORWARD_FELDER, RASTER_BEGINN, RASTER_ENDE, bestandszeile_fuer_stundenbeginn,
@@ -53,12 +54,15 @@ from backend.services.kanal.stunden_leser import (
     GRUPPE_EMOB,
     GRUPPE_SONSTIGES,
     GRUPPE_WP,
+    GeraeteTageswerte,
     KanalStundentag,
     geraete_tageswerte,
     kanal_stundentag,
     kanal_stundentage,
     modus_strom_stunden,
+    ohne_wert_der,
 )
+from backend.services.energie_profil.kanal_tagesdetail import detail_aus_kanaelen, kanal_werte_je_inv
 
 #: Die Achsen der ``spannen``-Spalte je Gruppe (``core/berechnungen/spannen.py::ACHSEN``).
 ACHSEN_JE_GRUPPE: dict[str, tuple[str, ...]] = {
@@ -258,10 +262,13 @@ async def _geraete_tageswerte_des_bereichs(db: AsyncSession, anlage_id: int, von
 def mische_sonstiges(komp_tag: Optional[dict], kanal_werte: Optional[Mapping[str, float]]) -> Optional[dict]:
     """Die Tageszeilen-Komponenten mit den Geräte-Schlüsseln aus den Kanälen (Sonstiges seit S4, seit S5b auch
     E-Mobilität und Wärmepumpe — ``komponenten_der_tage``; Kanal schlägt Tageszeile je Schlüssel); ohne Kanal-Werte
-    unverändert."""
-    if not kanal_werte:
+    unverändert. Ein Schlüssel «gewählt, ohne Wert» (``GeraeteTageswerte.ohne_wert``) fällt aus der Tageszeile: sein
+    Zähler führt am Tag keine Zeile (HP-1, docs/HA-PARITAET.md; Harte Regel Nr. 4 — kein Wert aus dem Bestand). Die
+    Mischung trägt diese Schlüssel weiter (``ohne_wert_der``; die Karte «Heute» der E-Mobilität liest sie)."""
+    leer = ohne_wert_der(kanal_werte)
+    if not kanal_werte and not leer:
         return komp_tag
-    return {**(komp_tag or {}), **kanal_werte}
+    return GeraeteTageswerte.mit({**{k: v for k, v in (komp_tag or {}).items() if k not in leer}, **kanal_werte}, set(leer))
 
 
 def stundenzeilen_mit_kanaelen(zeilen: Sequence[Any], kanal_stunden_je_tag: Mapping[date, list]) -> list:
@@ -493,26 +500,37 @@ async def _bilanz_gemischt(db: AsyncSession, anlage_id: int, von: date, bis: dat
     """Je Kanal-Tag der Bilanz ``von`` … ``bis``: ``komponenten_kwh`` mit den Bilanz-Schlüsseln aus ``kanal_tage`` (B-3,
     ``mische_komponenten`` — die Stelle von ``tage_werte._tagesbilanz``)."""
     from backend.services.kanal.bilanz_leser import bilanz_ziele, mische_komponenten
+    from backend.services.kanal.pv_stunden import KATEGORIE_PV
 
     kanal = await _kanal_tage_ab_erstem_stand(db, anlage_id, von, bis)
     if not kanal:
         return {}
     ziele = await bilanz_ziele(db, anlage_id, kanal)
-    return {d: _MitZielen(mische_komponenten(komponenten_je_tag.get(d), k, ziele[d]), frozenset(ziele[d]))
-            for d, k in kanal.items()}
+    return {d: _MitZielen(mische_komponenten(komponenten_je_tag.get(d), k, ziele[d]), frozenset(ziele[d]),
+                          bool(k.komponenten_kwh) or k.bilanz.pv_erfasst,
+                          pv_ist_gemessen_kwh(k.komponenten_kwh) is not None,
+                          KATEGORIE_PV in k.randluecke_kategorien) for d, k in kanal.items()}
 
 
 class _MitZielen(dict):
     """Die gemischten Tageskomponenten eines Kanal-Tags samt den Ziel-Schlüsseln der Bilanz (``bilanz_ziele``) — die
-    Schlüssel, die die Bilanz-Komposition trägt (``ist_bilanz_schluessel``)."""
+    Schlüssel, die die Bilanz-Komposition trägt (``ist_bilanz_schluessel``). ``mit_wert``: die Komposition trägt einen
+    Wert — ``False`` an einem Tag, an dem kein Zähler der Bilanz eine Zeile führt (HP-1, leere Komposition).
+    ``pv_mit_wert``: die Komposition trägt einen PV-Schlüssel (``pv_``/``bkw_``, auch 0) — ``False``, wenn der PV-Zähler
+    am Tag keine Zeile führt, auch neben anderen Zählern mit Zeile (HP-1; Leser ``pv_ist_je_tag``).
+    ``pv_randluecke``: ein PV-Zähler deckt den Tag nicht ganz — eine Lücke am Rand des Tages (Teilwert bei andauerndem
+    Ausfall, erster Tag eines Ausfalls, Tag der Rückkehr mit der Menge der Lücke); der Wert gilt wie in HA
+    (``KanalTag.randluecke_kategorien``, aus der Lese-Schicht)."""
 
-    def __init__(self, werte: dict, ziele: frozenset):
+    def __init__(self, werte: dict, ziele: frozenset, mit_wert: bool = True, pv_mit_wert: bool = True,
+                 pv_randluecke: bool = False):
         super().__init__(werte)
-        self.ziele = ziele
+        self.ziele, self.mit_wert, self.pv_mit_wert, self.pv_randluecke = ziele, mit_wert, pv_mit_wert, pv_randluecke
 
 
 async def pv_ist_je_tag(db: AsyncSession, anlage_id: int, tageszeilen: Sequence[Any], *,
-                       summe: Callable[[Optional[dict]], Optional[float]] = summe_pv_bkw_kwh) -> dict[date, Optional[float]]:
+                       summe: Callable[[Optional[dict]], Optional[float]] = summe_pv_bkw_kwh,
+                       mit_randluecke: bool = False) -> dict[date, Optional[float]]:
     """**PV-IST je Tag — die eine Stelle der Prognose-Leser** (S5 §3 (A) 11–15: Prognose-Genauigkeit des HA-Exports,
     *Prognosen → Genauigkeit*, Lernfaktor). ``Σ PV/BKW`` (``summe_pv_bkw_kwh``) über ``komponenten_kwh`` des Tages — an
     einem Kanal-Tag der Bilanz gemischt wie ``tage-werte`` (PV-Träger aus ``kanal_tage``, B-3), sonst die Tageszeile.
@@ -520,14 +538,28 @@ async def pv_ist_je_tag(db: AsyncSession, anlage_id: int, tageszeilen: Sequence[
     (``datum``, ``komponenten_kwh``); die Prognose-Felder liest der Aufrufer weiter aus ihnen. ``summe``: die Tagessumme
     über die gemischten Komponenten — ohne Angabe ``summe_pv_bkw_kwh`` (jeder bestehende Leser); die Prognosegüte der
     Stufe C3 und die Spanne rufen über ``pv_ist_heute.pv_ist_gemessen_je_tag`` mit ``pv_ist_gemessen_kwh`` (ein Tag ohne
-    PV-Schlüssel ist dort kein Ist) — derselbe Rumpf, keine zweite Mischung."""
+    PV-Schlüssel ist dort kein Ist) — derselbe Rumpf, keine zweite Mischung. HP-1 (docs/HA-PARITAET.md): ein Kanal-Tag, an
+    dem der PV-Zähler keine Zeile führt, hat kein Ist (``None``, nicht 0) — auch wenn andere Zähler der Bilanz eine Zeile
+    führen (Etappe 1, Lauf 2); eine Zeile mit 0 bleibt 0.
+
+    HP-3 (docs/HA-PARITAET.md, 19.12.2026): deckt ein PV-Zähler den abgeschlossenen Tag nicht ganz — eine Lücke am Rand des
+    Tages (``bilanz_leser.KanalZeitraum.randluecke_kategorien``: der Teilwert bei andauerndem Ausfall, der erste Tag eines
+    Ausfalls, der Tag der Rückkehr mit der Menge der Lücke) —, zeigt der Tag den Wert wie HA; für die Prognose ist er
+    **kein Vergleichstag** (``None``: Güte, Spanne, Lernfaktor und Korrektur-Nutzen nehmen ihn nicht). Eine kurze Lücke im
+    Inneren mit gedeckten Rändern bleibt Vergleichstag. ``mit_randluecke=True``: der Wert gilt wie in Cockpit → Tag — die
+    Leser außerhalb der Prognose (Daten-Checker, Reparatur-Vorschau)."""
     if not tageszeilen:
         return {}
     komp = {z.datum: z.komponenten_kwh for z in tageszeilen}
     gemischt = await _bilanz_gemischt(db, anlage_id, min(komp), max(komp), komp)
     komp = await tagesnaht.mit_naht_komponenten(db, anlage_id, komp, gemischt)   # 2t-N: Bestandstag an der Naht
-    return {d: (summe(gemischt[d]) if d in gemischt else (summe(k) if k else None))
-            for d, k in komp.items()}
+
+    def _ist(g: _MitZielen) -> Optional[float]:
+        if not g.pv_mit_wert or (g.pv_randluecke and not mit_randluecke):      # HP-3: kein Vergleichstag
+            return None
+        return summe(g)
+
+    return {d: (_ist(gemischt[d]) if d in gemischt else (summe(k) if k else None)) for d, k in komp.items()}
 
 
 async def verworfen_der_tage(db: AsyncSession, anlage_id: int, von: Optional[date], bis: Optional[date], *,
@@ -586,8 +618,9 @@ async def komponenten_der_tage(db: AsyncSession, anlage_id: int, von: date, bis:
     mit Wahl ``kanal`` (Sonstiges, E-Mobilität, Wärmepumpe — ihre eigene Tageswahl) deren Schlüssel aus den Kanälen — ein
     Schlüssel, den die Bilanz-Komposition trägt (Sonstiges-Erzeuger hinter dem Anlagenzähler), bleibt der der Komposition
     (``_ohne_bilanz``, Entscheid Gernot 19.10. H-2 → B)
-    (``geraete_komponenten_der_kanal_tage``, «Kanal schlägt Tageszeile je Schlüssel»; ein Schlüssel ohne Kanal-Wert behält
-    den Wert der Tageszeile, wie N-757 — außer bei der E-Mobilität: ihr gehört der ganze Präfix ``wallbox_*``/``eauto_*``,
+    (``geraete_komponenten_der_kanal_tage``, «Kanal schlägt Tageszeile je Schlüssel»; ein Schlüssel, dessen Zähler am Tag
+    gewählt ist, aber keine Zeile führt, hat keinen Wert — auch nicht den der Tageszeile, HP-1/Harte Regel Nr. 4,
+    ``mische_sonstiges``; bei der E-Mobilität gehört der ganze Präfix ``wallbox_*``/``eauto_*`` dem Kanal,
     ``_ohne_emob``); sonst die Tageszeile. Ein Kanal-Tag ohne Tageszeile steht mit seinen
     Kanal-Schlüsseln drin. Seit S5b schreibt ``aggregate_day`` diese Schlüssel an Kanal-Tagen nicht mehr
     (``mengen_weiche``) — jeder Leser von ``komponenten_kwh`` mischt deshalb hier.
@@ -624,9 +657,10 @@ def _ohne_bilanz(werte: Optional[Mapping[str, float]], ziele: frozenset) -> Opti
     tragen Komposition, Tagesliste und tag-detail dieselbe Zahl, die Sonstiges-Gruppe liefert dort keinen Wert)."""
     from backend.services.kanal.bilanz_leser import ist_bilanz_schluessel
 
-    if not werte:
+    if not werte and not ohne_wert_der(werte):
         return werte
-    return {k: v for k, v in werte.items() if not ist_bilanz_schluessel(k, ziele)}
+    return GeraeteTageswerte.mit({k: v for k, v in werte.items() if not ist_bilanz_schluessel(k, ziele)},
+                                 {k for k in set(werte) | ohne_wert_der(werte) if not ist_bilanz_schluessel(k, ziele)})
 
 
 def _ohne_emob(komp: Optional[dict]) -> Optional[dict]:
@@ -649,25 +683,32 @@ async def geraete_komponenten_der_kanal_tage(db: AsyncSession, anlage_id: int, t
     (Tages-Δ, keine Stunden — wie ``tage-werte`` seit S4), die Wärmepumpe über ``wp_komponenten_der_kanal_tage`` (Σ der
     Stunden — dieselben Werte, die *Cockpit → Tag* über ``tages_eingaenge`` liest). Je Gruppe ein Bereichs-Leser für die
     Tage, die der Speicher je Prozess nicht hält (``geraete_tageswerte_gemerkt``, HA-Bauform S5 E-S5-4).
-    Rückgabe ``(werte_je_tag, emob_tage)`` — die Tage mit E-Mob-Wahl ``kanal`` (ihnen gehört der Präfix, ``_ohne_emob``)."""
+    Rückgabe ``(werte_je_tag, emob_tage)`` — die Tage mit E-Mob-Wahl ``kanal`` (ihnen gehört der Präfix, ``_ohne_emob``);
+    je Tag ein ``GeraeteTageswerte`` mit den Schlüsseln «gewählt, ohne Wert» aller Gruppen (HP-1)."""
     out: dict[date, dict] = {}
+    gewaehlt: dict[date, set] = {}
     emob: set[date] = set()
     if not tage:
         return out, emob
     tage = sorted(tage)
+
+    def _dazu(d: date, w: Mapping[str, float]) -> None:
+        out.setdefault(d, {}).update(w)
+        gewaehlt.setdefault(d, set()).update(set(w) | ohne_wert_der(w))     # HP-1: «gewählt, ohne Wert» je Tag
+
     if GRUPPE_SONSTIGES in gruppen:
         for d, w in (await sonstiges_der_kanal_tage(db, anlage_id, tage)).items():
-            out.setdefault(d, {}).update(w)
+            _dazu(d, w)
     if GRUPPE_EMOB in gruppen:
         for d, w in (await geraete_tageswerte_gemerkt(db, anlage_id, tage, GRUPPE_EMOB)).items():
-            out.setdefault(d, {}).update(w)
+            _dazu(d, w)
             emob.add(d)
     if GRUPPE_WP in gruppen:
         gefragt = set(tage)
         for d, w in (await wp_komponenten_der_kanal_tage(db, anlage_id, tage[0], tage[-1])).items():
             if d in gefragt:
-                out.setdefault(d, {}).update(w)
-    return out, emob
+                _dazu(d, w)
+    return {d: GeraeteTageswerte.mit(w, gewaehlt[d]) for d, w in out.items()}, emob
 
 
 async def _komponenten_der_tageszeilen(db: AsyncSession, anlage_id: int, von: date, bis: date) -> dict[date, Optional[dict]]:
@@ -821,7 +862,9 @@ class TagesEingaenge:
     """Die Tages-Eingänge der Geräte-Sichten eines Tages (``tages_eingaenge``)."""
 
     #: ``komponenten_kwh`` der Tageszeile; an einem Kanal-Tag die Bilanz-Schlüssel aus den Kanälen (E4a-2), an einem
-    #: WP-Kanal-Tag auch die ``waermepumpe_<id>``-Schlüssel.
+    #: WP-Kanal-Tag auch die ``waermepumpe_<id>``-Schlüssel. Gelesen werden nur diese (``wp_kwh_je_inv``, ``tag-detail``);
+    #: die übrigen Geräte-Schlüssel (Sonstiges, E-Mobilität) sind auch an einem Kanal-Tag Werte der Tageszeile — wer sie
+    #: braucht, liest ``komponenten_der_tage`` (Kanal je Gruppe, HP-1), nicht dieses Feld.
     tz_komp: Optional[dict]
     #: Fenster der Tageszeile (``tageszeile_ist_rueckwaerts``) — für Bestandstage.
     rueckwaerts: bool
@@ -848,68 +891,20 @@ def _summe_stunden(werte) -> float:
     return sum(v for v in werte if v is not None)
 
 
-def _tages_delta(gs) -> dict[str, float]:
-    """Je Kanal der Gruppe das Tages-Δ als Σ seiner Stunden (S3-R4: Σ Stunden ≡ Tag) — ohne Zeile am Lückentag 0 (N-818)."""
-    return {k: sum(v for v in m if v is not None) for k, m in gs.mengen.items()}
+def _tages_delta(gs) -> dict[str, Optional[float]]:
+    """Je Kanal der Gruppe das Tages-Δ als Σ seiner Stunden (S3-R4: Σ Stunden ≡ Tag) — ein Tag ohne Zeile ``None`` (HP-1,
+    docs/HA-PARITAET.md; der Schlüssel bleibt: die Weiche leert ihn in der Tageszeile, N-757). Leser überspringen ``None``."""
+    return {k: (sum(v for v in m if v is not None) if any(v is not None for v in m) else None) for k, m in gs.mengen.items()}
 
 
-def kanal_werte_je_inv(delta: Mapping[str, float], invs_by_id: Mapping[str, Any], datum: date, typen: frozenset[str],
-                       wallbox_deckt: bool) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, dict[str, float]]]]:
-    """Die Ausgabe-Schlüssel der Gerätetypen ``typen`` je Gerät aus den Kanal-Δ ``delta`` — ``({out: {inv_id: kWh}},
-    {out: {inv_id: {feld: kWh}}})``, dieselbe Auswahl wie ``get_tagesdetail_kwh`` (``TAGESDETAIL_AUSGABE``,
-    ``geraetefeld_oder_innengeraete``, E-Auto mit Parent bzw. unter einer Wallbox mit Zähler fällt heraus). Die eine Stelle
-    für ``detail_aus_kanaelen`` (Tages-Sichten) und ``wp_werte_der_kanal_tage`` (Wärme-Verlauf, N-757)."""
-    from backend.core.berechnungen.betriebsart_gemessen import geraetefeld_oder_innengeraete
-    from backend.services.snapshot.aggregator import TAGESDETAIL_AUSGABE
-    from backend.services.snapshot.keys import innengeraet_felder
-
-    neu: dict[str, dict[str, float]] = {}
-    felder_neu: dict[str, dict[str, dict[str, float]]] = {}
-    for inv_id, inv in invs_by_id.items():
-        typ = getattr(inv, "typ", None)
-        if typ not in typen or not inv.ist_aktiv_an(datum):
-            continue
-        if typ == "e-auto" and (getattr(inv, "parent_investition_id", None) is not None or wallbox_deckt):
-            continue
-        praefix = f"inv:{inv_id}:"
-        kandidaten = {k[len(praefix):] for k in delta if k.startswith(praefix)}
-        for (t, feld), out in TAGESDETAIL_AUSGABE.items():
-            if t != typ:
-                continue
-            werte_geraet = {k: delta[praefix + k] for k in (feld, *innengeraet_felder(feld, kandidaten))
-                            if praefix + k in delta}
-            d = geraetefeld_oder_innengeraete(werte_geraet, feld)
-            if d is None:
-                continue
-            neu.setdefault(out, {})[inv_id] = neu.get(out, {}).get(inv_id, 0.0) + d
-            felder_neu.setdefault(out, {}).setdefault(inv_id, {}).update(werte_geraet)
-    return neu, felder_neu
-
-
-def detail_aus_kanaelen(detail, delta: Mapping[str, float], invs_by_id: Mapping[str, Any], datum: date,
-                        typen: frozenset[str], wallbox_deckt: bool):
-    """``TagesDetail`` mit den Ausgabe-Schlüsseln der Gerätetypen ``typen`` aus den Kanal-Δ ``delta``
-    (``kanal_werte_je_inv``). Ein Schlüssel ohne Kanal-Wert behält den Bestandswert."""
-    import dataclasses
-
-    neu, felder_neu = kanal_werte_je_inv(delta, invs_by_id, datum, typen, wallbox_deckt)
-    if not neu:
-        return detail
-    werte = {**detail.werte, **{out: sum(v.values()) for out, v in neu.items()}}
-    return dataclasses.replace(
-        detail, werte=werte, werte_je_inv={**detail.werte_je_inv, **neu},
-        felder_je_inv={**detail.felder_je_inv, **felder_neu},
-        grund_je_feld={k: g for k, g in detail.grund_je_feld.items() if k not in werte},
-    )
-
-
-def _wp_komponenten(wp, delta: Mapping[str, float]) -> dict[str, float]:
-    """Die ``waermepumpe_<id>``-Schlüssel der Tageszeile aus den Zählern der WP-Gruppe (Vorzeichen der Beitragsschicht)."""
+def _wp_komponenten(wp, delta: Mapping[str, float]) -> GeraeteTageswerte:
+    """Die ``waermepumpe_<id>``-Schlüssel der Tageszeile aus den Zählern der WP-Gruppe (Vorzeichen der Beitragsschicht);
+    ein Schlüssel, dessen Zähler im Δ stehen, am Tag aber keine Zeile führen, steht in ``ohne_wert`` (HP-1)."""
     out: dict[str, float] = {}
     for e in wp.eintraege:
-        if e.schluessel in delta:
+        if delta.get(e.schluessel) is not None:
             out[e.target_key] = out.get(e.target_key, 0.0) + e.vorzeichen * delta[e.schluessel]
-    return out
+    return GeraeteTageswerte.mit(out, {e.target_key for e in wp.eintraege if e.schluessel in delta})
 
 
 async def wp_komponenten_der_kanal_tage(db: AsyncSession, anlage_id: int, von: date, bis: date) -> dict[date, dict[str, float]]:
@@ -935,7 +930,7 @@ async def wp_komponenten_der_kanal_tage(db: AsyncSession, anlage_id: int, von: d
                           lambda: _wp_komponenten_des_bereichs(db, anlage_id, a, b))
     if (a, b) not in gelesen:
         gelesen.append((a, b))
-    return {d: dict(w) for d, w in werte.items() if von <= d <= bis}
+    return {d: GeraeteTageswerte.mit(w, set(w) | ohne_wert_der(w)) for d, w in werte.items() if von <= d <= bis}
 
 
 async def _neue_liste() -> list:
@@ -970,7 +965,7 @@ def _gemessen_aus_delta(delta: Mapping[str, float]) -> dict[str, dict[str, float
     gemessen: dict[str, dict[str, float]] = {}
     for key, wert in delta.items():
         teile = key.split(":", 2)
-        if len(teile) == 3 and teile[0] == "inv" and ist_betriebsart_strom_feld(teile[2]):
+        if len(teile) == 3 and teile[0] == "inv" and ist_betriebsart_strom_feld(teile[2]) and wert is not None:
             gemessen.setdefault(teile[1], {})[teile[2]] = wert
     return gemessen
 
@@ -1006,7 +1001,7 @@ def splits_mit_kanal(splits_der_stundenzeilen: Optional[Mapping], kanal: Mapping
 async def _wp_aus_kanaelen(db: AsyncSession, anlage, invs_by_id, datum: date, wp, e: TagesEingaenge) -> None:
     """Die WP-Tageswerte eines WP-Kanal-Tags: Strom je Gerät, Wärme/Kälte, gemessene Betriebsart, Modus-Split."""
     delta = _tages_delta(wp)
-    e.tz_komp = {**(e.tz_komp or {}), **_wp_komponenten(wp, delta)}
+    e.tz_komp = mische_sonstiges(e.tz_komp, _wp_komponenten(wp, delta)) or {}      # HP-1: WP-Zähler ohne Zeile ⇒ kein Wert
     e.detail = detail_aus_kanaelen(e.detail, delta, invs_by_id, datum, frozenset({"waermepumpe"}), False)
     from backend.core.berechnungen.waermepumpe_kennzahl import mengen_im_stromfenster
 
@@ -1570,8 +1565,9 @@ UEBERSCHUSS_FELDER = ("pv_kw", "verbrauch_kw", "einspeisung_kw", "netzbezug_kw",
 
 def _ueberschuss_defizit(zeilen: Sequence[Any], tageszeilen_form: bool) -> tuple[Optional[float], Optional[float]]:
     """Überschuss und Defizit eines Kanal-Tags aus seinen Mischzeilen (``bilanz_aus_stundenrows``, Σ max(0, PV − Verbrauch)
-    je Stunde) — ``(None, None)`` ohne PV oder Verbrauch (wie ``tage-werte``). ``tageszeilen_form``: wie ``aggregate_day``
-    sie in die Tageszeile schrieb (zwei Stellen, 0 ⇒ ``None``, ``aggregator.nur_positiv``).
+    je Stunde) — ``(None, None)`` ohne PV oder Verbrauch (wie ``tage-werte``). ``tageszeilen_form``: auf zwei Stellen wie
+    die Tageszeile; eine gerechnete 0 bleibt 0 (Harte Regel «Zähler und HA-Parität» Nr. 2 c, Nr. 6 — bis Etappe 1 Lauf 3
+    0 ⇒ ``None`` wie ``aggregator.nur_positiv``).
 
     N-799 E-5: ein Tag mit Fenster-Rechnung liefert ihre Werte (Monats-Rollup, ``/tage`` und der HA-Sensor zählen ihn
     mit); ein Tag «nicht rechenbar» (``PAARUNG_NICHT_RECHENBAR``) liefert ``(None, None)`` — wie ``tage-werte``."""
@@ -1582,7 +1578,7 @@ def _ueberschuss_defizit(zeilen: Sequence[Any], tageszeilen_form: bool) -> tuple
         return None, None
     if not tageszeilen_form:
         return b.ueberschuss_kwh, b.defizit_kwh
-    return tuple(round(v, 2) if v > 0 else None for v in (b.ueberschuss_kwh, b.defizit_kwh))
+    return round(b.ueberschuss_kwh, 2), round(b.defizit_kwh, 2)
 
 
 async def ueberschuss_defizit_der_tage(
@@ -1597,7 +1593,8 @@ async def ueberschuss_defizit_der_tage(
 
     ``felder``: Lade-Hinweis für ``stunden_der_tage`` (mindestens ``UEBERSCHUSS_FELDER``) — ein Aufrufer, der die Stunden
     des Tages schon mit einem anderen Hinweis geladen hat, gibt seinen mit und liest sie aus dem Lade-Kontext.
-    ``tageszeilen_form``: Kanal-Tage in der Form der Tageszeile (zwei Stellen, 0 ⇒ ``None``); sonst ungerundet."""
+    ``tageszeilen_form``: Kanal-Tage in der Form der Tageszeile (zwei Stellen); sonst ungerundet. Ein Tag des Bestands
+    zeigt seine Tageszeile, wie sie gespeichert ist (auch leer)."""
     from collections import defaultdict
 
     from sqlalchemy import select
@@ -1611,8 +1608,41 @@ async def ueberschuss_defizit_der_tage(
             kanal[z.datum].append(z)
     res = await db.execute(select(TZ.datum, TZ.ueberschuss_kwh, TZ.defizit_kwh).where(
         TZ.anlage_id == anlage_id, TZ.datum >= von, TZ.datum <= bis))
-    out = await tagesnaht.mit_naht_ueberschuss(db, anlage_id, {d: (u, df) for d, u, df in res.all() if d not in kanal}, kanal)
+    bestand = {d: (u, df) for d, u, df in res.all() if d not in kanal}
+    bestand = await _leere_tageszeile_mit_null_der_stunden(db, anlage_id, bestand)
+    out = await tagesnaht.mit_naht_ueberschuss(db, anlage_id, bestand, kanal)
     out.update({d: _ueberschuss_defizit(zs, tageszeilen_form) for d, zs in kanal.items()})
+    return out
+
+
+async def _leere_tageszeile_mit_null_der_stunden(
+    db: AsyncSession, anlage_id: int, bestand: Mapping[date, tuple],
+) -> dict[date, tuple]:
+    """Ein Tag des Bestands mit leerem Überschuss bzw. Defizit in der Tageszeile: führen seine Stundenzeilen die Größe mit
+    Wert und ist ihre Summe 0, gilt 0 (Harte Regel «Zähler und HA-Parität» Nr. 2 c; ältere Tageszeilen schrieben eine
+    gerechnete 0 als leer). In jedem anderen Fall bleibt die Tageszeile, wie sie gespeichert ist — auch leer, wenn die
+    Stunden einen Wert über 0 tragen (nichts wird aus den Stunden nachgetragen). Je Richtung getrennt."""
+    from sqlalchemy import func, select
+
+    from backend.models.tages_energie_profil import TagesEnergieProfil as TEP
+
+    leer = [d for d, (u, df) in bestand.items() if u is None or df is None]
+    if not leer:
+        return dict(bestand)
+    res = await db.execute(select(
+        TEP.datum, func.count(TEP.ueberschuss_kw), func.sum(TEP.ueberschuss_kw),
+        func.count(TEP.defizit_kw), func.sum(TEP.defizit_kw),
+    ).where(TEP.anlage_id == anlage_id, TEP.datum >= min(leer), TEP.datum <= max(leer)).group_by(TEP.datum))
+
+    def _null(wert, n, summe):
+        return 0.0 if wert is None and n and summe == 0 else wert
+
+    out = dict(bestand)
+    for d, nu, su, nd, sd in res.all():
+        if d not in out:
+            continue
+        u, df = out[d]
+        out[d] = (_null(u, nu, su), _null(df, nd, sd))
     return out
 
 
@@ -1620,7 +1650,7 @@ __all__ = [
     "ACHSEN_JE_GRUPPE", "FELDER_JE_GRUPPE", "GRUPPE_BILANZ", "GRUPPE_EMOB", "GRUPPE_SONSTIGES", "GRUPPE_WP", "aus_kanal_gruppe", "modus_stunden_mit_rueckfall",
     "Mischzeile", "TagesEingaenge", "detail_aus_kanaelen", "tages_eingaenge", "kanal_achsen", "kanal_stunden", "mische_spannen", "mische_stunden",
     "achsen_der_gruppen", "adapter_der_tage", "mische_sonstiges", "modus_stunden_aus_kanaelen", "sonstiges_der_kanal_tage", "stunden_der_kanal_tage",
-    "wp_komponenten_der_kanal_tage", "kanal_werte_je_inv", "wp_werte_der_kanal_tage",
+    "wp_komponenten_der_kanal_tage", "kanal_werte_je_inv", "ohne_wert_der", "wp_werte_der_kanal_tage",
     "stunden_des_tages", "stundenzeilen_mit_kanaelen", "stunden_der_tage", "gruppen_des_hinweises",
     "pv_ist_je_tag", "komponenten_der_tage", "verworfen_der_tage", "kanal_gruppen_der_tage",
     "WpModusTag", "splits_mit_kanal", "wp_modus_der_kanal_tage",

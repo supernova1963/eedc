@@ -26,6 +26,7 @@ ADR-001: keine Session, kein Sensor, keine Zuordnung — nur Zahlen.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Optional, Sequence
@@ -71,12 +72,15 @@ class BilanzZeitraum:
 
 def komponiere_bilanz_zeitraum(
     eingaenge: Sequence[Eingang], traeger: Sequence[PvTraeger], *, dc_grund: Optional[str] = None,
+    leer_ist_zeitraum: bool = False,
 ) -> Optional[BilanzZeitraum]:
     """W2 auf den Δ EINES Zeitraums. ``traeger``: die im Zeitraum aktiven PV-Erzeuger. ``None``, wenn kein Eingang
     einen Wert hat (keine Aussage — wie ein Tag ohne Tageszeile). ``dc_grund``: Messpunkt-Vertrag (iii) der
-    Wandlungsverluste (N-588) — ein im Zeitraum aktiver DC-gekoppelter Speicher, vom Kanal-Leser bestimmt."""
+    Wandlungsverluste (N-588) — ein im Zeitraum aktiver DC-gekoppelter Speicher, vom Kanal-Leser bestimmt.
+    ``leer_ist_zeitraum`` (HP-1, docs/HA-PARITAET.md): die Zähler decken den Zeitraum, die Quelle führt darin aber
+    keine Zeile — statt ``None`` eine leere Komposition (keine Komponente, jede Achse der Bilanz ohne Wert)."""
     mit = [e for e in eingaenge if e.delta is not None]
-    if not mit:
+    if not mit and not leer_ist_zeitraum:
         return None
     komponenten: dict[str, float] = {}
     kat_summe: dict[str, float] = {}
@@ -124,7 +128,11 @@ def komponiere_bilanz_zeitraum(
     if ladung is not None:
         zeilen.append(SimpleNamespace(pv_kw=None, verbrauch_kw=None, einspeisung_kw=None, netzbezug_kw=None,
                                       batterie_kw=-ladung, waermepumpe_kw=None))
-    return BilanzZeitraum(komponenten, marken, kat_summe, pv, bilanz_aus_stundenrows(zeilen, verworfen={}), mit)
+    # Harte Regel Nr. 2 c (Etappe 1 «HA-Parität»): führt der Speicher-Zähler der Richtung eine Zeile, ist auch Σ 0 ein Wert.
+    bilanz = dataclasses.replace(bilanz_aus_stundenrows(zeilen, verworfen={}),
+                                 speicher_ladung_erfasst="ladung_batterie" in kat_summe,
+                                 speicher_entladung_erfasst="entladung_batterie" in kat_summe)
+    return BilanzZeitraum(komponenten, marken, kat_summe, pv, bilanz, mit)
 
 
 __all__ = ["BilanzZeitraum", "Eingang", "KWP_ANTEIL", "PV_SCHLUESSEL_PRAEFIX", "komponiere_bilanz_zeitraum"]

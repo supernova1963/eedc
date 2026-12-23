@@ -566,13 +566,20 @@ def _abschnitte_co2(monat: Any) -> list[Abschnitt]:
 # Monatsfläche ausgelassen.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _abschnitt_verlauf(tage: list[Any], tage_im_monat: int) -> Optional[Abschnitt]:
+def _abschnitt_verlauf(tage: list[Any], tage_im_monat: int,
+                       randluecke: frozenset = frozenset()) -> Optional[Abschnitt]:
     """Tagesverlauf des Monats — Aussagen als Zeilen, die Reihe als Chart.
 
     ``TagWerteResponse.erzeugung`` ist ``Optional``: ``None`` heißt „an diesem
     Tag hat kein Erzeuger einen kWh-Wert getragen". Ein solcher Tag geht
     **weder in den Ø noch als Null-Balken** ins Chart — sonst behauptete der
     Bericht einen Ertragseinbruch, wo nur die Messung fehlt.
+
+    HP-3 (docs/HA-PARITAET.md, Gernot 21.12.2026): ``randluecke`` sind die Tage mit Lücke am Rand des PV-Zählers
+    (``pv_ist_heute.pv_randluecke_tage``, Marke ``KanalTag.randluecke_kategorien``). Sie zählen nicht für bester Tag,
+    schwächster Tag und Ø — der Teilwert und die Menge der Lücke am Tag der Rückkehr sind Mengen des Zählers, aber keine
+    Tagesmengen; das Chart zeigt sie wie Home Assistant. Die Zeile «Tage ohne Lücke am Rand» nennt dann, aus wie vielen
+    Tagen die drei Aussagen stammen.
     """
     from backend.services.pdf.charts import tagesverlauf_chart
 
@@ -582,14 +589,18 @@ def _abschnitt_verlauf(tage: list[Any], tage_im_monat: int) -> Optional[Abschnit
     gemessen = [(t.datum.day, t.erzeugung) for t in tage if t.erzeugung is not None]
     if not gemessen:
         return None
+    vergleich = [(t.datum.day, t.erzeugung) for t in tage if t.erzeugung is not None and t.datum not in randluecke]
 
-    bester = max(gemessen, key=lambda x: x[1])
-    schwaechster = min(gemessen, key=lambda x: x[1])
-    schnitt = sum(v for _, v in gemessen) / len(gemessen)
+    def _tag(paar: Optional[tuple]) -> str:
+        return f"{paar[0]}. · {fmt_kwh(paar[1], 1)}" if paar is not None else LEER
+
+    bester = max(vergleich, key=lambda x: x[1]) if vergleich else None
+    schwaechster = min(vergleich, key=lambda x: x[1]) if vergleich else None
+    schnitt = sum(v for _, v in vergleich) / len(vergleich) if vergleich else None
 
     zeilen = [
-        _z("Bester Tag", f"{bester[0]}. · {fmt_kwh(bester[1], 1)}"),
-        _z("Schwächster Tag", f"{schwaechster[0]}. · {fmt_kwh(schwaechster[1], 1)}"),
+        _z("Bester Tag", _tag(bester)),
+        _z("Schwächster Tag", _tag(schwaechster)),
         _z("Ø je Tag", fmt_kwh(schnitt, 1)),
         # ⛔ Der Nenner ist die Länge des MONATS, nicht die Zahl der gelieferten
         # Zeilen: `baue_tage_werte` gibt nur Tage zurück, die Daten tragen. Mit
@@ -599,6 +610,8 @@ def _abschnitt_verlauf(tage: list[Any], tage_im_monat: int) -> Optional[Abschnit
         # eigenen Kalenderrechnung.
         _z("Tage mit gemessener Erzeugung", f"{len(gemessen)} von {tage_im_monat}"),
     ]
+    if len(vergleich) < len(gemessen):      # HP-3: die Grundgesamtheit der drei Aussagen, Form der Zeile darüber
+        zeilen.append(_z("Tage ohne Lücke am Rand", f"{len(vergleich)} von {tage_im_monat}"))
     return Abschnitt(
         "verlauf", "Verlauf", "energie", zeilen,
         park_id="el:verlauf",
@@ -622,20 +635,28 @@ def _abschnitte_kategorien(kategorien: list[Any]) -> list[Abschnitt]:
          "el:kategorien-verbrauch"),
     )
     for schluessel, titel, gruppe, park_id in gruppen:
+        # Lesedurchgang 21.12.2026: dieselbe Regel wie die Sicht (`MonatAuswertungBloecke::kategorieSegmente`,
+        # `VerteilungsBalken`) — eine gemessene 0 bleibt eine Zeile mit 0; ist die Summe 0, entfällt der Abschnitt;
+        # fehlt der Restverbrauch, steht er mit «–», und es gibt keinen Anteil und keine Leiste aus einer Teilsumme
+        # (Harte Regel Nr. 2 c und Nr. 6).
         posten = [
             k for k in kategorien
             if k.kategorie in ENERGIE_KATEGORIEN
             and ENERGIE_KATEGORIEN[k.kategorie][1] == gruppe
-            and abs(k.kwh) > 0
         ]
-        if not posten:
+        summe = sum(abs(k.kwh) for k in posten)
+        if summe <= 0:
             continue
-        summe = sum(abs(k.kwh) for k in posten) or 1.0
+        vollstaendig = gruppe != "verbraucher" or any(k.kategorie == "haushalt" for k in posten)
         zeilen = [
             _z(ENERGIE_KATEGORIEN[k.kategorie][0], fmt_kwh(abs(k.kwh)),
-               hinweis=(fmt_pct(k.anteil_prozent) if k.anteil_prozent is not None else None))
+               hinweis=(fmt_pct(k.anteil_prozent) if vollstaendig and k.anteil_prozent is not None else None))
             for k in posten
         ]
+        if not vollstaendig:
+            zeilen.append(_z(ENERGIE_KATEGORIEN["haushalt"][0], fmt_kwh(None)))
+            aus.append(Abschnitt(schluessel, titel, "energie", zeilen, park_id=park_id))
+            continue
         # ⛔ Die Farbe kommt aus der Kategorie, nicht aus der Reihenfolge: Ein
         # Palettenindex hätte derselben Kategorie je nach Datenlage einen
         # anderen Ton gegeben — Regel 0a verlangt das Gegenteil.
@@ -798,8 +819,11 @@ async def _energie_aufbereitet(
     auswertung = await get_monatsauswertung(anlage.id, jahr, monat, 10, db)
 
     letzter = calendar.monthrange(jahr, monat)[1]
+    from backend.services.energie_profil.pv_ist_heute import pv_randluecke_tage
+
     tage = await baue_tage_werte(db, anlage, date(jahr, monat, 1), date(jahr, monat, letzter))
-    verlauf = _abschnitt_verlauf(list(tage or []), auswertung.tage_im_monat or letzter)
+    rand = await pv_randluecke_tage(db, anlage.id, date(jahr, monat, 1), date(jahr, monat, letzter))   # HP-3
+    verlauf = _abschnitt_verlauf(list(tage or []), auswertung.tage_im_monat or letzter, rand)
     if verlauf is not None:
         aus.append(verlauf)
 

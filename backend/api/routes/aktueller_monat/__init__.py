@@ -38,6 +38,7 @@ from backend.core.berechnungen import (
     berechne_grundlast,
     monatsfenster,
     merge_datenquellen,
+    tage_bis_volle_stunde,
     teilzeitraum_felder,
 )
 from backend.core.monatswert_grund import monatswert_grund, monatswert_grund_text
@@ -139,8 +140,8 @@ from backend.api.routes.aktueller_monat.quellen_leser import (  # RF-12 (`_colle
     _wp_gemessene_null_aus_fakt,
     _wp_sicht,
     _GRUND_FELDER,
-    zugeordnete_grundfelder,
 )
+from backend.services.daten_checker.zaehler_ohne_monatswert import verweise_des_monats
 
 # =============================================================================
 # Datensammlung
@@ -153,12 +154,12 @@ async def _collect_ha_statistics_data(anlage: Anlage, jahr: int, monat: int) -> 
     Liest MAX(state) - MIN(state) pro Sensor aus der HA statistics-Tabelle.
     Funktioniert für total_increasing UND measurement Sensoren (Fallback).
 
-    ⭐ **N-585: eine gemessene 0 bleibt eine 0** — für die Felder aus ``_NULL_IST_MESSWERT_BASIS`` und die
-    Gerätefelder der Typen in ``_NULL_IST_MESSWERT_TYPEN``. Gemessen heißt: mindestens ein Intervall
-    (``SensorMonatswert.intervalle ≥ 1`` — Anker + eine Zeile oder zwei Zeilen; beginnt die HA-Statistik im Monat, ist
-    der Anfangsstand 0 der Anker, wie in HA). Alle anderen Felder kommen
-    weiter nur mit Werten über 0 — eine 0 dort verdrängte fremde Felder bzw. bräuchte erst eine Darstellungsregel.
-    Ein Feld ohne Zeilen im Monat fehlt im Ergebnis (``None`` in der Antwort, mit Grund).
+    ⭐ **N-585/N-881: eine gemessene 0 bleibt eine 0** — für die Basis-Zähler und jedes Gerätefeld, das ein Zählerfeld
+    ist, bei jedem Gerätetyp (``quellen_leser._null_ist_messwert``; seit 17.12.2026 auch PV-String, Wechselrichter und
+    Sonstiges). Gemessen heißt: mindestens ein Intervall (``SensorMonatswert.intervalle ≥ 1`` — Anker + eine Zeile oder
+    zwei Zeilen; beginnt die HA-Statistik im Monat, ist der Anfangsstand 0 der Anker, wie in HA). Ein Feld, das kein
+    Zählerfeld ist, kommt weiter nur mit Werten über 0. Ein Feld ohne Zeilen im Monat fehlt im Ergebnis (``None`` in
+    der Antwort, mit Grund).
     """
     # N-156/F-26: das frühere Gate auf `HA_INTEGRATION_AVAILABLE`
     # (= SUPERVISOR_TOKEN) stand unmittelbar vor der Frage, die es beantworten
@@ -186,16 +187,7 @@ async def _collect_ha_statistics_data(anlage: Anlage, jahr: int, monat: int) -> 
         # Zählerlücken wie HA (Vorlage §10): der Monat verwirft einen Rücksprung
         # des HA-`sum` (R4). ⭐ Kein Deckel (HA-Bauform S4-R-5): der Monat nennt
         # HAs Zahl wie Tag und Kanal-Monat — einen Phantomsprung benennt der
-        # Daten-Checker `ha_zaehlersprung`. Die Investitionen (Typ eines Geräte-
-        # felds, unten) hängen an der Anlage — die Route lädt sie per
-        # `selectinload`. Sind sie nicht geladen, wird hier nichts nachgeladen
-        # (kein Lazy-Load in der async-Sitzung).
-        from sqlalchemy import inspect as _sa_inspect
-        _zustand = _sa_inspect(anlage, raiseerr=False)
-        _invs = (
-            anlage.investitionen
-            if _zustand is None or "investitionen" not in _zustand.unloaded else []
-        )
+        # Daten-Checker `ha_zaehlersprung`.
         result = await asyncio.to_thread(
             ha_stats.get_monatswerte, sensor_ids, jahr, monat,
         )
@@ -209,7 +201,6 @@ async def _collect_ha_statistics_data(anlage: Anlage, jahr: int, monat: int) -> 
     now_str = datetime.now().isoformat()
     quelle = DatenquelleInfo(quelle="ha_statistics", konfidenz=92, zeitpunkt=now_str)
 
-    typ_je_inv = {str(i.id): i.typ for i in _invs}
     for sensor_wert in result.sensoren:
         feld_name = sensor_to_feld.get(sensor_wert.sensor_id)
         if not feld_name or sensor_wert.differenz is None:
@@ -217,7 +208,7 @@ async def _collect_ha_statistics_data(anlage: Anlage, jahr: int, monat: int) -> 
         if sensor_wert.differenz > 0 or (
             sensor_wert.differenz == 0
             and sensor_wert.intervalle >= 1
-            and _null_ist_messwert(feld_name, typ_je_inv)
+            and _null_ist_messwert(feld_name)
         ):
             resolved[feld_name] = (sensor_wert.differenz, quelle)
 
@@ -231,8 +222,8 @@ async def _ha_heimlade_felder_mit_daten(anlage: Anlage, investitionen, jahr: int
     Monatsabschluss aus der HA-Statistik (Cockpit → Monat), zählt deren Wert wie ein
     gespeicherter, auch 0, sofern die Statistik für den Monat Daten hat."*
     ``_collect_ha_statistics_data`` führt als Quelle der Präzedenz-Kaskade eine 0 nur für
-    die Felder, deren gemessene 0 ein Wert ist (N-585: Basis-Zähler, Speicher, Balkonkraftwerk,
-    Wallbox, E-Auto — und nur mit mindestens einem Intervall); die Heimladung fragt hier
+    die Felder, deren gemessene 0 ein Wert ist (N-585/N-881: Basis-Zähler und jedes Zählerfeld
+    eines Geräts — und nur mit mindestens einem Intervall); die Heimladung fragt hier
     weiter getrennt — nur die Heimlade-Felder privater E-Autos und Wallboxen, und nur, wenn
     ihnen ein Sensor zugeordnet ist. Ihre Menge „hatte Daten" gilt ohne Intervall-Schranke
     (Konzept Regel 1: „sofern die Statistik für den Monat Daten hat").
@@ -408,22 +399,31 @@ async def _collect_mqtt_inbound_data(
         "einspeisung_kwh": "einspeisung_kwh",
         "netzbezug_kwh": "netzbezug_kwh",
     }
+    # N-881: eine 0 ist ein Wert wie auf dem HA-Weg (`quellen_leser._null_ist_messwert`). Eine Menge entsteht nur
+    # mit zwei Rändern (`mqtt_monats_mengen`; beim Rückfall auf den ersten Stand des Monats mit der Abdeckung seit
+    # diesem Stand, `_quelle`) — eine 0 darin heißt „Daten da, kein Zuwachs". Bis 17.12.2026 fiel hier jede 0 weg.
     for mqtt_key, feld_name in basis_map.items():
         menge = mengen.get(mqtt_key)
-        if menge is not None and menge.menge_kwh > 0:
+        if menge is not None and _mqtt_menge_zaehlt(menge.menge_kwh, feld_name):
             resolved[feld_name] = (menge.menge_kwh, _quelle(menge))
 
     # Investitions-Felder: inv/{inv_id}/{key} → inv_{inv_id}_{key}
     # (passt zum Aggregations-Pattern in der Prioritätskette)
     inv_ids = {str(i.id) for i in investitionen}
     for mqtt_key, menge in mengen.items():
-        if not mqtt_key.startswith("inv/") or menge.menge_kwh <= 0:
-            continue
         parts = mqtt_key.split("/", 2)  # ["inv", "3", "ladung_kwh"]
-        if len(parts) == 3 and parts[1] in inv_ids:
-            resolved[f"inv_{parts[1]}_{parts[2]}"] = (menge.menge_kwh, _quelle(menge))
+        if parts[0] != "inv" or len(parts) != 3 or parts[1] not in inv_ids:
+            continue
+        feld_name = f"inv_{parts[1]}_{parts[2]}"
+        if _mqtt_menge_zaehlt(menge.menge_kwh, feld_name):
+            resolved[feld_name] = (menge.menge_kwh, _quelle(menge))
 
     return resolved
+
+
+def _mqtt_menge_zaehlt(menge_kwh: float, feld_name: str) -> bool:
+    """Zählt eine MQTT-Monatsmenge als Wert? Über 0 immer, eine 0 nach der Regel der gemessenen 0 (N-585/N-881)."""
+    return menge_kwh > 0 or (menge_kwh == 0 and _null_ist_messwert(feld_name))
 
 
 async def _collect_tagesebene_data(
@@ -537,11 +537,11 @@ async def _collect_tagesebene_data(
     ):
         # N-585: Einspeisung und Netzbezug tragen auch eine gemessene 0 — gemessen heißt hier: mindestens eine
         # Stunde des Monats mit Wert (`*_erfasst`). Ohne das Flag wäre ein nicht zugeordneter Zähler 0,0 kWh und
-        # Autarkie 100 % (alle Stunden ohne Wert summieren sich zu 0,0). Die übrigen Größen bleiben bei „über 0".
-        if wert > 0 or (
-            feld in ("einspeisung_kwh", "netzbezug_kwh")
-            and bool(getattr(summe, feld.replace("_kwh", "_erfasst"), False))
-        ):
+        # Autarkie 100 % (alle Stunden ohne Wert summieren sich zu 0,0). Seit Etappe 1, Lauf 2 (Harte Regel Nr. 2 c)
+        # ebenso PV, Balkonkraftwerk und Speicher: mit Marke der Tage (`TagesMonatsSumme.*_erfasst`) ist Σ 0 ein Wert.
+        # N-627: ein im Monat abgetretenes Balkonkraftwerk macht auch mit Marke keine eigene Zeile.
+        if wert > 0 or summe is not None and getattr(summe, _MARKE_DER_TAGE[feld]) and not (
+                feld == "bkw_erzeugung_kwh" and summe.bkw_erfasst_ids <= {str(i) for i in abgetretene_bkw}):
             resolved[feld] = (wert, _feld_quelle_tagesebene(summe, feld, quelle))
 
     # ── Wärme/Klima je Gerät (A-5) ──
@@ -571,6 +571,11 @@ async def _collect_tagesebene_data(
     if _kuehl > 0:
         resolved["wp_modus_kuehlen_kwh"] = (_kuehl, quelle)
     return resolved
+
+#: Marke der Tage je Feld (``TagesMonatsSumme``, Harte Regel Nr. 2 c) — ausdrücklich, ohne Vorgabe: ein falscher Name fällt auf.
+_MARKE_DER_TAGE = {"einspeisung_kwh": "einspeisung_erfasst", "netzbezug_kwh": "netzbezug_erfasst",
+                   "pv_erzeugung_kwh": "pv_erzeugung_erfasst", "bkw_erzeugung_kwh": "bkw_erfasst",
+                   "speicher_ladung_kwh": "speicher_ladung_erfasst", "speicher_entladung_kwh": "speicher_entladung_erfasst"}
 
 #: Die Felder der Tagesebene (``WaermeMonatsMengenJeGeraet``) zu den Registry-Feldern der Quellen-Kaskade.
 _TAGES_WP_FELD = {"stromverbrauch_kwh": "strom_kwh", "waerme_kwh": "waerme_kwh"}
@@ -698,21 +703,27 @@ async def _berechne_monat(
     zugeordneten HA-Sensor hier also **nicht** verdrängt — die Zuordnung
     stehen zu lassen kostet ihn nichts.
 
-    Was „fehlend" heißt, entscheiden die `> 0`-Gates in `_collect_saved_data`:
-    eine gespeicherte 0,0 gilt der Kaskade nicht als Wert und darf gefüllt
-    werden — bei Einspeisung und Netzbezug nur, wenn die 0 nicht geliefert
-    ist (`netzfeld_ist_erfasst`, N-734: ohne Herkunftseintrag). Begründung im
+    Was „fehlend" heißt, entscheidet `_collect_saved_data`: ⭐ im **abgeschlossenen**
+    Monat ist seit N-881 Teil 2 (Entscheid Gernot 17.12.2026) eine gespeicherte 0
+    ein Wert, wenn die Zeile das Feld trägt (Marken der Monats-Fakten,
+    ``MetaFakten.mengen_mit_wert``, ``WpFakten.strom_gemessen``/``waerme_gemessen``)
+    — Cockpit → Monat und → Jahr zeigen dann 0, keine andere Quelle füllt; ein Feld
+    ohne Wert in der Zeile bleibt frei. Im **laufenden** Monat bleibt das `> 0`-Gate
+    (Zwischenstand). Einspeisung und Netzbezug zählen, wenn sie erfasst sind
+    (`netzfeld_ist_erfasst`, N-734: Herkunftseintrag oder Wert ≠ 0). Begründung im
     Docstring dort.
 
-    ⭐ **Eine gemessene 0 der Quellen HA-Statistik und Tagesebene ist ein Wert**
+    ⭐ **Eine gemessene 0 der Quellen HA-Statistik, MQTT und Tagesebene ist ein Wert**
     (N-585, ``KONZEPT-UNVOLLSTAENDIGE-WERTE.md`` §3) — für Einspeisung,
-    Netzbezug und den Anlagen-PV-Zähler, bei der HA-Statistik auch für die
-    Gerätefelder von Speicher, Balkonkraftwerk, Wallbox und E-Auto. Gemessen
-    heißt: mindestens ein Intervall (HA) bzw. eine Stunde mit Wert (Tagesebene).
-    Ein autarker Monat zeigt damit Netzbezug 0, Autarkie 100 % und eine
-    Stromrechnung von 0,00 € statt „kein Wert"; ein Feld ohne Messung bleibt
-    ``None`` mit Grund. Wärmepumpe und PV-String bleiben bei „über 0"
-    (Begründung an ``_NULL_IST_MESSWERT_TYPEN``).
+    Netzbezug und den Anlagen-PV-Zähler, bei HA-Statistik und MQTT seit N-881
+    (17.12.2026, Grundregel Quellentreue) auch für jedes Zählerfeld eines Geräts,
+    bei jedem Typ (``quellen_leser._null_ist_messwert``). Gemessen heißt:
+    mindestens ein Intervall (HA), beide Ränder der Standreihe (MQTT) bzw. eine
+    Stunde mit Wert (Tagesebene; dort bislang nur Einspeisung, Netzbezug und
+    Strom/Wärme der Wärmepumpe). Ein autarker Monat zeigt damit Netzbezug 0,
+    Autarkie 100 % und eine Stromrechnung von 0,00 € statt „kein Wert"; ein
+    stehender String-Zähler zeigt 0, und die PV-Erzeugung ist die Summe der
+    Strings; ein Feld ohne Messung bleibt ``None`` mit Grund.
 
     **Nur diese Route.** Auf der **Schreib**-Seite gilt die Aussage nicht:
     `external:portal_import` (Cloud-/Portal-Import) und `external:ha_statistics`
@@ -921,11 +932,11 @@ async def _berechne_monat(
     wp_strom_warmwasser = _out["wp_strom_warmwasser"]
     wp_warmwasser = _out["wp_warmwasser"]
     # ── geraete_sicht (Vorlage 2: Abschnitt in komponenten.py, Schnittstelle 13 ein / 15 aus) ──
-    _out = geraete_sicht(_wp_kennzahlen_je_geraet=_wp_kennzahlen_je_geraet, emob_entscheid=emob_entscheid, get_val=get_val, investitionen=investitionen, mf_bkw=mf_bkw, mf_emob=mf_emob, mf_sonstiges=mf_sonstiges, netzbezug_preis_effektiv_cent=netzbezug_preis_effektiv_cent, speicher_eff_ladepreis=speicher_eff_ladepreis, speicher_imd_ladepreis=speicher_imd_ladepreis, speicher_ladung_netz=speicher_ladung_netz, wp_arbeitszahl=wp_arbeitszahl, wp_az_funktion=wp_az_funktion, wp_az_kuehlen=wp_az_kuehlen)
+    _out = geraete_sicht(_wp_kennzahlen_je_geraet=_wp_kennzahlen_je_geraet, emob_entscheid=emob_entscheid, emob_mit_wert=(monats_fakt.meta.mengen_mit_wert if monats_fakt is not None and not ist_aktueller_monat else frozenset()), get_val=get_val, investitionen=investitionen, mf_bkw=mf_bkw, mf_emob=mf_emob, mf_sonstiges=mf_sonstiges, netzbezug_preis_effektiv_cent=netzbezug_preis_effektiv_cent, speicher_eff_ladepreis=speicher_eff_ladepreis, speicher_imd_ladepreis=speicher_imd_ladepreis, speicher_ladung_netz=speicher_ladung_netz, wp_arbeitszahl=wp_arbeitszahl, wp_az_funktion=wp_az_funktion, wp_az_kuehlen=wp_az_kuehlen)
     bkw_eigenverbrauch = _out["bkw_eigenverbrauch"]
     emob_ladung_extern = _out["emob_ladung_extern"]
     emob_ladung_netz = _out["emob_ladung_netz"]
-    emob_pv = _out["emob_pv"]
+    emob_pv, emob_ladung_mit_pv_wert = _out["emob_pv"], _out["emob_ladung_mit_pv_wert"]   # N-878: Nenner des PV-Anteils
     emob_v2h = _out["emob_v2h"]
     netzladung_kosten = _out["netzladung_kosten"]
     sonstiges_bezug_netz = _out["sonstiges_bezug_netz"]
@@ -938,7 +949,7 @@ async def _berechne_monat(
     wp_block_geraete = _out["wp_block_geraete"]
     wp_block_moeglich = _out["wp_block_moeglich"]
     # ── flags_und_wp_counter (Vorlage 2: Abschnitt in waerme.py, Schnittstelle 5 ein / 9 aus) ──
-    _out = await flags_und_wp_counter(anlage_id=anlage_id, db=db, investitionen=investitionen, jahr=jahr, monat=monat)
+    _out = await flags_und_wp_counter(anlage_id=anlage_id, db=db, investitionen=investitionen, jahr=jahr, monat=monat, wp_geraete=wp_block_geraete)
     hat_balkonkraftwerk = _out["hat_balkonkraftwerk"]
     hat_emobilitaet = _out["hat_emobilitaet"]
     hat_sonstiges = _out["hat_sonstiges"]
@@ -961,19 +972,22 @@ async def _berechne_monat(
 
     # ── Grundlast (Nacht-Sockel, R12-1: ersetzt PVGIS-SOLL/IST in Cockpit/Monat
     # + Jahr; Formel im Berechnungs-Layer, Median wie der Live-Wert). Im aktuellen
-    # Monat nur die bisherigen Tage hochrechnen, sonst alle Kalendertage. ──
-    grundlast_tage = fenster.tage
+    # Monat nur bis zur letzten vollen Stunde hochrechnen — so weit reicht der
+    # Gesamtverbrauch (N-886; der volle laufende Tag verdoppelte am 1. um 12 Uhr
+    # den Anteil) —, sonst alle Kalendertage. `fenster.tage` bleibt dem SOLL. ──
     grundlast = berechne_grundlast(
         nacht_verbrauch_kw=await _load_grundlast_nacht_kw(anlage_id, jahr, monat, db),
         gesamtverbrauch_kwh=gesamtverbrauch,
-        tage=grundlast_tage,
+        tage=tage_bis_volle_stunde(jahr, monat, now),
     )
 
+    # N-838 / HP-1: die Zuordnung je Feld und das Symbol «siehe Daten-Checker» am «—» nur, wo ein Grund-Feld leer ist.
+    datenlage_verweise, _zugeordnet = await verweise_des_monats(
+        db, anlage, kontext, jahr, monat, [f for f in _GRUND_FELDER if get_val(f) is None], now)
     _out = _uebersicht_des_monats(
         saved=saved, connector=connector, mqtt_energy=mqtt_energy, ha_stats=ha_stats, tagesebene=tagesebene,
         ist_aktueller_monat=ist_aktueller_monat, resolved=resolved, get_val=get_val, investitionen=investitionen,
-        jahr=jahr, monat=monat,  # N-838: die Zuordnung je Feld nur, wo ein Grund-Feld leer ist (eine Abfrage)
-        zugeordnet=await zugeordnete_grundfelder(db, anlage) if any(get_val(f) is None for f in _GRUND_FELDER) else frozenset(),
+        jahr=jahr, monat=monat, zugeordnet=_zugeordnet, mit_symbol=frozenset(datenlage_verweise),
     )
     quellen = _out["quellen"]
     datenlage_gruende = _out["datenlage_gruende"]
@@ -1027,6 +1041,7 @@ async def _berechne_monat(
         quellen=quellen,
         hinweise=hinweise,
         datenlage_gruende=datenlage_gruende,
+        datenlage_verweise=datenlage_verweise,
         # Energie
         pv_erzeugung_kwh=pv,
         einspeisung_kwh=einspeisung,
@@ -1133,7 +1148,8 @@ async def _berechne_monat(
         emob_km=get_val("emob_km"),
         emob_verbrauch_100km=round(emob_eff.wert, 1) if emob_eff.wert is not None else None,
         emob_verbrauch_quelle=emob_eff.quelle,
-        emob_ladung_pv_kwh=emob_pv if emob_pv else None,
+        # N-878: eine 0 mit Wert bleibt 0 («0 %»), ohne Wert None («—»); der Nenner trägt nur die Ladung mit PV-Wert.
+        emob_ladung_pv_kwh=emob_pv, emob_ladung_mit_pv_wert_kwh=emob_ladung_mit_pv_wert,
         emob_ladung_netz_kwh=emob_ladung_netz,
         emob_ladung_extern_kwh=emob_ladung_extern,
         emob_v2h_kwh=emob_v2h,
@@ -1332,7 +1348,7 @@ async def _quellen_des_monats(
         kontext = await lade_monats_kontext(db, anlage, jahr)
     monats_fakt = kontext.fakten.get((jahr, monat))
 
-    saved = _collect_saved_data(monats_fakt)
+    saved = _collect_saved_data(monats_fakt, null_ist_wert=not ist_aktueller_monat)  # N-881 Teil 2
     connector = await _collect_connector_data(anlage, jahr, monat)
     mqtt_energy = (
         await _collect_mqtt_inbound_data(db, anlage, investitionen, jahr, monat)
@@ -1465,7 +1481,7 @@ async def _quellen_des_monats(
 
 def _uebersicht_des_monats(
     *, saved, connector, mqtt_energy, ha_stats, tagesebene, ist_aktueller_monat: bool, resolved, get_val,
-    investitionen: list[Investition], jahr: int, monat: int, zugeordnet: frozenset = frozenset(),
+    investitionen: list[Investition], jahr: int, monat: int, zugeordnet: frozenset = frozenset(), mit_symbol: frozenset = frozenset(),
 ) -> dict:
     """RF-12 — die Begleitangaben der Antwort: welche Quelle geliefert hat, der Grund statt Leere (N-472), die Herkunft
     je Feld und die aktiven Geräte je Typ. Rechnet keine Größe."""
@@ -1486,10 +1502,13 @@ def _uebersicht_des_monats(
     # Die Regel und der Wortlaut stehen in `core/monatswert_grund.py`; hier wird
     # nur die Fragen beantwortet, die diese Route beantworten kann: Hat für
     # diesen Monat überhaupt irgendeine Quelle irgendetwas geliefert — und (N-838)
-    # ist dem Zähler dieses Felds eine Quelle zugeordnet (``zugeordnet``)?
+    # ist dem Zähler dieses Felds eine Quelle zugeordnet (``zugeordnet``)? HP-1: ein zugeordneter Zähler, dessen Quelle im
+    # Monat keine Zeile führt, ist kein «keine Quelle» — im abgeschlossenen Monat hat er keinen Satz, am «—» steht das
+    # Symbol des Befunds, der den Monat nennt (``datenlage_verweise``). Ein Feld mit Symbol (``mit_symbol``) hat keinen
+    # Satz — Symbol statt Satz, auch für ``md_feld_nicht_erfasst`` an einem Feld ohne Zähler (CLAUDE.md «Design»).
     datenlage_gruende: dict[str, str] = {
-        feld: g for feld in _GRUND_FELDER if get_val(feld) is None
-        and (g := monatswert_grund_text(monatswert_grund(bool(resolved), feld in zugeordnet, ist_aktueller_monat)))
+        feld: g for feld in _GRUND_FELDER if get_val(feld) is None and feld not in mit_symbol and (g := monatswert_grund_text(
+            monatswert_grund(bool(resolved) or feld in zugeordnet, feld in zugeordnet, ist_aktueller_monat)))
     }
 
     # ── Feld-Quellen extrahieren ──

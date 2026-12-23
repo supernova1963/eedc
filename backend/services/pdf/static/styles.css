@@ -89,13 +89,47 @@ th {
 .muted { color: var(--color-muted); }
 .kpi {
   display: inline-block;
+  vertical-align: top;
+  /* Jahresbericht: Kacheln einer Reihe gleich hoch, auch wenn nur einige «unvollständig» tragen
+     (Bezeichnung + Wert + Marke bei Zeilenhöhe 1,45) */
+  min-height: 15mm;
   background: var(--color-bg-soft);
   border-left: 3px solid var(--color-primary);
   padding: 2mm 3mm;
   margin: 1mm 1mm 1mm 0;
 }
+/* Jahresbericht «Jahres-Kennzahlen»: festes Raster — vier Kacheln je Zeile, gleich breit, unabhängig von der Breite der
+   Werte und davon, ob eine Kachel entfällt (bis 22.12.2026 brachen die Kacheln je nach Wertbreite 4 + 3 + 1 um).
+   CSS-Grid trägt WeasyPrint ab 62 (ausgeliefert 70, requirements.lock); `minmax(0, 1fr)` hält die Spalten gleich, auch
+   wenn ein Wert breiter ist — er bricht in der Kachel um (`hyphens` braucht `lang="de"` aus base.html). */
+.kpi-raster {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2mm;
+  margin: 0 0 2mm 0;
+}
+.kpi-raster .kpi {
+  margin: 0;
+  padding: 2mm 2.5mm;
+  hyphens: auto;
+  overflow-wrap: break-word;
+  /* Eine Kachel nie über den Seitenumbruch teilen (sonst Bezeichnung unten, Wert oben auf der Folgeseite). */
+  break-inside: avoid;
+}
 .kpi .label { display: block; font-size: 8.5pt; color: var(--color-muted); }
 .kpi .value { display: block; font-size: 13pt; font-weight: 600; color: var(--color-primary-dark); }
+/* Etappe 1, Lauf 12: «unvollständig» unter dem Wert einer Kachel oder Zelle, deren Summe Monate ohne Wert nicht
+   enthält — eigene Zeile, damit es nicht am Wert klebt («Summeunvollständig») */
+.unvollstaendig { display: block; font-size: 7.5pt; font-weight: normal; }
+
+/* Jahresbericht «Monatsübersicht»: sieben Spalten im Satzspiegel (150 mm), auch mit «September 2023» und
+   fünfstelligen Summen im Gesamtzeitraum — feste Spaltenbreiten statt Breite nach Inhalt */
+table.monats-tabelle { table-layout: fixed; font-size: 7.5pt; }
+table.monats-tabelle th, table.monats-tabelle td { padding: 1.2mm 1mm; }
+table.monats-tabelle col.monat { width: 17%; }
+table.monats-tabelle col.menge { width: 14.5%; }
+table.monats-tabelle col.quote { width: 11%; }
+table.monats-tabelle col.geld { width: 14%; }
 
 /*
  * Subtile 3-Farben-Linie links (1.5mm).

@@ -92,6 +92,18 @@ describe('Stundenverlauf — Gerätesenken ohne Gerät', () => {
       expect(serien(TAG_OHNE_GERAETE)).toContain(key)
   })
 
+  it('nennt die Netz-Flächen wie die Tabelle — zwei Zähler, ein Legenden-Paar (Harte Regel Nr. 1, 21.12.2026)', () => {
+    const r = baueChartSerien({
+      pvAufgeschluesselt: false, zeigePvRest: false, erzeugerSerien: [], extraErzeuger: [],
+      extraVerbraucher: KEINE_EXTRA, senkenErfasst: erfassteSenken(TAG_OHNE_GERAETE, KEINE_EXTRA),
+    })
+    const bezug = r.find((s) => s.dataKey === 'netz_pos')
+    const einsp = r.find((s) => s.dataKey === 'netz_neg')
+    expect([bezug?.label, einsp?.label]).toEqual(['Netzbezug', 'Einspeisung'])
+    expect(bezug?.legende).toBe('Stromnetz')
+    expect(einsp?.hideLabel).toBe(true)
+  })
+
   it('unterscheidet die Messlücke vom fehlenden Gerät', () => {
     // Eine einzelne Stunde ohne Wert ist eine Lücke, kein fehlendes Gerät —
     // dieselbe Trennung, die `erfassteSenken` für den Hausverbrauch zieht.
@@ -203,7 +215,7 @@ function wpSerienliste(
 }
 
 /** Σ aller Senkenflächen einer Stunde — genau die Höhe, die K1 festnagelt. */
-function senkenSumme(punkt: Record<string, number | string>, keys: string[]): number {
+function senkenSumme(punkt: Record<string, number | string | null>, keys: string[]): number {
   return keys.reduce((a, k) => a + (typeof punkt[k] === 'number' ? (punkt[k] as number) : 0), 0)
 }
 
@@ -402,7 +414,7 @@ const pvStunde = (pvKw: number, a: number, b: number) => stunde({
   verbrauch_kw: 0, komponenten: { pv_7: a, pv_9: b },
 })
 
-function quellenSumme(punkt: Record<string, number | string>, keys: string[]): number {
+function quellenSumme(punkt: Record<string, number | string | null>, keys: string[]): number {
   return keys.reduce((a, k) => a + (typeof punkt[k] === 'number' ? punkt[k] as number : 0), 0)
 }
 

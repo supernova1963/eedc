@@ -298,6 +298,10 @@ class EmobFakten:
     #: Netz-Teil der privaten Heimladung in kWh, gebildet wie ``ladung_kwh`` (Σ je Auto, W-1-Rest) — eedcs Zuteilung,
     #: nicht der zum Wallbox-Tarif abgerechnete Netzbezug (``wallbox_netz_eigener_tarif_kwh``).
     ladung_netz_kwh: float = 0.0
+    #: N-878 (Entscheid Gernot 17.12.2026, E-11b): der Teil von ``ladung_kwh``, dessen PV-Teil einen Wert trägt (erfasst
+    #: oder abgeleitet; ``EmobLadungPool.ladung_mit_pv_wert_kwh``). Der PV-Anteil des Monats und jedes Zeitraums ist
+    #: ``Σ ladung_pv_kwh ÷ Σ ladung_mit_pv_wert_kwh`` — nur Monate mit Wert; 0 ⇒ «kein Wert», nicht 0 %.
+    ladung_mit_pv_wert_kwh: float = 0.0
     #: N-771 (30.10.2026): Σ gemessener **Netzbezug zum Wallbox-Tarif** aller Wallboxen (privat und dienstlich) — Teilmenge
     #: der Ladung, nur für die Stromrechnung (``tarif.komponenten_anteile``); ``None`` = nicht gemessen (F3 wie an der WP).
     #: ⚠ Nicht ``ladung_netz_kwh``: die ist eedcs Zuteilung (N-569), dies die abgerechnete Menge.
@@ -740,6 +744,20 @@ class MetaFakten:
     aktive_investitionen: tuple[int, ...] = ()
     typen_mit_zeile: frozenset[str] = frozenset()
     tageswert_gruppen: frozenset[str] = frozenset()
+    #: ⭐ N-881 Teil 2 (Entscheid Gernot 17.12.2026: «Wenn der Monatsabschluss (manuell oder Import) = 0 ist, dann zeigt
+    #: Monat und Jahr 0»): die Mengen des Monats, die eine **Zeile mit Wert** trägt — auch 0. Namen wie
+    #: ``ImdTypBeitrag.mengen_mit_wert`` (``speicher_ladung`` · ``speicher_entladung`` · ``bkw_erzeugung`` ·
+    #: ``bkw_eigenverbrauch`` · ``eauto_km`` · ``eauto_verbrauch`` · ``sonstiges_erzeugung`` · ``sonstiges_abgabe``; seit
+    #: Teil 3 ``eauto_v2h`` und aus dem Topf der Heimladung ``emob_extern_kwh`` · ``emob_extern_euro`` ·
+    #: ``emob_ladevorgaenge`` — ``EmobLadungPool.mengen_mit_wert``),
+    #: dazu ``pv`` für die PV-Achse (Anlagenwert gespeichert, ein Modul mit Wert aus den Zeilen oder ein Balkonkraftwerk mit
+    #: eigener Erzeugung; ``bau._mengen_mit_wert``). Ein Wert aus der Tagesebene setzt keine Marke. Leser: der
+    #: gespeicherte Zweig von *Cockpit → Monat* (``aktueller_monat/quellen_leser.py::_collect_saved_data``) — im
+    #: abgeschlossenen Monat ist eine Menge mit Marke auch als 0 ein Wert; seit Teil 3 auch die E-Mob-Mengen in
+    #: ``aktueller_monat/komponenten.py::_emob_mengen`` (V2H, externe Ladung) und die Spalten der Tabelle
+    #: *Auswertungen → Tabellen* (``monatsdaten_aggregiert._zeile_emob_zusatz``). Die Wärmepumpe trägt ihre Marken in
+    #: ``WpFakten.strom_gemessen``/``waerme_gemessen``, die Heimladung in ``EmobFakten``.
+    mengen_mit_wert: frozenset[str] = frozenset()
 
 @dataclass(frozen=True)
 class MonatsFakt:

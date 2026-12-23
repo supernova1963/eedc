@@ -9,7 +9,8 @@ Je Tag eines Fensters die Spalten E-Mobilität und Wärmepumpen-Zähler, die die
 * **Ladevorgänge** — ``kanal_stunden.zustand_wechsel_der_tage`` (Bereichs-Variante von ``zustand_wechsel_je_tag``,
   Übergänge nach «lädt» an der Wallbox, ``zustands_kanon.WECHSEL_FELDER``).
 * **WP-Starts / Betriebszeit** — ``TagesZusammenfassung.komponenten_starts`` mit der Tagessumme von *Cockpit → Monat*
-  (``wp_zaehler_tagessumme``: aktive Wärmepumpen des Monats, nur Werte > 0); die Betriebszeit in ganzen Minuten
+  (``wp_zaehler_tagessumme``: aktive Wärmepumpen des Monats; ein Schlüssel mit 0 ist 0, ohne Schlüssel kein Wert —
+  Harte Regel «Zähler und HA-Parität» Nr. 2); die Betriebszeit in ganzen Minuten
   (Style-Guide C3: Dauern nie dezimal).
 * **WP-Wärme, Kälte, Strom Heizbetrieb/Warmwasserbetrieb/Kühlen/Lüften/Entfeuchten/nicht aufgeteilt** (Auftrag
   29.10.2026, Heiz-/Warmwasserbetrieb seit 3.11.2026, nur auf Anfrage
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,16 +35,52 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models.investition import Investition
 
 
-def wp_zaehler_tagessumme(komp: Optional[dict], feld: str, inv_ids: set[str]) -> float:
+def wp_zaehler_tagessumme(komp: Optional[dict], feld: str, inv_ids: set[str]) -> Optional[float]:
     """Summe eines Zähler-Felds (``wp_starts_anzahl``/``wp_betriebsstunden``) über die gegebenen Wärmepumpen an einem
-    Tag — nur Zahlen > 0 (Issue #169/#238). Die eine Stelle für *Cockpit → Monat* (``aktueller_monat/waerme.py``) und
-    die Tages-Tabelle; bis 28.10.2026 stand sie als Hilfsfunktion in der Monatsroute."""
+    Tag (Issue #169/#238). Die eine Stelle für *Cockpit → Monat* (``aktueller_monat/waerme.py``) und die Tages-Tabelle;
+    bis 28.10.2026 stand sie als Hilfsfunktion in der Monatsroute.
+
+    Harte Regel «Zähler und HA-Parität» Nr. 2 (Etappe 1, Lauf 3): trägt der Tag für eine der Wärmepumpen einen Schlüssel
+    mit Zahl (auch 0), ist die Summe ein Wert — 0 Starts sind 0, nicht «—»; ohne einen solchen Schlüssel ``None``. Ein
+    negativer Wert zählt nicht (wie bisher; Reset und Rückgang sind nicht Teil dieser Regel).
+
+    Fachregel WK-13 (gemeinsam entschieden 21.12.2026): Starts und Betriebsstunden gehören dem Gerät. Angezeigt werden
+    sie je Gerät (``wp_zaehler_je_geraet``, Spalten der Tabelle «Zahlen je Gerät»); diese Summe über die Geräte steht
+    nur als Zusammenfassung daneben (Kachel, Tages-Tabelle, *Auswertungen → Tabelle*). Kennzahlen daraus (Laufzeit je
+    Start, Starts je Betriebsstunde, Max/Tag) gibt es nur je Gerät."""
+    werte = wp_zaehler_je_geraet(komp, feld, inv_ids).values()
+    return sum(werte) if werte else None
+
+
+def wp_zaehler_je_geraet(komp: Optional[dict], feld: str, inv_ids: set[str]) -> dict[str, float]:
+    """Der Wert eines Zähler-Felds je Wärmepumpe an einem Tag (Fachregel WK-13) — ``{inv_id: wert}`` nur für die
+    Geräte, deren Schlüssel eine Zahl ≥ 0 trägt (auch 0, Harte Regel Nr. 2); ein Gerät ohne Schlüssel fehlt."""
     feld_map = (komp or {}).get(feld) or {}
-    tag_sum = 0.0
-    for inv_id_str, wert in feld_map.items():
-        if inv_id_str in inv_ids and isinstance(wert, (int, float)) and wert > 0:
-            tag_sum += float(wert)
-    return tag_sum
+    return {inv_id_str: float(wert) for inv_id_str, wert in feld_map.items()
+            if inv_id_str in inv_ids and isinstance(wert, (int, float)) and wert >= 0}
+
+
+def wp_zaehler_je_geraet_zeitraum(tage: Iterable[Optional[dict]], inv_ids: set[str]) -> dict[str, dict]:
+    """Starts und Betriebsstunden je Wärmepumpe über die Tage eines Zeitraums (Fachregel WK-13): ``{inv_id: {wp_starts,
+    wp_starts_max_tag, wp_betriebsstunden, wp_betriebsstunden_max_tag}}`` — Σ und Maximum der Tageswerte des Geräts,
+    Rundung wie die Monatskachel. Ein Feld ohne einen Tag mit Schlüssel ist ``None``; ein Gerät ohne jeden Wert fehlt."""
+    starts: dict[str, list[float]] = defaultdict(list)
+    stunden: dict[str, list[float]] = defaultdict(list)
+    for komp in tage:
+        for inv_id, wert in wp_zaehler_je_geraet(komp, "wp_starts_anzahl", inv_ids).items():
+            starts[inv_id].append(wert)
+        for inv_id, wert in wp_zaehler_je_geraet(komp, "wp_betriebsstunden", inv_ids).items():
+            stunden[inv_id].append(wert)
+    out: dict[str, dict] = {}
+    for inv_id in set(starts) | set(stunden):
+        s, h = starts.get(inv_id), stunden.get(inv_id)
+        out[inv_id] = {
+            "wp_starts": int(sum(s)) if s else None,
+            "wp_starts_max_tag": int(max(s)) if s else None,
+            "wp_betriebsstunden": round(sum(h), 1) if h else None,
+            "wp_betriebsstunden_max_tag": round(max(h), 1) if h else None,
+        }
+    return out
 
 
 def _summe(werte: list[float], stellen: int) -> Optional[float]:
@@ -51,7 +88,8 @@ def _summe(werte: list[float], stellen: int) -> Optional[float]:
 
 
 def _wp_zaehler(tz_pro_tag: Mapping[date, Any], invs: list) -> dict[date, dict]:
-    """Starts und Betriebszeit je Tag aus der Tageszeile — Tagessumme wie *Cockpit → Monat*, ``None`` ohne Wert > 0."""
+    """Starts und Betriebszeit je Tag aus der Tageszeile — Tagessumme wie *Cockpit → Monat*: ein Schlüssel mit 0 ist 0,
+    ``None`` ohne Schlüssel (Harte Regel Nr. 2)."""
     wps = [i for i in invs if i.typ == "waermepumpe"]
     out: dict[date, dict] = {}
     if not wps:
@@ -64,8 +102,8 @@ def _wp_zaehler(tz_pro_tag: Mapping[date, Any], invs: list) -> dict[date, dict]:
         starts = wp_zaehler_tagessumme(komp, "wp_starts_anzahl", ids)
         stunden = wp_zaehler_tagessumme(komp, "wp_betriebsstunden", ids)
         out[tag] = {
-            "wp_starts": int(starts) if starts > 0 else None,
-            "wp_betriebszeit_min": int(round(stunden * 60)) if stunden > 0 else None,
+            "wp_starts": int(starts) if starts is not None else None,
+            "wp_betriebszeit_min": int(round(stunden * 60)) if stunden is not None else None,
         }
     return out
 

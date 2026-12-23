@@ -47,12 +47,14 @@ from .ziele import (
 from backend.core.zahlenformat import fmt_zahl
 from .monatsdaten_plausibilitaet import (
     MonatsdatenPlausibilitaetChecks,
+    _anlagenwert_ueber_geraeten,
     _batterie_legacy_fehlt,
     _beide_kernfelder_null,
     _energiebilanz_negativ,
     _negative_werte,
     _netzfelder_nicht_erfasst,
     _netzfelder_nicht_erfasst_ohne_zeile,
+    monate_mit_stunden,
     _pv_ueber_maximum,
     pv_sprung,
     _speicher_entladung_fehlt,
@@ -131,7 +133,7 @@ class MonatsdatenChecks(MonatsdatenPlausibilitaetChecks):
         zeilen = list(result.scalars().all())
         if not zeilen:
             return None
-        return sum(pv or 0.0 for pv in (await pv_ist_je_tag(self.db, anlage_id, zeilen)).values())
+        return sum(pv or 0.0 for pv in (await pv_ist_je_tag(self.db, anlage_id, zeilen, mit_randluecke=True)).values())
 
     @staticmethod
     def _nachzug_hinweis(tages_pv: Optional[float], monats_pv: Optional[float]) -> Optional[str]:
@@ -484,15 +486,8 @@ class MonatsdatenChecks(MonatsdatenPlausibilitaetChecks):
     # ─── Monatsdaten Plausibilität ───────────────────────────────────────
 
     async def _monate_mit_stunden(self, anlage_id: int) -> set[tuple[int, int]]:
-        """N-751: Monate mit mindestens einer Tageszeile, die Stunden trägt (``stunden_verfuegbar > 0``) — EINE Abfrage."""
-        from sqlalchemy import select
-
-        from backend.models.tages_energie_profil import TagesZusammenfassung
-
-        tage = (await self.db.execute(select(TagesZusammenfassung.datum).distinct().where(
-            TagesZusammenfassung.anlage_id == anlage_id, TagesZusammenfassung.stunden_verfuegbar > 0,
-        ))).scalars().all()
-        return {(d.year, d.month) for d in tage}
+        """N-751: Monate mit mindestens einer Tageszeile, die Stunden trägt (``monatsdaten_plausibilitaet``)."""
+        return await monate_mit_stunden(self.db, anlage_id)
 
     async def _check_monatsdaten_plausibilitaet(
         self,
@@ -509,9 +504,10 @@ class MonatsdatenChecks(MonatsdatenPlausibilitaetChecks):
         # einen Monatsabschluss macht (Balkonkraftwerk ohne Netz-Zähler), hat keine Zeile.
         from backend.services.monats_fakten import lade_monats_fakten
 
+        fakten = await lade_monats_fakten(self.db, anlage.id, inkl_nur_tageswerte=True)
         ergebnisse: list[CheckErgebnis] = _netzfelder_nicht_erfasst_ohne_zeile(
-            kat, await lade_monats_fakten(self.db, anlage.id, inkl_nur_tageswerte=True),
-            await self._monate_mit_stunden(anlage.id))
+            kat, fakten, await self._monate_mit_stunden(anlage.id))
+        fakt_je_monat = {f.schluessel: f for f in fakten}
 
         if not monatsdaten:
             return ergebnisse
@@ -596,6 +592,8 @@ class MonatsdatenChecks(MonatsdatenPlausibilitaetChecks):
                 kat, prefix, md, pv_erzeugung=pv_erzeugung,
                 speicher_imd_bat=speicher_imd_bat, hat_speicher=hat_speicher,
             )
+            # N-881 Teil 2: der gespeicherte Anlagenwert über der Summe der Geräte (Monat aus dem Abschluss).
+            ergebnisse += _anlagenwert_ueber_geraeten(kat, prefix, md, fakt_je_monat.get((md.jahr, md.monat)))
 
         if not ergebnisse:
             ergebnisse.append(CheckErgebnis(

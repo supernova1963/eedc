@@ -6,6 +6,7 @@
 
 import { api } from './client'
 import type { NetzbezugAnteil } from '../lib/tarifHinweise'
+import type { BefundVerweis } from './energie_profil'
 
 export interface DatenquelleInfo {
   quelle: string   // "ha_sensor" | "local_connector" | "gespeichert"
@@ -99,6 +100,12 @@ export interface WpGeraetZeile {
   /** P-433-2c: Stunden je Betriebsart **dieses Tages** aus der Betriebsart-Mitschrift (`{heizen: 9.4, …}`) — nur
    *  das Tag-Detail liefert es; Monat/Jahr und Geräte ohne HA-Modus-Sensor `null`. Kein Leerlauf. */
   betrieb_stunden?: Record<string, number> | null
+  /** Fachregel WK-13: Kompressor-Starts und Betriebsstunden **dieses Geräts** im Zeitraum — am Tag der Tageswert, in
+   *  Monat und Jahr die Summe der Tage mit dem Maximum eines Tages (`…_max_tag`). `null` ohne Zählerwert. */
+  wp_starts?: number | null
+  wp_starts_max_tag?: number | null
+  wp_betriebsstunden?: number | null
+  wp_betriebsstunden_max_tag?: number | null
 }
 
 /** Eine Zeile des Kastens „Was noch möglich wäre" (D-Sicht 1) — **eine je
@@ -236,6 +243,13 @@ export interface AktuellerMonatResponse {
   speicher_netzladung_anteil_gekappt?: boolean | null
   /** Solar-Anteil der Ladung in % (Speicher-Tabelle in Cockpit → Jahr); ohne Netzladung `null`. */
   speicher_solaranteil_prozent?: number | null
+  /** Etappe 1 Lauf 11 (Harte Regel Nr. 6, R-Q) — nur im Jahr-Kopf (`cockpit/jahr`), im Monat `null`: die Eingänge des
+   *  Solar-Anteils paarweise (Σ Ladung und Σ Netzladung über die Monate, die beide tragen, mit Fenster) und die Monate
+   *  mit Speicher in Betrieb ohne Ladung und Entladung. */
+  speicher_solaranteil_ladung_kwh?: number | null
+  speicher_solaranteil_netzladung_kwh?: number | null
+  speicher_solaranteil_fenster?: string | null
+  speicher_monate_ohne_wert?: number | null
 
   // Komponenten — Wärmepumpe
   wp_strom_kwh: number | null
@@ -387,6 +401,8 @@ export interface AktuellerMonatResponse {
   emob_verbrauch_100km: number | null
   emob_verbrauch_quelle: 'gemessen' | 'ladung' | 'keine'
   emob_ladung_pv_kwh: number | null
+  /** N-878: die Heimladung mit PV-Wert — Nenner von `emob_pv_anteil_prozent` (nur Monate mit Wert); `null` ohne Wert. */
+  emob_ladung_mit_pv_wert_kwh?: number | null
   emob_ladung_netz_kwh: number | null
   emob_ladung_extern_kwh: number | null
   emob_v2h_kwh: number | null
@@ -609,6 +625,12 @@ export interface AktuellerMonatResponse {
    * Tageswert-Gründen aus W-18).
    */
   datenlage_gruende?: Record<string, string>
+  /**
+   * HP-1: das Symbol «siehe Daten-Checker» am «—» eines Basis-Felds eines abgeschlossenen Monats — nur gesetzt, wenn
+   * ein Befund den Monat nennt (`zaehler_ohne_monatswert` oder `md_feld_nicht_erfasst`, an der PV
+   * `pv_erzeugung_fehlt_monate`). Code, Schwere und Zeile kommen aus der Antwort; der Client bildet nichts.
+   */
+  datenlage_verweise?: Record<string, BefundVerweis>
 }
 
 export const aktuellerMonatApi = {

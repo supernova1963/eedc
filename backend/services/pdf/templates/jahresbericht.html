@@ -96,20 +96,16 @@
 {% endif %}
 
 <h2>{% if ist_gesamtzeitraum %}Gesamt-Kennzahlen{% else %}Jahres-Kennzahlen{% endif %}</h2>
-<div>
-  <span class="kpi"><span class="label">PV-Erzeugung</span><span class="value">{{ fmt_kwh(kpis.pv_erzeugung_kwh) }}</span></span>
-  <span class="kpi"><span class="label">Eigenverbrauch</span><span class="value">{{ fmt_kwh(kpis.eigenverbrauch_kwh) }}</span></span>
-  <span class="kpi"><span class="label">Einspeisung</span><span class="value">{{ fmt_kwh(kpis.einspeisung_kwh) }}</span></span>
+<div class="kpi-raster">
+  <span class="kpi"><span class="label">PV-Erzeugung</span><span class="value">{{ fmt_kwh(kpis.pv_erzeugung_kwh) }}</span>{% if kpis.monate_pv_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
+  <span class="kpi"><span class="label">Eigenverbrauch</span><span class="value">{{ fmt_kwh(kpis.eigenverbrauch_kwh) }}</span>{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
+  <span class="kpi"><span class="label">Einspeisung</span><span class="value">{{ fmt_kwh(kpis.einspeisung_kwh) }}</span>{% if kpis.monate_netz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
   {% if kpis.abgabe_dritte_kwh %}<span class="kpi"><span class="label">Abgabe an Dritte</span><span class="value">{{ fmt_kwh(kpis.abgabe_dritte_kwh) }}</span></span>{% endif %}
-  {% if kpis.abgabe_dritte_kwh %}<span class="kpi"><span class="label">Abgabe an Dritte</span><span class="value">{{ fmt_kwh(kpis.abgabe_dritte_kwh) }}</span></span>{% endif %}
-  {% if kpis.abgabe_dritte_kwh %}<span class="kpi"><span class="label">Abgabe an Dritte</span><span class="value">{{ fmt_kwh(kpis.abgabe_dritte_kwh) }}</span></span>{% endif %}
-  {% if kpis.abgabe_dritte_kwh %}<span class="kpi"><span class="label">Abgabe an Dritte</span><span class="value">{{ fmt_kwh(kpis.abgabe_dritte_kwh) }}</span></span>{% endif %}
-  {% if kpis.abgabe_dritte_kwh %}<span class="kpi"><span class="label">Abgabe an Dritte</span><span class="value">{{ fmt_kwh(kpis.abgabe_dritte_kwh) }}</span></span>{% endif %}
-  <span class="kpi"><span class="label">Netzbezug</span><span class="value">{{ fmt_kwh(kpis.netzbezug_kwh) }}</span></span>
+  <span class="kpi"><span class="label">Netzbezug</span><span class="value">{{ fmt_kwh(kpis.netzbezug_kwh) }}</span>{% if kpis.monate_netz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
 </div>
-<div>
-  <span class="kpi"><span class="label">Autarkie</span><span class="value">{{ fmt_pct(kpis.autarkie_prozent) }}</span></span>
-  <span class="kpi"><span class="label">Eigenverbrauchsquote</span><span class="value">{{ fmt_pct(kpis.ev_quote_prozent) }}</span></span>
+<div class="kpi-raster">
+  <span class="kpi"><span class="label">Autarkie</span><span class="value">{{ fmt_pct(kpis.autarkie_prozent) }}</span>{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
+  <span class="kpi"><span class="label">Eigenverbrauchsquote</span><span class="value">{{ fmt_pct(kpis.ev_quote_prozent) }}</span>{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
   {# N70: „Spez. Ertrag" heißt im Cockpit und im HA-Sensor die auf ein volles
      Jahr hochgerechnete Kennzahl (saisonal gewichtet, mit der pro Monat aktiven
      Leistung — `core/berechnungen/spez_ertrag.py`). HIER steht die Roh-Division
@@ -119,8 +115,8 @@
      Rechnung angeglichen ist (eigenes Paket, die Zahl steht im
      Community-Benchmark), macht wenigstens das Etikett den Unterschied
      sichtbar. #}
-  <span class="kpi"><span class="label">Spez. Ertrag (Zeitraum)</span><span class="value">{{ fmt_num(kpis.spezifischer_ertrag) }} kWh/kWp</span></span>
-  <span class="kpi"><span class="label">Netto-Ertrag</span><span class="value">{{ fmt_eur(kpis.netto_ertrag_euro) }}</span></span>
+  <span class="kpi"><span class="label">Spez. Ertrag (Zeitraum)</span><span class="value">{{ fmt_num(kpis.spezifischer_ertrag) }}{% if kpis.spezifischer_ertrag is not none %} kWh/kWp{% endif %}</span>{% if kpis.monate_pv_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
+  <span class="kpi"><span class="label">Netto-Ertrag</span><span class="value">{{ fmt_eur(kpis.netto_ertrag_euro) }}</span>{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</span>
 </div>
 <p class="muted" style="font-size:8pt; margin-top:2mm;">
   Spez. Ertrag (Zeitraum) = Erzeugung dieses Berichtszeitraums ÷ Anlagen-Nennleistung.
@@ -149,10 +145,10 @@
 <table>
   <tbody>
     <tr><th style="width:35%">Kapazität</th><td>{{ fmt_num(speicher.kapazitaet_kwh, 1) }} kWh</td></tr>
-    <tr><th>Ladung</th><td>{{ fmt_kwh(speicher.ladung_kwh) }}</td></tr>
-    <tr><th>Entladung</th><td>{{ fmt_kwh(speicher.entladung_kwh) }}</td></tr>
-    <tr><th>Vollzyklen</th><td>{{ fmt_num(speicher.vollzyklen, 1) }}</td></tr>
-    <tr><th>Wirkungsgrad</th><td>{{ fmt_pct(speicher.effizienz_prozent) }}</td></tr>
+    <tr><th>Ladung</th><td>{{ fmt_kwh(speicher.ladung_kwh) }}{% if speicher.monate_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
+    <tr><th>Entladung</th><td>{{ fmt_kwh(speicher.entladung_kwh) }}{% if speicher.monate_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
+    <tr><th>Vollzyklen</th><td>{{ fmt_num(speicher.vollzyklen, 1) }}{% if speicher.monate_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
+    <tr><th>Wirkungsgrad</th><td>{{ fmt_pct(speicher.effizienz_prozent) }}{% if speicher.monate_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
   </tbody>
 </table>
 {% endif %}
@@ -169,8 +165,9 @@
     {% if waermepumpe.hat_split or waermepumpe.jaz_heizen_grund %}<tr><th>Arbeitszahl Heizen</th><td>{{ fmt_num(waermepumpe.jaz_heizen, 2) }}{% if waermepumpe.jaz_heizen_grund %} <span class="muted">{{ waermepumpe.jaz_heizen_grund }}</span>{% endif %}</td></tr>
     <tr><th>Arbeitszahl Warmwasser</th><td>{{ fmt_num(waermepumpe.jaz_warmwasser, 2) }}{% if waermepumpe.jaz_warmwasser_grund %} <span class="muted">{{ waermepumpe.jaz_warmwasser_grund }}</span>{% endif %}</td></tr>{% endif %}
     {% if waermepumpe.jaz_kuehlen is not none or waermepumpe.jaz_kuehlen_grund %}<tr><th>Arbeitszahl Kühlen</th><td>{{ fmt_num(waermepumpe.jaz_kuehlen, 2) }}{% if waermepumpe.jaz_kuehlen_grund %} <span class="muted">{{ waermepumpe.jaz_kuehlen_grund }}</span>{% endif %}</td></tr>{% endif %}
-    {% if waermepumpe.starts_summe is not none %}<tr><th>Kompressor-Starts</th><td>{{ fmt_num(waermepumpe.starts_summe, 0) }}</td></tr>{% endif %}
-    {% if waermepumpe.betriebsstunden_summe is not none %}<tr><th>Betriebsstunden</th><td>{{ fmt_num(waermepumpe.betriebsstunden_summe, 1) }} h</td></tr>{% endif %}
+    {% if waermepumpe.starts_summe is not none %}<tr><th>Kompressor-Starts{% if waermepumpe.zaehler_je_geraet %} (Summe der Geräte){% endif %}</th><td>{{ fmt_num(waermepumpe.starts_summe, 0) }}</td></tr>{% endif %}
+    {% if waermepumpe.betriebsstunden_summe is not none %}<tr><th>Betriebsstunden{% if waermepumpe.zaehler_je_geraet %} (Summe der Geräte){% endif %}</th><td>{{ fmt_num(waermepumpe.betriebsstunden_summe, 1) }} h</td></tr>{% endif %}
+    {% for z in waermepumpe.zaehler_je_geraet %}<tr><th>{{ z.name }}</th><td>{{ fmt_num(z.starts, 0) }} Starts · {{ fmt_num(z.betriebsstunden, 1) }} h · Ø Laufzeit pro Start {{ fmt_num(z.laufzeit_pro_start_h, 2) }} h</td></tr>{% endfor %}
     {% if waermepumpe.laufzeit_pro_start_h is not none %}<tr><th>Ø Laufzeit pro Start</th><td>{{ fmt_num(waermepumpe.laufzeit_pro_start_h, 2) }} h</td></tr>{% endif %}
   </tbody>
 </table>
@@ -192,7 +189,10 @@
 
 <div class="page-break"></div>
 <h2>Monatsübersicht</h2>
-<table>
+<table class="monats-tabelle">
+  <colgroup>
+    <col class="monat"><col class="menge"><col class="menge"><col class="menge"><col class="menge"><col class="quote"><col class="geld">
+  </colgroup>
   <thead>
     <tr>
       <th>Monat</th><th>PV</th><th>Eigenverbr.</th><th>Einspeisung</th><th>Netzbezug</th><th>Autarkie</th><th>Ertrag</th>
@@ -211,7 +211,8 @@
     </tr>
     {% endfor %}
     <tr style="font-weight:bold; background:#f5f7fa;">
-      <td>Summe</td>
+      {# Harte Regel Nr. 6: die Summe zählt die vorhandenen Monate und trägt die Marke, sobald ein Netz- oder PV-Wert fehlt. #}
+      <td>Summe{% if kpis.monate_netz_offen or kpis.monate_pv_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td>
       <td>{{ fmt_kwh(kpis.pv_erzeugung_kwh) }}</td>
       <td>{{ fmt_kwh(kpis.eigenverbrauch_kwh) }}</td>
       <td>{{ fmt_kwh(kpis.einspeisung_kwh) }}</td>
@@ -275,18 +276,18 @@
     <tr><th style="width:45%">Investition gesamt<br><span class="muted">{% if ist_gesamtzeitraum %}Vollkosten aller Investitionen{% else %}Vollkosten der im Jahr aktiven Investitionen{% endif %}</span></th><td>{{ fmt_eur(kpis.investition_gesamt_euro) }}</td></tr>
     {# N-731: die Zeile nennt den Nenner der Rendite (Cockpit → Übersicht) und sagt, welche Investitionen er zählt. #}
     <tr><th>Investition Mehrkosten (vs. Alternative)<br><span class="muted">{% if ist_gesamtzeitraum %}alle Investitionen, auch stillgelegte{% else %}bis 31.12.{{ jahr }} angeschafft, auch vorher stillgelegte{% endif %} — Nenner der Rendite</span></th><td>{{ fmt_eur(kpis.investition_mehrkosten_euro) }}</td></tr>
-    <tr><th>Einspeise-Erlös</th><td>{{ fmt_eur(kpis.einspeise_erloes_euro) }}</td></tr>
-    <tr><th>Eigenverbrauchs-Ersparnis{% if kpis.wandlungsverluste_bewertet_kwh and kpis.wandlungsverluste_bewertet_kwh > 0 %}<br><span class="muted">{{ fmt_kwh(kpis.eigenverbrauch_ohne_verluste_kwh) }} Eigenverbrauch ohne {{ fmt_kwh(kpis.wandlungsverluste_bewertet_kwh) }} Wandlungsverluste</span>{% endif %}</th><td>{{ fmt_eur(kpis.ev_ersparnis_euro) }}</td></tr>
+    <tr><th>Einspeise-Erlös</th><td>{{ fmt_eur(kpis.einspeise_erloes_euro) }}{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
+    <tr><th>Eigenverbrauchs-Ersparnis{% if kpis.wandlungsverluste_bewertet_kwh and kpis.wandlungsverluste_bewertet_kwh > 0 %}<br><span class="muted">{{ fmt_kwh(kpis.eigenverbrauch_ohne_verluste_kwh) }} Eigenverbrauch ohne {{ fmt_kwh(kpis.wandlungsverluste_bewertet_kwh) }} Wandlungsverluste</span>{% endif %}</th><td>{{ fmt_eur(kpis.ev_ersparnis_euro) }}{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
     {% if kpis.sonstige_netto_euro %}<tr><th>Sonstige Erträge/Ausgaben</th><td>{{ fmt_eur(kpis.sonstige_netto_euro) }}</td></tr>{% endif %}
     {% if kpis.dienstliche_ladekosten_euro %}<tr><th>Dienstliche Ladekosten<br><span class="muted">{{ kpis.dienstliche_ladekosten_hinweis }}</span></th><td>{{ fmt_eur(kpis.dienstliche_ladekosten_euro) }}</td></tr>{% endif %}
-    <tr><th>Netto-Ertrag (vor Betriebskosten)</th><td>{{ fmt_eur(kpis.netto_ertrag_euro) }}</td></tr>
+    <tr><th>Netto-Ertrag (vor Betriebskosten)</th><td>{{ fmt_eur(kpis.netto_ertrag_euro) }}{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
     <tr><th>Betriebskosten anteilig</th><td>{{ fmt_eur(kpis.betriebskosten_zeitraum_euro) }}</td></tr>
-    <tr><th>Netto nach Betriebskosten</th><td>{{ fmt_eur(kpis.netto_nach_bk_euro) }}</td></tr>
+    <tr><th>Netto nach Betriebskosten</th><td>{{ fmt_eur(kpis.netto_nach_bk_euro) }}{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
     {# N-699: beide Quoten aus der Sicht, die sie definiert — mit ihrem Nenner beschriftet. Die Rendite ist die von
        Cockpit → Übersicht (Nenner Mehrkosten, Zähler mit WP- und E-Mobilitäts-Ersparnis), der Fortschritt der von
        Auswertungen → ROI (Nenner Kapitaleinsatz) — im Einzeljahr zum Stand 31.12. Das Template rechnet nichts. #}
-    <tr><th>Amortisations-Fortschritt{% if kpis.amortisation_kapitaleinsatz_euro is not none %}<br><span class="muted">{% if not ist_gesamtzeitraum %}Stand 31.12.{{ jahr }}: {% endif %}bisherige Erträge seit Inbetriebnahme ÷ Kapitaleinsatz {{ fmt_eur(kpis.amortisation_kapitaleinsatz_euro) }} — wie Auswertungen → ROI</span>{% endif %}</th><td>{{ fmt_pct(kpis.amortisation_prozent) }}</td></tr>
-    <tr><th>Rendite<br><span class="muted">(Netto nach Betriebskosten{% if kpis.rendite_wp_ersparnis_euro %} + WP-Ersparnis {{ fmt_eur(kpis.rendite_wp_ersparnis_euro) }}{% endif %}{% if kpis.rendite_emob_ersparnis_euro %} + E-Mobilitäts-Ersparnis {{ fmt_eur(kpis.rendite_emob_ersparnis_euro) }}{% endif %}) ÷ Mehrkosten {{ fmt_eur(kpis.rendite_nenner_euro) }} — wie Cockpit → Übersicht</span></th><td>{{ fmt_pct(kpis.rendite_prozent) }}</td></tr>
+    <tr><th>Amortisations-Fortschritt{% if kpis.amortisation_kapitaleinsatz_euro is not none %}<br><span class="muted">{% if not ist_gesamtzeitraum %}Stand 31.12.{{ jahr }}: {% endif %}bisherige Erträge seit Inbetriebnahme ÷ Kapitaleinsatz {{ fmt_eur(kpis.amortisation_kapitaleinsatz_euro) }} — wie Auswertungen → ROI</span>{% endif %}</th><td>{{ fmt_pct(kpis.amortisation_prozent) }}{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
+    <tr><th>Rendite<br><span class="muted">(Netto nach Betriebskosten{% if kpis.rendite_wp_ersparnis_euro %} + WP-Ersparnis {{ fmt_eur(kpis.rendite_wp_ersparnis_euro) }}{% if kpis.rendite_wp_ersparnis_luecke %} ({{ kpis.rendite_wp_ersparnis_luecke }}){% endif %}{% endif %}{% if kpis.rendite_emob_ersparnis_euro %} + E-Mobilitäts-Ersparnis {{ fmt_eur(kpis.rendite_emob_ersparnis_euro) }}{% endif %}) ÷ Mehrkosten {{ fmt_eur(kpis.rendite_nenner_euro) }}</span></th><td>{{ fmt_pct(kpis.rendite_prozent) }}{% if kpis.monate_bilanz_offen %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
   </tbody>
 </table>
 
@@ -294,9 +295,9 @@
 <table>
   <tbody>
     <tr><th style="width:45%">CO₂ aus PV-Eigenverbrauch</th><td>{{ fmt_num(co2.pv_kg) }} kg</td></tr>
-    {% if waermepumpe.vorhanden %}<tr><th>CO₂-Einsparung Wärmepumpe (vs. Gas)</th><td>{{ fmt_num(co2.wp_kg) }} kg{% if waermepumpe.ersparnis_vorbehalt %} <span class="muted">{{ waermepumpe.ersparnis_vorbehalt }}</span>{% endif %}</td></tr>{% endif %}
+    {% if waermepumpe.vorhanden %}<tr><th>CO₂-Einsparung Wärmepumpe (vs. Gas)</th><td>{{ fmt_num(co2.wp_kg) }}{% if co2.wp_kg is not none %} kg{% endif %}{% if waermepumpe.ersparnis_vorbehalt %} <span class="muted">{{ waermepumpe.ersparnis_vorbehalt }}</span>{% endif %}</td></tr>{% endif %}
     {% if emob.vorhanden %}<tr><th>CO₂-Einsparung E-Mobilität</th><td>{{ fmt_num(co2.emob_kg) }} kg</td></tr>{% endif %}
-    <tr style="font-weight:bold;"><th>Gesamt</th><td>{{ fmt_num(co2.gesamt_kg) }} kg</td></tr>
+    <tr style="font-weight:bold;"><th>Gesamt</th><td>{{ fmt_num(co2.gesamt_kg) }} kg{% if co2.gesamt_unvollstaendig %}<span class="muted unvollstaendig">unvollständig</span>{% endif %}</td></tr>
   </tbody>
 </table>
 

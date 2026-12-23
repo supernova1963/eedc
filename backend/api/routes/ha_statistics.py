@@ -40,6 +40,7 @@ from backend.core.berechnungen.erzeuger_traeger import erzeuger_traeger
 from backend.core.berechnungen.pv_verteilung import QUELLE_GEMESSEN
 from backend.core.field_definitions import get_pv_erzeugung_kwh
 from backend.core.zahlenformat import fmt_zahl
+from backend.services.monats_fakten import netzfeld_ist_erfasst
 from backend.services.pv_monatswerte import (
     bkw_ohne_eigenen_wert,
     eigene_bkw_erzeugung_kwh,
@@ -781,10 +782,19 @@ def _ha_inv_werte(sensor_mapping: dict, ha_monat) -> dict[str, dict]:
     }
 
 
-def _vergleiche_investitionen(ktx: _VorschauKontext, ha_inv_werte: dict, jahr: int, monat: int) -> tuple[list, bool]:
-    # Investitionen-Vergleich erstellen
+def _vergleiche_investitionen(
+    ktx: _VorschauKontext, ha_inv_werte: dict, jahr: int, monat: int,
+) -> tuple[list, bool, list[str]]:
+    """Gerätewerte gegen HA — nach derselben Regel wie der Import (`ha_statistics_import._schreibe_geraetewerte`).
+
+    N-881: ein gespeicherter Wert (auch 0) ist Vorbestand; weicht HA davon um ≥ 1 ab, ist es eine Abweichung (der Import
+    ersetzt ihn nur mit „überschreiben"). Ein fehlender Wert gegen einen HA-Wert (auch 0) ist „fehlt lokal" — der Import
+    schreibt ihn. Bis 17.12.2026 zählte ein fehlender Wert hier als 0: gegen HA ≠ 0 stand „Konflikt", gegen HA 0
+    „stimmt überein", und der Import schrieb in beiden Fällen. Rückgabe ``(Liste, Abweichung?, fehlt lokal)``.
+    """
     inv_status_liste: list[InvestitionImportStatus] = []
     inv_hat_abweichung = False
+    fehlende: list[str] = []
 
     for inv_id_str, ha_felder in ha_inv_werte.items():
         if not ha_felder:
@@ -807,11 +817,14 @@ def _vergleiche_investitionen(ktx: _VorschauKontext, ha_inv_werte: dict, jahr: i
 
         hat_abw = False
         for feld, ha_wert in ha_felder.items():
-            vorh_wert = vorh_felder.get(feld, 0) or 0
-            if abs(ha_wert - vorh_wert) >= 1:
+            vorh_wert = vorh_felder.get(feld)
+            if ha_wert is None:
+                continue
+            if vorh_wert is None:
+                fehlende.append(f"{inv.bezeichnung} {FELD_LABELS.get(feld, feld)}")
+            elif abs(ha_wert - vorh_wert) >= 1:
                 hat_abw = True
-                inv_hat_abweichung = True
-                break
+        inv_hat_abweichung = inv_hat_abweichung or hat_abw
 
         inv_status_liste.append(InvestitionImportStatus(
             investition_id=inv.id,
@@ -821,7 +834,7 @@ def _vergleiche_investitionen(ktx: _VorschauKontext, ha_inv_werte: dict, jahr: i
             vorhandene_werte=vorh_mit_labels,
             hat_abweichung=hat_abw
         ))
-    return inv_status_liste, inv_hat_abweichung
+    return inv_status_liste, inv_hat_abweichung, fehlende
 
 
 def _bkw_eigene_werte_kwh(ktx: _VorschauKontext, aktive: list, jahr: int, monat: int) -> float:
@@ -853,16 +866,22 @@ def _bewerte_basis(
         if vorh is None:
             fehlende.append(label)
         elif abs(ha_wert - vorh) >= 1:
-            aktive = [inv for inv in ktx.investitionen.values() if inv.ist_aktiv_im_monat(jahr, monat)]
-            if feld == "pv_gesamt" and _sind_wandlungsverluste(
-                verluste_kwh=vorh - ha_wert, geraete_kwh=vorh,
-                nur_eigene_werte=(jahr, monat) in ktx.pv_nur_eigene_werte, aktive=aktive,
-                bkw_kwh=_bkw_eigene_werte_kwh(ktx, aktive, jahr, monat),
-            ):
+            if feld == "pv_gesamt" and _ist_wandlungsverlust(ktx, vorh, ha_wert, jahr, monat):
                 wandlungsverluste = vorh - ha_wert
                 continue
             abweichende.append(f"{label} {abs(ha_wert - vorh):.1f}")
     return fehlende, abweichende, wandlungsverluste
+
+
+def _ist_wandlungsverlust(ktx: _VorschauKontext, lokal: float, ha_wert: float, jahr: int, monat: int) -> bool:
+    """N-658: ist „lokale PV − HA-Anlagenzähler" des Monats ein Wandlungsverlust (kein Konflikt)? — für Vorschau und
+    Daten-Checker (``md_weicht_von_ha_ab``, N-881 Teil 3) dieselbe Frage."""
+    aktive = [inv for inv in ktx.investitionen.values() if inv.ist_aktiv_im_monat(jahr, monat)]
+    return _sind_wandlungsverluste(
+        verluste_kwh=lokal - ha_wert, geraete_kwh=lokal,
+        nur_eigene_werte=(jahr, monat) in ktx.pv_nur_eigene_werte, aktive=aktive,
+        bkw_kwh=_bkw_eigene_werte_kwh(ktx, aktive, jahr, monat),
+    )
 
 
 def _entscheide_aktion(
@@ -890,6 +909,20 @@ def _entscheide_aktion(
     return "importieren", grund
 
 
+def _vorhandene_basis(ktx: _VorschauKontext, md: Monatsdaten, ha_basis_werte: dict) -> dict:
+    """Die gespeicherten Basis-Werte des Monats für den Vergleich mit HA. N-881: Einspeisung und Netzbezug nach derselben
+    Regel wie der Import (`_schreibe_zaehlerzeile`) — eine 0 ohne Herkunft ist nicht erfasst (N-734, ``None`` wie im
+    Monatsabschluss, `views.baue_basis_feld`), eine erfasste 0 ist ein Wert. Der PV-Gesamtzähler gegen die lokale Summe
+    (`_lokale_pv_summen`, N-533: sonst stünde „Vorhanden –“ neben einem HA-Wert, ohne jede Folge)."""
+    vorhandene_werte = {
+        feld: (getattr(md, spalte) if netzfeld_ist_erfasst(md, spalte) else None)
+        for feld, spalte in (("einspeisung", "einspeisung_kwh"), ("netzbezug", "netzbezug_kwh"))
+    }
+    if "pv_gesamt" in ha_basis_werte:
+        vorhandene_werte["pv_gesamt"] = ktx.pv_summen.get((md.jahr, md.monat))
+    return vorhandene_werte
+
+
 def _vorschau_monat(ktx: _VorschauKontext, ha_monat) -> MonatImportStatus:
     jahr = ha_monat.jahr
     monat = ha_monat.monat
@@ -899,7 +932,7 @@ def _vorschau_monat(ktx: _VorschauKontext, ha_monat) -> MonatImportStatus:
     # Prüfen ob Monatsdaten existieren
     md = ktx.vorhandene_md.get((jahr, monat))
 
-    inv_status_liste, inv_hat_abweichung = _vergleiche_investitionen(ktx, ha_inv_werte, jahr, monat)
+    inv_status_liste, inv_hat_abweichung, inv_fehlende = _vergleiche_investitionen(ktx, ha_inv_werte, jahr, monat)
     investitionen_status = inv_status_liste if inv_status_liste else None
 
     # Anzeige-Versionen mit Labels (detLAN #187/1: Roh-Keys "einspeisung"
@@ -919,23 +952,13 @@ def _vorschau_monat(ktx: _VorschauKontext, ha_monat) -> MonatImportStatus:
             investitionen=investitionen_status
         )
 
-    # Daten existieren - prüfen ob leer oder mit Werten
-    vorhandene_werte = {
-        "einspeisung": md.einspeisung_kwh,
-        "netzbezug": md.netzbezug_kwh,
-    }
-    if "pv_gesamt" in ha_basis_werte:
-        # N-533: sonst stünde „Vorhanden –“ neben einem HA-Wert, ohne jede Folge.
-        vorhandene_werte["pv_gesamt"] = ktx.pv_summen.get((jahr, monat))
+    # Daten existieren - prüfen ob leer oder mit Werten (N-881: Regel in `_vorhandene_basis`).
+    vorhandene_werte = _vorhandene_basis(ktx, md, ha_basis_werte)
     vorhandene_anzeige = {FELD_LABELS.get(k, k): v for k, v in vorhandene_werte.items()}
 
-    # Sind die Basis-Werte leer (0 oder sehr klein)?
-    basis_leer = (
-        (md.einspeisung_kwh or 0) < 0.1 and
-        (md.netzbezug_kwh or 0) < 0.1
-    )
-
-    if basis_leer:
+    # Sind die Basis-Werte leer? N-881: keiner der beiden erfasst (bis 17.12.2026: beide unter 0,1 kWh — auch eine
+    # gelieferte 0, die der Import nicht mehr ersetzt).
+    if vorhandene_werte["einspeisung"] is None and vorhandene_werte["netzbezug"] is None:
         # Daten existieren aber sind leer → Importieren
         return MonatImportStatus(
             jahr=jahr,
@@ -949,6 +972,7 @@ def _vorschau_monat(ktx: _VorschauKontext, ha_monat) -> MonatImportStatus:
         )
 
     fehlende, abweichende, wandlungsverluste = _bewerte_basis(ktx, ha_basis_werte, vorhandene_werte, jahr, monat)
+    fehlende += inv_fehlende
     # N-658: eine Differenz, die Wandlungsverluste IST, ist kein Konflikt — sie steht als Hinweis daneben.
     verluste_hinweis = (
         f"Wandlungsverluste {fmt_zahl(wandlungsverluste, 1)} kWh (Anlagenzähler nach dem Wechselrichter)"
@@ -966,6 +990,82 @@ def _vorschau_monat(ktx: _VorschauKontext, ha_monat) -> MonatImportStatus:
         investitionen=investitionen_status,
         wandlungsverluste_kwh=round(wandlungsverluste, 1) if wandlungsverluste is not None else None,
     )
+
+
+async def _ha_monate_lesen(db: AsyncSession, anlage_id: int, service, sensor_ids: list[str]) -> list:
+    """Alle HA-Monatswerte — Zählerlücken wie HA (Vorlage §10): der Monat verwirft einen Rücksprung des HA-`sum` (R4);
+    kein Deckel (HA-Bauform S4-R-5). HA-Bauform E4a-2 (Umschaltstelle 3, B-2): Kanal-Δ der Bilanz-Sensoren, wenn ihre
+    Spiegel den Kalendermonat alle voll decken (ohne Deckel); sonst bleibt der HA-Leser. Leser der Vorschau und des
+    Daten-Checker-Befunds ``md_weicht_von_ha_ab`` (N-881 Teil 3)."""
+    from backend.services.kanal.bilanz_leser import monatswerte_mit_kanaelen
+    from backend.services.zuordnung_wechsel import monat as wechsel_monat
+
+    ha_monate = await wechsel_monat.alle_monatswerte(db, anlage_id, service, sensor_ids)
+    return await monatswerte_mit_kanaelen(db, anlage_id, ha_monate)
+
+
+async def _vorschau_kontext(db: AsyncSession, anlage: Anlage) -> _VorschauKontext:
+    """Alle gespeicherten Monatsdaten, Investitionen, Gerätewerte und lokalen PV-Summen der Anlage (RF-5)."""
+    anlage_id = anlage.id
+    result = await db.execute(select(Monatsdaten).where(Monatsdaten.anlage_id == anlage_id))
+    vorhandene_md = {(md.jahr, md.monat): md for md in result.scalars().all()}
+    inv_result = await db.execute(select(Investition).where(Investition.anlage_id == anlage_id))
+    investitionen = {str(inv.id): inv for inv in inv_result.scalars().all()}
+    imd_result = await db.execute(
+        select(InvestitionMonatsdaten).where(
+            InvestitionMonatsdaten.investition_id.in_([int(i) for i in investitionen.keys()])
+        )
+    )
+    vorhandene_imd = {(imd.investition_id, imd.jahr, imd.monat): imd for imd in imd_result.scalars().all()}
+    pv_summen, pv_nur_eigene_werte = await _lokale_pv_summen(db, anlage, anlage_id, investitionen, vorhandene_imd)
+    return _VorschauKontext(anlage, investitionen, vorhandene_md, vorhandene_imd, pv_summen, pv_nur_eigene_werte)
+
+
+@dataclass(frozen=True)
+class MonatswertGegenHa:
+    """Ein gespeicherter Monatswert neben dem Wert, den Home Assistant heute für den Monat führt (N-881 Teil 3)."""
+    jahr: int
+    monat: int
+    schluessel: str          # ``basis:<feld>`` bzw. ``inv:<id>:<feld>``
+    gespeichert: float
+    ha: float
+
+
+def _paare_des_monats(ktx: _VorschauKontext, ha_monat) -> list[MonatswertGegenHa]:
+    """Je Zählerfeld des Monats mit gespeichertem Wert und HA-Messung das Paar — nach den Regeln der Vorschau
+    (`_vorhandene_basis`, `_ha_basis_werte`, `_ha_inv_werte`; PV-Gesamtzähler mit N-611/N-658). Gemessen hat HA nur mit
+    mindestens einem Intervall (``SensorMonatswert.intervalle ≥ 1``, N-585); ohne Monatsdaten-Zeile kein Paar."""
+    jahr, monat = ha_monat.jahr, ha_monat.monat
+    md = ktx.vorhandene_md.get((jahr, monat))
+    if md is None:
+        return []
+    gemessen = ha_monat.model_copy(update={"sensoren": [s for s in ha_monat.sensoren if s.intervalle >= 1]})
+    mapping = ktx.anlage.sensor_mapping or {}
+    ha_basis = _ha_basis_werte(mapping, gemessen)
+    vorhandene = _vorhandene_basis(ktx, md, ha_basis)
+    out = [MonatswertGegenHa(jahr, monat, f"basis:{feld}", float(vorhandene[feld]), float(ha))
+           for feld, ha in ha_basis.items()
+           if ha is not None and vorhandene.get(feld) is not None
+           and not (feld == "pv_gesamt" and _ist_wandlungsverlust(ktx, vorhandene[feld], ha, jahr, monat))]
+    for inv_id, felder in _ha_inv_werte(mapping, gemessen).items():
+        inv = ktx.investitionen.get(inv_id)
+        imd = ktx.vorhandene_imd.get((inv.id, jahr, monat)) if inv is not None else None
+        daten = (imd.verbrauch_daten or {}) if imd is not None else {}
+        out += [MonatswertGegenHa(jahr, monat, f"inv:{inv_id}:{feld}", float(daten[feld]), float(ha))
+                for feld, ha in felder.items() if ha is not None and isinstance(daten.get(feld), (int, float))]
+    return out
+
+
+async def monatswerte_gegen_ha(db: AsyncSession, anlage: Anlage) -> list[MonatswertGegenHa]:
+    """Je Monat mit Monatsdaten-Zeile und jedem gespeicherten Zählerfeld der Wert aus Home Assistant — derselbe Leser wie
+    die Vorschau des Statistik-Imports (`_ha_monate_lesen`). Ohne HA-Datenbank oder Sensor-Zuordnung: leer."""
+    service = get_ha_statistics_service()
+    sensor_ids = extract_sensor_ids_from_mapping(anlage.sensor_mapping or {})
+    if not sensor_ids or not service.is_available:
+        return []
+    ha_monate = await _ha_monate_lesen(db, anlage.id, service, sensor_ids)
+    ktx = await _vorschau_kontext(db, anlage)
+    return [p for ha_monat in ha_monate for p in _paare_des_monats(ktx, ha_monat)]
 
 
 @router.get("/import-vorschau/{anlage_id}", response_model=ImportVorschauResponse)
@@ -997,45 +1097,14 @@ async def get_import_vorschau(
             detail="Keine Sensor-Zuordnungen mit Strategie 'sensor' gefunden."
         )
 
-    # Alle HA-Monatswerte holen — Zählerlücken wie HA (Vorlage §10): der Monat
-    # verwirft einen Rücksprung des HA-`sum` (R4); kein Deckel (HA-Bauform S4-R-5).
     try:
-        from backend.services.zuordnung_wechsel import monat as wechsel_monat
-        ha_monate = await wechsel_monat.alle_monatswerte(db, anlage_id, service, sensor_ids)
-        # HA-Bauform E4a-2 (Umschaltstelle 3, B-2): Kanal-Δ der Bilanz-Sensoren, wenn ihre Spiegel den
-        # Kalendermonat alle voll decken (ohne Deckel); sonst bleibt der HA-Leser.
-        from backend.services.kanal.bilanz_leser import monatswerte_mit_kanaelen
-        ha_monate = await monatswerte_mit_kanaelen(db, anlage_id, ha_monate)
+        ha_monate = await _ha_monate_lesen(db, anlage_id, service, sensor_ids)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"HA-Statistik-Abfrage fehlgeschlagen: {type(e).__name__}: {e}")
         raise HTTPException(status_code=500, detail=f"Fehler bei DB-Abfrage: {e}")
-
-    # Alle existierenden Monatsdaten laden
-    result = await db.execute(
-        select(Monatsdaten).where(Monatsdaten.anlage_id == anlage_id)
-    )
-    vorhandene_md = {(md.jahr, md.monat): md for md in result.scalars().all()}
-
-    # Alle existierenden InvestitionMonatsdaten laden
-    inv_result = await db.execute(
-        select(Investition).where(Investition.anlage_id == anlage_id)
-    )
-    investitionen = {str(inv.id): inv for inv in inv_result.scalars().all()}
-
-    imd_result = await db.execute(
-        select(InvestitionMonatsdaten).where(
-            InvestitionMonatsdaten.investition_id.in_([int(i) for i in investitionen.keys()])
-        )
-    )
-    vorhandene_imd = {}
-    for imd in imd_result.scalars().all():
-        key = (imd.investition_id, imd.jahr, imd.monat)
-        vorhandene_imd[key] = imd
-
-    pv_summen, pv_nur_eigene_werte = await _lokale_pv_summen(db, anlage, anlage_id, investitionen, vorhandene_imd)
-    ktx = _VorschauKontext(anlage, investitionen, vorhandene_md, vorhandene_imd, pv_summen, pv_nur_eigene_werte)
+    ktx = await _vorschau_kontext(db, anlage)
 
     # Jeden Monat analysieren
     monate_status: list[MonatImportStatus] = [_vorschau_monat(ktx, ha_monat) for ha_monat in ha_monate]

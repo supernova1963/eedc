@@ -51,6 +51,8 @@ from .mqtt_export import MqttExportChecks
 from .prognosequelle import PrognosequelleChecks
 from .horizontprofil import HorizontprofilChecks
 from .pv_zaehler_luecke import PvZaehlerLueckeChecks
+from .zaehler_luecke import ZaehlerLueckeChecks
+from .zaehler_ohne_monatswert import ZaehlerOhneMonatswertChecks
 
 
 # ─── Service ─────────────────────────────────────────────────────────────────
@@ -73,6 +75,8 @@ class DatenChecker(
     PrognosequelleChecks,
     HorizontprofilChecks,
     PvZaehlerLueckeChecks,
+    ZaehlerLueckeChecks,
+    ZaehlerOhneMonatswertChecks,
     _CheckHelpers,
 ):
     """Prüft alle Daten einer Anlage auf Vollständigkeit und Plausibilität."""
@@ -169,6 +173,8 @@ class DatenChecker(
         ergebnisse.extend(await self._check_erfassung_stillstand(anlage))
         # «App: Prognose-Seiten» C4: ein PV-Zähler hat an ganzen Tagen mit Sonne keine Stundenwerte geliefert (Lücke wie HA).
         ergebnisse.extend(await self._check_pv_zaehler_ohne_stundenwerte(anlage))
+        # Harte Regel «Zähler und HA-Parität» Nr. 6: ein Zähler (ohne PV) hat an ganzen Tagen keine Zeile — dort «—».
+        ergebnisse.extend(await self._check_zaehler_ohne_tageswerte(anlage))
         # N-567: Nachtrag nach eingefrorenem Zähler — nur benannt (eedc folgt HA).
         ergebnisse.extend(await self._check_nachtrag_nach_eingefrorenem_zaehler(anlage))
         # #425: dieselbe Menge für die Wallbox-Regel der Topic-Erwartung.
@@ -193,6 +199,11 @@ class DatenChecker(
         # Sensorwechsel U3 a (G2): gespeicherter Monatswert eines vom Wechsel berührten Monats, der nicht mehr zur Quelle passt
         # — «Monat öffnen».
         ergebnisse.extend(await self._check_monatswert_ueberholt(anlage))
+        # N-881 Teil 3: gespeicherter Monatsabschluss gegen den Monatswert in Home Assistant — ohne die Monate der beiden davor.
+        from .datenquelle.monatswert_ha import genannte_monate
+        ergebnisse.extend(await self._check_md_weicht_von_ha_ab(anlage, genannte_monate(ergebnisse)))
+        # Harte Regel «Zähler und HA-Parität» HP-1: abgeschlossene Monate, für die ein zugeordneter Zähler keine Menge hat.
+        ergebnisse.extend(await self._check_zaehler_ohne_monatswert(anlage))
         ergebnisse.extend(await self._check_sensor_mapping_lts(anlage))
         ergebnisse.extend(await self._check_sensor_mapping_einheit(anlage))
         # P-433-3 S1: Vorlauf/Rücklauf/Zusatzheizung ohne `state_class: measurement` — Live ja, Tagesverlauf nein.

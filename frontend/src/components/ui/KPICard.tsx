@@ -25,6 +25,8 @@
 
 import Card from './Card'
 import FormelTooltip, { SimpleTooltip } from './FormelTooltip'
+import BefundVerweis from './BefundVerweis'
+import type { BefundVerweis as BefundVerweisDaten } from '../../api/energie_profil'
 import { LEER_TOKEN } from '../../lib/einheiten'
 import { COLOR_CLASSES, type KomponentenColor } from '../../lib/komponentenStyle'
 
@@ -32,7 +34,7 @@ import { COLOR_CLASSES, type KomponentenColor } from '../../lib/komponentenStyle
  *  außerhalb der Kachel (Hub-Überblick «Auf einen Blick», P-433-2c) denselben Grad trägt statt eines neuen. */
 export const KPI_WERT_SCHRIFT = 'text-xl sm:text-2xl'
 
-export interface KPICardProps {
+interface KPICardBasis {
   title: string
   value: string | number
   unit?: string
@@ -44,7 +46,6 @@ export interface KPICardProps {
   color?: KomponentenColor
   size?: 'sm' | 'md' | 'lg'
   trend?: 'up' | 'down'
-  onClick?: () => void
   // A6-Tooltip-Slot (Berechnungsdetails)
   formel?: string
   berechnung?: string
@@ -60,6 +61,19 @@ export interface KPICardProps {
   /** Die Unterzeile darf umbrechen statt zu kürzen (eine Unterzeile mit mehreren Angaben). Nur md/lg. */
   subtitleUmbruch?: boolean
 }
+
+/** Die Kachel als Knopf (`onClick`) **oder** mit Symbol «siehe Daten-Checker» (`verweis`), nie beides: das Symbol ist
+ *  selbst ein Sprung in den Daten-Checker und läge sonst im Knopf (ein Sprung im Knopf). Der Typ schließt es aus. */
+type KPICardSprung =
+  | { onClick?: () => void; verweis?: never }
+  | {
+      onClick?: never
+      /** Symbol «siehe Daten-Checker» neben dem Wert (`BefundVerweis`), wenn ein Befund den fehlenden Wert erklärt —
+       *  aus der Antwort, der Client bildet ihn nicht. Neben dem Wert in derselben Zeile; die Kachel wird nicht höher. */
+      verweis?: BefundVerweisDaten | null
+    }
+
+export type KPICardProps = KPICardBasis & KPICardSprung
 
 export function KPICard({
   title,
@@ -79,6 +93,7 @@ export function KPICard({
   hinweis,
   titelZusatz,
   subtitleUmbruch = false,
+  verweis,
 }: KPICardProps) {
   const formattedValue = typeof value === 'number' ? value.toLocaleString('de-DE') : value
 
@@ -115,7 +130,7 @@ export function KPICard({
           {Icon && <Icon className={`h-3.5 w-3.5 ${iconColor} flex-shrink-0`} />}
           <span className="truncate">{title}</span>
         </div>
-        <div>
+        <div className={verweis ? 'flex items-center' : undefined}>
           {formel ? (
             <FormelTooltip formel={formel} berechnung={zeigeBerechnung} ergebnis={zeigeErgebnis} sicht={sicht}>
               {valueContent}
@@ -127,6 +142,7 @@ export function KPICard({
           ) : (
             valueContent
           )}
+          {verweis && <BefundVerweis verweis={verweis} />}
         </div>
         {/* D11-1: Zeile immer rendern (Platzhalter wenn leer) → einheitliche Kartenhöhe,
             auch ohne 3. Zeile (detLAN R11: „ggf. einfach ein Leerzeichen einsetzen"). */}
@@ -161,7 +177,7 @@ export function KPICard({
         ) : (
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 truncate">{title}</p>
         )}
-        <div className="mt-1">
+        <div className={`mt-1${verweis ? ' flex items-center' : ''}`}>
           {formel ? (
             <FormelTooltip formel={formel} berechnung={zeigeBerechnung} ergebnis={zeigeErgebnis} sicht={sicht}>
               {valueContent}
@@ -173,6 +189,7 @@ export function KPICard({
           ) : (
             valueContent
           )}
+          {verweis && <BefundVerweis verweis={verweis} />}
         </div>
         {/* D11-1: Zeile immer rendern (Platzhalter wenn leer) → einheitliche Kartenhöhe. */}
         <p className={`text-xs text-gray-400 dark:text-gray-500 mt-1 ${subtitleUmbruch ? 'break-words' : 'truncate'}`}>{subtitle || ' '}</p>

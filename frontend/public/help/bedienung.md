@@ -69,6 +69,8 @@ Deine Klapp-Zustände, die Reihenfolge und die geparkten Elemente werden **pro S
 
   Die Farbe eines Symbols folgt der Schwere (grün = ok, blau = Info, amber = Warnung, rot = Fehler, grau = kein Zustand).
 
+- **Symbol «siehe Daten-Checker» am Wert:** Das Zeichen des Daten-Checkers aus der Status-Fußzeile steht auch direkt neben einem Wert, der fehlt («—»), wenn der Daten-Checker den Grund kennt — etwa in *Cockpit → Tag* an **PV-Erzeugung**, **Einspeisung** oder **Netzbezug**, wenn der zugeordnete Zähler an diesem Tag keine Werte geliefert hat. Fährst du mit der Maus darüber, erscheint eine Zeile mit dem Grund; ein Klick öffnet den passenden Befund im Daten-Checker mit seinem Lösungsweg. Auf dem Handy zeigt das erste Antippen die Zeile, das zweite öffnet den Befund. Die Farbe folgt der Schwere des Befunds. Der Daten-Checker nennt solche Tage für die letzten 90 Tage. In *Cockpit → Monat* steht das Zeichen an einem Wert, der für einen abgeschlossenen Monat fehlt, wenn der Daten-Checker den Monat nennt («Zähler hat für abgeschlossene Monate keinen Monatswert» oder «Einspeisung oder Netzbezug nicht erfasst»); in *Cockpit → Jahr* steht es über dem Vergleich (IST, Vorjahr, Ø) neben dem Hinweis «Summe unvollständig» — mit der Anzahl der Befunde, je Befund einer Zeile mit Größe und Monaten, und ein Klick öffnet den ersten. Steht das Zeichen, steht daneben kein Satz zum Grund. Nennt kein Befund den Monat (etwa vor dem ersten Wert des Zählers oder im laufenden Monat), steht am «—» nichts.
+
 - **Ladezeit und „Stand HH:MM“:** Die aufwendigen Zahlen (Monat, Jahr, Finanzen, ROI, Aussichten, Daten-Checker u. a.) rechnet
   eedc im Hintergrund vorab und hält sie bereit — die Sicht erscheint dann ohne Wartezeit. Im Kopf von *Cockpit → Tag*,
   *Monat* und *Jahr* steht klein **„Stand HH:MM“**: die Uhrzeit, zu der eedc die ältesten Zahlen der Ansicht gerechnet hat.
@@ -338,8 +340,31 @@ Die **Tag**-Sicht bringt den feingranularen Stunden-Tag ins Cockpit: ein ausgew�
 > die Liste der letzten 90 Tage, darüber die Datumsauswahl und „↺ Zurücksetzen (neuester Tag)". Die Datumsauswahl
 > (Desktop wie Smartphone) erreicht jeden Tag ab dem ältesten Tag mit Tageswerten.
 
+> **Tag ohne Zeile in der Quelle.** Hat ein zugeordneter Zähler für einen ganzen Tag keine Zeile in Home Assistant bzw.
+> keine Zählerstände über MQTT (etwa weil das Gerät offline war), zeigt eedc für diesen Tag an diesem Zähler „—", nicht
+> 0 — auch in der Tagesleiste, beim Einspeiseerlös (ohne Einspeisung kein Erlös) und bei einem Gerät unter „Sonstiges",
+> das einen Zähler hat. eedc füllt den Tag nicht aus der Leistung oder aus einem anderen Weg. Die Menge des Ausfalls
+> steht wie in Home Assistant an der ersten Stunde, für die der Zähler wieder eine Zeile führt; der Monat bleibt
+> vollständig. Das gilt auch für die eigenen Zählerstände im Tagesdetail, für Sonstiges und Wärmepumpe im Wärme-Verlauf
+> und für die Karte „Heute“ der E-Mobilität: liefert der Ladezähler der Wallbox für heute keinen Wert, steht dort „—“,
+> nicht die Ladung aus der Leistung.
+>
+> **Ausfall, der bis heute andauert.** Liefert ein Zähler seit einem Zeitpunkt gar keine Werte mehr, zeigt eedc die
+> vergangenen Tage genauso wie bei einem Ausfall, nach dem der Zähler zurückkam: am ersten Tag den Teil bis zu seinem
+> letzten Wert, danach „—“ — jeweils nur bei diesem Zähler; die übrigen Zähler des Tages zeigen ihre Werte. Die Tage stehen
+> in der Tagesliste, der Monat und das Jahr zählen sie mit. Ein abgeschlossener Monat behält den Wert aus deinem
+> Monatsabschluss.
+>
+> **Tag mit 0 in der Quelle.** Führt der Zähler eine Zeile und zählt 0 – der Speicher hat nicht geladen, ein PV-Modul
+> oder Balkonkraftwerk hat nichts erzeugt –, zeigt eedc 0, nicht „—“, auch in der Tagestabelle, in der Spalte je
+> Erzeuger und in der Speicher-Tabelle von *Cockpit → Jahr*. An einem PV-Gerät mit Zähler steht dann die 0 des
+> Zählers, nicht eine Menge aus seiner Leistung.
+
 - **Stunden-Verlauf** von Erzeugung, Verbrauch und Speicher — die graue Fläche **Restverbrauch** ist der Verbrauch, den
-  kein einzeln erfasstes Gerät erklärt
+  kein einzeln erfasstes Gerät erklärt; das **Stromnetz** zeigt Netzbezug (über der Nulllinie) und Einspeisung (darunter)
+  getrennt, jede Richtung mit dem Wert ihres Zählers, nicht miteinander verrechnet — der Legenden-Eintrag „Stromnetz“
+  schaltet beide. Die gestrichelte Linie **„Verfügbare Energie“** hat in einer Stunde ohne Wert keinen Punkt und bricht
+  dort ab; ein kleiner Punkt je Stunde hält auch eine einzelne Stunde zwischen zwei Lücken sichtbar
 - **Stundenwerte-Tabelle** mit den Spalten **Gesamtverbrauch** (= PV + Netzbezug + Batterie-Entladung − Einspeisung − Batterie-Ladung, je Stunde nicht unter 0) und **Restverbrauch**
   (= Gesamtverbrauch − Wärmepumpe − Wallbox − sonstige erfasste Verbraucher); die Formel steht im Tooltip des Spaltenkopfs
 - **Tagesbilanz** als Kennzahl-Strip (Summen des Tages) — die Kachel **„Ø-Preis Netz“** zeigt den Netzbezugspreis des
@@ -351,14 +376,18 @@ Die **Tag**-Sicht bringt den feingranularen Stunden-Tag ins Cockpit: ein ausgew�
   „Spez. Ertrag" der Tageswerte in *Auswertungen → Tabelle*
 - Detail-Sektionen je nach vorhandenen Komponenten
 - Der Block **E-Mobilität** zeigt die Ladung des Tages, sobald sie gemessen ist: aus dem Ladezähler der Wallbox, sonst aus
-  ihrem Leistungsverlauf — gezählt werden deine privaten Geräte wie im Monat (die Karten „Heute" im E-Mobilitäts-Hub zeigen
+  ihrem Leistungsverlauf. Ist der Wallbox ein Ladezähler zugeordnet und liefert die Quelle (Home Assistant oder MQTT) für den Tag keinen Wert,
+  bleibt die Ladung leer, statt aus dem Leistungsverlauf gefüllt zu werden — die Menge steht am nächsten Tag mit Wert. Gezählt werden deine privaten Geräte wie im Monat (die Karten „Heute" im E-Mobilitäts-Hub zeigen
   dagegen jedes Gerät einzeln, auch einen Dienstwagen). Mit einem Kilometer-Sensor am E-Auto steht dort auch die Strecke des
   Tages; den Verbrauch je 100 km gibt es nur im Monat
-- Im Block **Wärme/Klima** heißt die Arbeitszahl-Kachel am Tag **„AZ heute"**; mit zugeordnetem Vorlauf/Rücklauf
+- Im Block **Wärme/Klima** heißt die Kachel der Arbeitszahl am Tag **„Arbeitszahl"** — an jedem gewählten Tag, auch einem
+  vergangenen (wie im Monat; nur in *Cockpit → Jahr* heißt sie „JAZ", [§3.4 Kennzahlen](#kennzahlen)); mit zugeordnetem Vorlauf/Rücklauf
   steht dort das Element **„Temperaturen"** (Vorlauf, Rücklauf, Spreizung und Warmwasser je Stunde, darüber Ø Vorlauf
   und Ø Spreizung der Betriebsstunden, Gerätewahl ab zwei Wärmepumpen) — einzeln parkbar wie jedes Element
   ([§1.3](#13-das-block-modell-klappen-fokussieren-umsortieren-parken)); geparkt bleibt es auch, wenn du den Tag wechselst.
-  Die Tabelle **„Zahlen je Gerät"** erscheint erst ab zwei Wärmepumpen
+  Die Tabelle **„Zahlen je Gerät"** erscheint erst ab zwei Wärmepumpen; tragen mindestens zwei davon Kompressor-Starts
+  oder Betriebsstunden, stehen diese dort je Gerät, und die Kacheln zeigen die Summe ohne „Max/Tag"; eine Wärmepumpe, die nur
+  Starts oder Betriebsstunden liefert, hat ihre Zeile mit „—“ bei Strom und Wärme; eine gemessene 0 kWh hält die Zeile
   ([Wärme & Klima](HANDBUCH_WAERME_KLIMA.md#wo-die-fläche-in-der-app-erscheint))
 
 > **Eigenverbrauch des Tages = derselbe wie in Monat, Jahr und Live.** Die Kachel rechnet
@@ -427,7 +456,9 @@ Die **Tag**-Sicht bringt den feingranularen Stunden-Tag ins Cockpit: ein ausgew�
 > PV, Einspeisung, Netzbezug, Speicher, Wärmepumpe und Wallbox aus ihm: jede Stunde ist genau der Zuwachs, den Home
 > Assistant für sie nennt (wie im HA-Energie-Dashboard), und die Stunden ergeben zusammen den Tag. Fehlt in Home Assistant
 > eine Stunde, steht ihre Energie in der Stunde danach — die ist in Verlauf und Stundenwerte-Tabelle als **„enthält n
-> Stunden"** beschriftet, die leere Stunde davor ist keine 0. **Ladestand, Temperatur, Strahlung, Preise** und die
+> Stunden"** beschriftet, die leere Stunde davor ist keine 0. In der Spalte **„Verfügbare Energie"** der
+> Stundenwerte-Tabelle steht für eine Stunde, in der weder PV noch Speicher noch ein weiterer Erzeuger einen Wert hat, „—";
+> hat einer davon einen Wert, steht die Summe der Werte, die da sind. **Ladestand, Temperatur, Strahlung, Preise** und die
 > **Aufteilung je Gerät** (sie kommt vom Leistungssensor) liest eedc weiter aus den eigenen Stundenwerten. Deckt der
 > Spiegel einen Tag nicht (kein HA-Sensor, vor dem Beginn der Statistik), rechnet der Tag
 > wie bisher aus den gespeicherten Zählerständen. **Bis Version 4.3.1** hat eedc Stundenwerte nach zwei Jahren
@@ -606,10 +637,13 @@ Die **Monat**-Sicht ist das Referenz-Muster der Zeit-Achse: ein ausgewählter Mo
 > und Entladung mit. Mit dem Monatsabschluss gilt der gespeicherte Wert. Die
 > V2H-Rückspeisung eines E-Autos zählt im Monat weiterhin erst mit dem Abschluss.
 
-Aus dem feingranularen Stunden-Bestand des Monats zeigt die Sicht zusätzlich:
+Die Sicht zeigt zusätzlich:
 
 - **Performance Ratio (Ø Monat)** als Kennzahl
-- **Erzeugung & Verbrauch nach Kategorie** — eine kompakte Anteils-Leiste über alle Erzeuger- und Verbraucher-Kategorien
+- **Erzeugung & Verbrauch nach Kategorie** — eine kompakte Anteils-Leiste über alle Erzeuger- und Verbraucher-Kategorien, aus denselben Monatswerten wie die Kennzahlen (mit Monatsabschluss aus dem Abschluss). Ein Balken steht nur, wo die Kennzahl daneben einen Wert hat — in einem vergangenen Monat ohne Abschluss nur, wenn die Tageswerte vom ersten bis zum letzten Tag des Monats reichen; eine Kategorie ohne Wert hat keinen Balken, der Restverbrauch nur, wenn jeder einzeln erfasste Verbraucher einen Wert hat — sonst zeigen er und die Anteile der Verbraucher «—». «Wallbox / E-Auto» zeigt die gespeicherte Ladung der Wallbox; ist keine Wallbox in Betrieb, die Heimladung, die beim E-Auto unter «Heim: gesamt» eingetragen ist.
+
+Aus dem feingranularen Stunden-Bestand des Monats kommen:
+
 - **Typisches Tagesprofil** — der stündliche Mittelwert von PV und Verbrauch über die Tage des Monats
 - **Top-Stunden** — die stärksten Netzbezugs- und Einspeise-Stunden (Datum + Uhrzeit), nützlich zur Tarif-Optimierung
 - **§51-EEG-Negativpreis** — Stunden mit negativem Börsenpreis, die dabei eingespeiste Energie, der Ø-Börsenpreis und der **§51-Verlust** (€): der Erlös, der dir für diese kWh entgeht. Das Anlage-Formular verspricht diesen Ausweis am §51-Schalter; von der neuen Oberfläche bis v4.0.0 zeigte ihn keine Sicht. Denselben Abzug tragen jetzt auch die Einspeise-Zeile des T-Kontos (`§51-Verlust: X kWh ohne Vergütung — Y € entgangen`) und der Kennwert „Einspeiseerlös" in [Auswertungen → Finanzen](#41-finanzen).
@@ -656,7 +690,7 @@ Aus dem feingranularen Stunden-Bestand des Monats zeigt die Sicht zusätzlich:
 > 3. **− Betriebskosten** der Komponenten, die in diesem Monat schon (und noch) in Betrieb waren.
 > 4. = **Monatsergebnis**. Fehlt die Stromrechnung eines Monats, steht dort „—" mit dem Grund im Tooltip — eedc rechnet sie nicht als 0.
 >
-> **Gemessen 0 ist 0.** Hat dein Zähler im Monat gemessen, aber keinen Zuwachs — etwa der Netzbezug in einem autarken Monat oder die Einspeisung bei Nulleinspeisung —, steht dort 0 kWh, und Autarkie, Stromrechnung und Ergebnis werden gerechnet (Autarkie 100 %, Stromrechnung 0,00 €). „—" mit dem Rat, einen Zähler zuzuordnen, erscheint nur, wenn wirklich keine Messung da ist. Das gilt im laufenden Monat und in einem vergangenen Monat ohne Abschluss (in einem abgeschlossenen Monat auch dort, wo der Abschluss bei Balkonkraftwerk, Speicher oder PV-Gesamtzähler 0 gespeichert hat) für Einspeisung, Netzbezug, den PV-Gesamtzähler, Speicher, Balkonkraftwerk, Wallbox und E-Auto; für Wärmepumpe und einzelne Strings noch nicht.
+> **Gemessen 0 ist 0.** Hat dein Zähler im Monat gemessen, aber keinen Zuwachs — etwa der Netzbezug in einem autarken Monat oder die Einspeisung bei Nulleinspeisung —, steht dort 0 kWh, und Autarkie, Stromrechnung und Ergebnis werden gerechnet (Autarkie 100 %, Stromrechnung 0,00 €). „—" mit dem Rat, einen Zähler zuzuordnen, erscheint nur, wenn wirklich keine Messung da ist. Das gilt im laufenden Monat und in einem vergangenen Monat ohne Abschluss (in einem abgeschlossenen Monat auch dort, wo der Abschluss bei Balkonkraftwerk, Speicher oder PV-Gesamtzähler 0 gespeichert hat) für Einspeisung, Netzbezug, den PV-Gesamtzähler und — aus Home Assistant und MQTT — jeden Zähler jedes Geräts, auch die Wärmepumpe und einzelne Strings. Steht der Zähler eines Strings, während dein PV-Gesamtzähler läuft, zeigt eedc als PV-Erzeugung die Summe der Strings; der Gesamtzähler füllt nur Strings ohne eigenen Wert (bis 4.4.2 bekam der stehende String den Rest des Gesamtzählers). Den Unterschied nennt der Daten-Checker.
 >
 > Der **Finanz-Block-Saldo** darunter (Komponenten-Tabelle) verteilt dieselben Posten auf die Komponenten. ⚑ **Hast du einen Erzeuger unter *Sonstiges*** (BHKW, Windrad, Wasserkraft), **zählt sein Strom im Netto-Ertrag mit** — er speist hinter denselben Hauszähler. Bewertet wird dabei das **Gerät** nicht (siehe [§3.8](#38-sonstiges)). Die volle Herleitung steht in [Berechnungen §3.2](BERECHNUNGEN.md#32-finanzen-cockpit).
 
@@ -727,6 +761,12 @@ Die **Jahr/Gesamt**-Sicht fasst die Anlage über ein ganzes Jahr zusammen — vo
 > Erzeugung. Kann ein Monat gar nicht berechnet
 > werden, nennt die Zeile ihn ebenfalls; das Jahresergebnis bleibt dann — wie bei einer fehlenden Stromrechnung — leer
 > („—“) und nennt den Monat als fehlenden Posten.
+> **Monat ohne Wert.** Führt für einen vergangenen Monat keine Quelle eine Menge (kein Monatsabschluss, und Home
+> Assistant bzw. MQTT haben für den Monat keine Zeile), fällt er nicht still aus dem Jahr: über dem Vergleich steht
+> «Summe unvollständig» mit dem Zeichen des Daten-Checkers, der den Monat unter «Zähler hat für abgeschlossene Monate keinen Monatswert» nennt (Größe,
+> Zähler, Monate, Lösungsweg an der Quelle). Nur wenn an keiner Größe des Monats das Zeichen steht, steht dort weiter der Satz
+> („Feb 2026 ohne Wert — für diesen Monat liegt keine Menge vor; die Summen des Jahres sind unvollständig.“).
+> eedc setzt für ihn keine 0 ein.
 > **Ohne Home Assistant** (oder wenn Home Assistant gerade nicht antwortet) zeigt *Cockpit → Monat* einen solchen Monat
 > auch vor dem Abschluss, wenn die Kanäle ihn decken — die Zähler der Bilanz (Netz, PV, Speicher …) führen den ganzen
 > Kalendermonat lückenlos in den gespeicherten Stundenwerten aus Home Assistant oder in der eigenen Summe aus MQTT-Zählerständen; dann nennt er dieselben Zahlen
@@ -767,12 +807,12 @@ Der Finanzen-Block als Komponenten-Finanz-Tabelle erscheint auch in Jahr/Gesamt.
 
 - **Auslastung** = Entladung ÷ (Kapazität × Tage des Zeitraums). Sie beantwortet „wie viel von dem, was der Speicher hergäbe, nutze ich tatsächlich" — und ist anders als die Vollzyklen zwischen einem kurzen Februar und einem langen Juli direkt vergleichbar. Im **laufenden** Monat zählen nur die bereits abgelaufenen Tage; sonst stünde am 3. eine Zahl, die mehr über das Datum aussagt als über den Speicher. Werte über 100 % sind möglich und richtig — dann wurde mehr als eine Kapazität pro Tag durchgesetzt.
 - **Netto-Nutzen** ist derselbe Betrag, der im Finanzen-Block desselben Monats in der Speicher-Zeile steht: die entladene Energie ersetzt Netzbezug, abzüglich der Einspeisevergütung, die sie sonst erbracht hätte. Aus dem **Netz** geladene Energie zählt getrennt, sie hätte nie eingespeist werden können (Details: [Berechnungsreferenz 3.3](BERECHNUNGEN.md#33-speicher-einsparung)).
-- **Leere Felder sind Absicht.** Ohne gepflegte **Kapazität** stehen Vollzyklen und Auslastung auf „—" statt auf 0 — ein Speicher ohne Kapazitätsangabe ist ein *unbekannter*, kein ungenutzter; der Daten-Checker weist darauf hin. Ohne gepflegte **Netzladung** bleibt der Solar-Anteil leer, statt 100 % zu behaupten.
+- **Leere Felder sind Absicht.** Ohne gepflegte **Kapazität** stehen Vollzyklen und Auslastung auf „—" statt auf 0 — ein Speicher ohne Kapazitätsangabe ist ein *unbekannter*, kein ungenutzter; der Daten-Checker weist darauf hin. Ohne gepflegte **Netzladung** bleibt der Solar-Anteil leer, statt 100 % zu behaupten. Hat der Speicher in einem Monat **0 kWh entladen** (der Zähler führt die 0, oder sie steht im Monatsabschluss), zeigen Vollzyklen und Auslastung 0 bzw. 0 %; „—" steht nur, wenn die Entladung keinen Wert hat. Dasselbe gilt für die Gesamtzeile und die Saison-Fenster: sie zählen die Monate mit Wert. Fehlt einem Monat der Wert, steht unter der Summe **„unvollständig"**, und die Auslastung der Gesamtzeile bzw. des Saison-Fensters zeigt „—", wenn ihr die Entladung oder die Tage eines Monats fehlen. Das gilt auch für einen Monat, in dem der Speicher in Betrieb war, aber weder Ladung noch Entladung einen Wert hat — er erscheint nicht als Zeile, und Ladung, Entladung, Vollzyklen und Netto-Nutzen der Gesamtzeile tragen „unvollständig". Den Solar-Anteil der Gesamtzeile rechnet eedc aus den Monaten, in denen Ladung **und** Netzladung einen Wert haben; hat kein Monat beide, steht „—".
 - Die beiden Saison-Fenster sind **Fokus-Zeiträume, keine Aufteilung des Jahres**: Frühjahr und Herbst zählen in keinem von beiden. Das steht auch unter der Tabelle.
 
 > Die **Tiefe** zum Speicher — „hätte mehr Kapazität etwas gebracht?" und der Sizing-Rechner — gehört nicht hierher, sondern in den [Komponenten-Hub](#3-komponenten--die-was-achse): dort steht, was über die **Lebensdauer** des Geräts geht, hier, was sich auf einen **Zeitraum** bezieht.
 
-**CO₂-Bilanz** — ein eigener Block mit dem Verlauf der vermiedenen Emissionen. Das gestapelte Monats-Diagramm trennt die drei Quellen, aus denen die Ersparnis entsteht: **PV/Eigenverbrauch** (vermiedener Netzstrom), **Wärmepumpe** (vermiedene fossile Wärme) und **E-Mobilität** (vermiedener Kraftstoff); die Autarkie desselben Monats läuft als Linie mit. Über dem Diagramm stehen zwei Kennwerte, die sich bewusst auf **verschiedene Zeiträume** beziehen:
+**CO₂-Bilanz** — ein eigener Block mit dem Verlauf der vermiedenen Emissionen. Das gestapelte Monats-Diagramm trennt die drei Quellen, aus denen die Ersparnis entsteht: **PV/Eigenverbrauch** (vermiedener Netzstrom), **Wärmepumpe** (vermiedene fossile Wärme) und **E-Mobilität** (vermiedener Kraftstoff); die Autarkie desselben Monats läuft als Linie mit. Hat ein Monat keinen Autarkie-Wert (etwa weil Einspeisung oder Netzbezug nicht erfasst sind), hat er keinen Punkt, und die Linie bricht dort ab — ebenso die Linie „Autarkie %" im Block „Verlauf"; eine 0 % bleibt ein Punkt. Über dem Diagramm stehen zwei Kennwerte, die sich bewusst auf **verschiedene Zeiträume** beziehen:
 
 - **CO₂ eingespart** — die Summe des **gewählten Jahres**; sie ändert sich, wenn du das Jahr wechselst.
 - **CO₂ kumuliert** — die **gesamte Historie** seit Inbetriebnahme; sie bleibt beim Jahreswechsel stehen. Der Kennwert sagt das auch dazu.
@@ -936,7 +976,7 @@ Typische Abweichungen: ±5 % normal (Wetter), ±10–15 % prüfen (Verschattung?
 
 ### 3.3 Speicher
 
-- **Vollzyklen** = entladene Energie ÷ Kapazität — dieselbe Zahl in Tag, Monat, Jahr, PDF und HA-Sensor. Gezählt wird die *entnommene* Energie (darauf zielen Hersteller-Garantien), geteilt durch die **Brutto**-Kapazität. Wer eine „nutzbare Kapazität" gepflegt hat, findet sie beim Wirkungsgrad wieder, nicht hier ([Berechnungen §3.3](BERECHNUNGEN.md#33-speicher-einsparung)).
+- **Vollzyklen** = entladene Energie ÷ Kapazität — dieselbe Zahl in Tag, Monat, Jahr, PDF und HA-Sensor. Eine Entladung von 0 kWh mit Wert ergibt 0 Vollzyklen, eine Entladung ohne Wert „—". Gezählt wird die *entnommene* Energie (darauf zielen Hersteller-Garantien), geteilt durch die **Brutto**-Kapazität. Wer eine „nutzbare Kapazität" gepflegt hat, findet sie beim Wirkungsgrad wieder, nicht hier ([Berechnungen §3.3](BERECHNUNGEN.md#33-speicher-einsparung)).
 - **SoC-Hübe** (Energieprofil-Tagestabelle, optionale Spalte) — die zweite, andere Zahl: sie summiert die tatsächlichen Ladestands-Bewegungen (ein voller Hub 0→100→0 = 1). Wer den Speicher zwischen 10 und 90 % fährt, sieht hier 0,8 pro Hub. Sie braucht einen SoC-Sensor und ist ausschließlich aus dem **stationären** Speicher-SoC gebildet; E-Auto-SoC ist zuverlässig ausgeschlossen.
 - **Effizienz** = Entladung / Ladung × 100 % (durchgängig cyan)
 - **Wirkungsgrad-Hinweis** — liegt der gemessene Wirkungsgrad mehr als 5 Prozentpunkte unter dem gepflegten Wert, sagt der Speicher-Block das. **Das ist nicht automatisch Alterung.** Bei einem **AC-gekoppelten** Speicher enthält die Messung die Wandlung des Batterie-Wechselrichters, sofern Ladung und Entladung hausseitig gezählt werden — dann beschreibt der Wert die Messstelle und nicht den Speicher (siehe [Typ-spezifische Parameter](HANDBUCH_EINSTELLUNGEN.md#34-typ-spezifische-parameter)). Sonst kommen als Ursache Speicher-Alterung oder die erfassten Mengen in Frage. ⚠ **In *Auswertungen → ROI* steht dieser Hinweis bewusst nicht**: dort rechnet eedc mit der Messung, sobald es eine gibt — der gepflegte Wert geht in diese Sicht gar nicht ein. Er zählt für die Tages-Vorschau „Speicher voll um", für *Größerer Speicher?* und für die HA-Sensoren.
@@ -945,7 +985,7 @@ Typische Abweichungen: ±5 % normal (Wetter), ±10–15 % prüfen (Verschattung?
 - **„Hätte mehr Kapazität geholfen?"** (Block *Wirtschaftlichkeit*) — die Sizing-Frage, beantwortet aus deinen Stundenwerten. Siehe unten.
 - **„Größerer Speicher?"** (eigener Block) — die Anschlussfrage *wie viel* und *zu welchem Preis*, mit Schieberegler. Siehe unten.
 
-**Verlauf und Vergleich zeigen dieselbe Rechnung wie die Kennzahlen oben:** Die Vollzyklen je Monat sind entladene Energie ÷ Kapazität und ergeben zusammen die Kachel *Vollzyklen*; Ladung, Entladung und Netzladung je Monat ergeben die Summen, mit denen die Kacheln und die Arbitrage-Analyse rechnen.
+**Verlauf und Vergleich zeigen dieselbe Rechnung wie die Kennzahlen oben:** Die Vollzyklen je Monat sind entladene Energie ÷ Kapazität und ergeben zusammen die Kachel *Vollzyklen*; Ladung, Entladung und Netzladung je Monat ergeben die Summen, mit denen die Kacheln und die Arbitrage-Analyse rechnen. Ein Monat ohne Entladungswert zeigt „—“ statt 0 kWh und zählt in der Entladung, den Vollzyklen und dem Verlust der Kacheln und der Jahresbilanz nicht mit; hat kein Monat einen Wert, steht dort „—“. Fehlt einem Monat Ladung oder Entladung, rechnen Wirkungsgrad, Verlust, Ersparnis, PV-Anteil und Arbitrage-Gewinn über die Monate, die beide Werte tragen – so wie *Cockpit → Jahr*, *Auswertungen → ROI* und der Home-Assistant-Sensor; die Zyklen je Monat teilen durch die Monate mit Entladungswert. „—“ steht nur, wenn kein Monat beide Werte trägt. Ladung, Entladung und Durchsatz sind dann die Summe der Monate mit Wert; nennt der Daten-Checker den Monat („Entladung an einem Speicher nicht erfasst“, „Monatswert eines Geräts fehlt“), steht an diesen Werten das Zeichen „siehe Daten-Checker“. In der Jahresbilanz steht das Zeichen am Jahr. Dasselbe gilt für einen Monat, für den der Speicher gar keinen Monatswert hat, obwohl die Anlage den Monat ab der Anschaffung führt: er zählt als Monat ohne Ladung und ohne Entladung, der Verlauf zeigt für ihn keinen Balken mit 0, und das Zeichen nennt „Speicher-Ladung fehlt“ für diesen Monat – dieselben Monate, die der Daten-Checker unter „Monatswert eines Geräts fehlt“ nennt. Fehlt einem Monat die Entladung, obwohl er keine Ladung über 0 trägt, nennt ihn kein Befund; dann zählt der Monat nicht mit, und es steht kein Zeichen.
 
 #### Hätte mehr Kapazität geholfen?
 
@@ -1006,7 +1046,7 @@ Ganz oben steht der Block **„Überblick"**: links ein Bild einer Wärme/Klima-
 - **Kacheln aller Geräte, Karte des gewählten:** Hast du mehrere Wärmepumpen, stehen alle im Bild — zwei Geräte derselben Art am selben Bildobjekt als Gruppe „Wärmepumpen (2)" mit der Summe der Leistung; die Karte rechts gehört zum Gerät, das du im Geräte-Selektor gewählt hast.
 - **„Auf einen Blick"** besteht aus bis zu vier Karten für das gewählte Gerät:
   - **Gerätekarte:** Name und Modus, die **Leistung jetzt** groß und daneben der Ring **„Eigenverbrauch (Anlage)"** — die Eigenverbrauchsquote der ganzen Anlage inklusive Speicher-Entladung, dieselbe Zahl wie in *Cockpit → Live*, **kein Wert der Wärmepumpe**. Darunter Warmwasser, Zusatzheizung, Vorlauf, Rücklauf, Spreizung (Vorlauf − Rücklauf, nur mit beiden) und Außentemperatur. Fehlen Vorlauf und Rücklauf, sagt eine graue Zeile „Vorlauf und Rücklauf erscheinen hier, sobald zugeordnet". Meldet die Zusatzheizung mehr als 0 W, steht neben dem Modus der gedämpfte Hinweis „Zusatzheizung aktiv".
-  - **„AZ heute":** die Arbeitszahl des Tages groß, darunter, womit sie gerechnet ist („23,0 kWh Wärme ÷ 3,3 kWh Strom") und je Funktion die Arbeitszahl („Heizen 7,20 · Warmwasser 5,90", nur mit Zahl); dazu Strom und Wärme heute. Gibt es heute keine Arbeitszahl, heißt die Karte „Heute" und nennt nur Strom und Wärme; der Grund steht im Tooltip der Überschrift.
+  - **„Arbeitszahl heute":** die Arbeitszahl des laufenden Tages groß, darunter, womit sie gerechnet ist („23,0 kWh Wärme ÷ 3,3 kWh Strom") und je Funktion die Arbeitszahl („Heizen 7,20 · Warmwasser 5,90", nur mit Zahl); dazu Strom und Wärme heute. Gibt es heute keine Arbeitszahl, heißt die Karte „Heute" und nennt nur Strom und Wärme; der Grund steht im Tooltip der Überschrift.
   - **„Betrieb heute":** wie viele Stunden das Gerät heute geheizt, Warmwasser bereitet, gekühlt, gelüftet oder entfeuchtet hat — aus der Mitschrift des Betriebsmodus-Sensors. Nur Betriebsarten mit Stunden; ein passiv kühlendes Gerät nennt „Kühlen passiv"; stand das Gerät den ganzen Tag, steht dort „Heute kein Betrieb".
   - **„Themen":** je Thema des Geräts eine Zwischenüberschrift und je Eintrag mit Wert eine Zeile; der Tooltip einer Zeile nennt die Entität bzw. das MQTT-Topic und den Stand („lock.carport · Stand 11:27").
   Eine Zeile oder Karte ohne Wert entfällt; Kosten und CO₂ stehen in den Blöcken darunter.
@@ -1022,18 +1062,26 @@ Ganz oben steht der Block **„Überblick"**: links ein Bild einer Wärme/Klima-
 
 Kennzahl-Reihenfolge (durchgängig gleich über Cockpit, diesen Reiter und die Auswertungen):
 
-1. **JAZ** (Jahresarbeitszahl) — Wärme ÷ Strom über den Zeitraum (orange)
+1. **Arbeitszahl** — Wärme ÷ Strom über den gezeigten Zeitraum (orange); in *Cockpit → Jahr* heißt sie **JAZ** (Jahresarbeitszahl)
 2. **Wärme** (kWh) — erzeugte Heizwärme + Warmwasser (rot)
 3. **Strom** (kWh) — verbrauchter Strom der Wärmepumpe (gelb)
 4. **Ersparnis** (€) — gegenüber der Alternative (Gas/Öl) (grün)
 
-Zusätzlich: **JAZ Heizen / JAZ Warmwasser getrennt** (nur wenn du Strom je Funktion getrennt misst — sonst steht dort der Grund statt einer Zahl), Saison-/Monatsvergleich, Detailtabellen mit JAZ pro Monat sowie — optional pro Wärmepumpe — die **Kompressor-Starts** (über einen kumulativen Zähler-Sensor). Mit einem Heizstab-Zähler (*Strom Zusatzheizung*) kommt die Kennzahl **AZ ohne Zusatzheizung** dazu — gerechnet, mit der Herleitung beim Überfahren — und in der Monatstabelle eine gleichnamige Spalte ([Wärme & Klima, Schritt 6a](HANDBUCH_WAERME_KLIMA.md#schritt-6a--strom-zusatzheizung-optional)).
+Zusätzlich: **Arbeitszahl Heizen / Arbeitszahl Warmwasser getrennt** (Block „Betrieb & getrennte Arbeitszahlen"; nur wenn du Strom je Funktion getrennt misst — sonst steht dort der Grund statt einer Zahl), Saison-/Monatsvergleich (je Monat „Arbeitszahl", über ein Saison-Fenster „Saison-Arbeitszahl"), Detailtabellen mit der Arbeitszahl pro Monat sowie — optional pro Wärmepumpe — die **Kompressor-Starts** (über einen kumulativen Zähler-Sensor). Mit einem Heizstab-Zähler (*Strom Zusatzheizung*) kommt die Kennzahl **Arbeitszahl ohne Zusatzheizung** dazu — gerechnet, mit der Herleitung beim Überfahren — und in der Monatstabelle eine gleichnamige Spalte ([Wärme & Klima, Schritt 6a](HANDBUCH_WAERME_KLIMA.md#schritt-6a--strom-zusatzheizung-optional)).
 
 **Verlauf und Monatstabelle zeigen dieselbe Rechnung wie die Kennzahlen oben:** Strom, Heizung, Warmwasser und Wärme je Monat ergeben zusammen die Kacheln. Misst das Gerät kein Warmwasser für sich, heißt die Fläche „Wärme" und trägt die ganze Wärme — auch bei einem gemeinsamen Wärmezähler für Heizung und Warmwasser. Die erwartete Heizsaison in *Cockpit → Aussicht* entsteht aus denselben Monatswerten.
 
-> **JAZ vs. COP:** Für Perioden-Kennzahlen nutzt eedc durchgängig **JAZ** (ggf. periodenanteilig). **COP** bleibt technischen Backend-Berechnungen vorbehalten.
+> **Arbeitszahl, JAZ, COP:** Die **Arbeitszahl** ist Wärme ÷ Strom über den Zeitraum, den die Sicht zeigt — der Name nennt
+> diesen Zeitraum. An einem Tag, einem Monat, einem Saison-Fenster („Saison-Arbeitszahl") und über die ganze Laufzeit
+> (Komponenten → Wärmepumpe, Aussicht) steht **„Arbeitszahl"**, an der Live-Zahl des laufenden Tages im Überblick
+> **„Arbeitszahl heute"**. **JAZ** (Jahresarbeitszahl) steht in den Sichten deiner Wärmepumpe nur an einer Zahl für ein
+> Jahr (*Cockpit → Jahr*, PDF-Jahresbericht) und am Planwert der Stammdaten „Jahresarbeitszahl (JAZ)", der ein Jahreswert
+> ist; die Community-Reiter nennen den Vergleichswert weiter „JAZ", auch für einen kürzeren Vergleichszeitraum. **COP** und
+> **SCOP** sind Werte aus dem Datenblatt — du trägst sie als Eingabefelder ein; eedc misst sie nicht. Der Sensor, den eedc
+> an Home Assistant meldet, heißt weiter **„COP Durchschnitt"** (Arbeitszahl über die ganze Laufzeit). *(Bis v4.4.2 stand
+> an Monats- und Gesamtzahlen „JAZ" und am Tag „AZ heute".)*
 
-> **Anschaffungsdatum-Filter:** Aggregate (JAZ, Wärme, Strom, Ersparnis) ignorieren Monatsdaten **vor** dem Anschaffungsdatum. Wechselst du z. B. von der WP-eigenen Strommessung auf einen Shelly-Zähler, bleiben alte Werte historisch erhalten, verfälschen aber die aktuelle JAZ nicht.
+> **Anschaffungsdatum-Filter:** Aggregate (Arbeitszahl, Wärme, Strom, Ersparnis) ignorieren Monatsdaten **vor** dem Anschaffungsdatum. Wechselst du z. B. von der WP-eigenen Strommessung auf einen Shelly-Zähler, bleiben alte Werte historisch erhalten, verfälschen aber die aktuelle Arbeitszahl nicht.
 
 ### 3.5 E-Auto
 
@@ -1266,6 +1314,14 @@ Zahl, die Wallbox oder evcc diesem Auto zuordnen. Was eedc daraus nicht lösen k
   eedc und evcc lassen sich deshalb nicht vergleichen.
 - **Berechneter PV-Anteil.** Hat die Ladeseite keinen PV-Wert, berechnet eedc den PV-Anteil aus den Stunden der Anlage. An
   einer Anlage lag er im Mittel 2,5 Prozentpunkte über dem Wert von evcc, je Monat 0 bis 5,4.
+- **PV-Anteil: 0 gegen „kein Wert“.** Eine eingetragene 0 an „Ladung PV“ zeigt 0 %. Ein Monat ohne PV-Wert — weder
+  eingetragen noch berechnet — zählt über mehrere Monate nicht mit; hat kein Monat einen Wert, steht „—“ und der
+  Home-Assistant-Sensor „PV-Anteil Ladung“ ist nicht verfügbar.
+- **Eine 0 aus Home Assistant an „Ladung PV“ ist 0.** Liefert Home Assistant für „Ladung PV“ im Monat 0, übernimmt eedc
+  sie wie jeden Wert — im Monatsabschluss als Vorschlag „0 — kein Zuwachs“, im Statistik-Import und mit „Aus HA laden“
+  ([Einstellungen §6.4](HANDBUCH_EINSTELLUNGEN.md#64-statistik-import)). Stand der PV-Zähler der Wallbox, obwohl sie mit
+  Sonnenstrom geladen hat, zeigt eedc deshalb 0 % statt des berechneten Anteils — so, wie Home Assistant den Zähler führt.
+  Das ist ein Fehler an der Quelle: prüfe den Sensor in Home Assistant und trag im Monatsabschluss den richtigen Wert ein.
 - **Kilometer.** evcc kennt den Kilometerstand je Ladevorgang, aber keine gefahrenen Kilometer. Die Kilometer kommen aus einem
   Sensor des Fahrzeugs oder von Hand.
 - **Plug-in-Hybrid.** eedc prüft nicht, ob dein Kilometer-Sensor nur die elektrisch gefahrenen Kilometer zählt, und erkennt
@@ -1369,6 +1425,8 @@ Die Finanz-Sicht ist der Ort für **Erlöse, Einsparungen, Kosten und die Amorti
 > dazu). Sonstige Erträge und Sonderkosten stehen daneben als eigene Posten — als Bestandteil, nicht als Zuschlag.
 - **T-Konto** — Erlöse und Einsparungen den Kosten gegenübergestellt, mit Vorjahresvergleich (Δ). Auf Mobilgeräten als 2-Spalten-Layout (Label | Wert + Vorjahr + Δ).
 - **Amortisations-Fortschritt** — wie viel % der Investition bereits zurückgeflossen sind (kumuliert, nicht der ROI pro Jahr)
+
+> **Monate ohne Wert.** Hat ein Kennwert (Einspeiseerlös, EV-Ersparnis, Netzbezug-Kosten, Netto-Ertrag (PV)) in keinem Monat des Zeitraums einen Wert, zeigt er „—" statt 0 €. Fehlt er nur in einem Teil der Monate, zählt der Kennwert die Monate mit Wert, und vor der Unterzeile steht **„unvollständig"**; die Durchschnitte je Monat teilen dann durch die Monate mit Wert, nicht durch alle, und tragen ebenfalls „unvollständig". Eine 0 ist ein Wert. Der Durchschnitt der Sonderkosten teilt weiter durch alle Monate: ein Monat ohne Eintrag hat keine Sonderkosten. Im Diagramm **„Kumulierter Netto-Ertrag (PV)"** hat ein Monat ohne Netto-Ertrag keinen Punkt (die Linie setzt aus), danach läuft die Summe der Monate mit Wert weiter; im CSV-Export bleibt seine Zelle leer.
 
 **Mehrkosten-Ansatz für Investitionen:**
 
@@ -1519,9 +1577,11 @@ Die Vergleichs- und Bewertungsfläche für die PV-Prognosequellen — fünf Quel
 
 Unter den Blöcken der Langfrist-Sicht (Jahres-SOLL/IST gegen PVGIS, SOLL/IST pro PV-String, Mehrjahres-Performance, Sonnenangebot) folgen:
 
-- **Prognosegüte:** wie weit die Prognosen neben dem gemessenen Ertrag lagen — **Tagesfehler** (kWh), **Schieflage** (kWh, plus = zu hoch), **Fehler ÷ Ertrag** (%) und **Treffer** (Anteil der Tage, an denen die Prognose höchstens 25 % des gemessenen Ertrags, mindestens 1 kWh, danebenlag). Zeilen: eedc, Wetterdienst ohne Korrektur (Open-Meteo), „wie gestern" und Monatsmittel (PVGIS). Oben wählst du **Zeitraum** (14, 30, 90 Tage) und **Stand** (Vortag, Morgen, Mittag, Abend); beide gelten auch für Quellen-Vergleich, Fehlerkalender und „Nach Wetterlage und Monat". Gezählt wird über die gemeinsamen Tage dieser Tabelle; unter 20 Tagen steht „noch nicht belastbar". Darunter **Tage des Zeitraums**, **Nutzen der Korrektur** (je Monat; ist die Korrektur ausgesetzt, steht es dort), **Lernfaktor O1+O2** und **Wetter-Stratifizierung**.
+> **„Monatliche Details" mit Monaten ohne Wert.** Ein Monat ohne gemessenen Ertrag zeigt bei IST, Abweichung und % „—"; eine gemessene 0 bleibt 0. Fehlt einem Monat des Jahres der Wert, zählt die IST-Summe der Gesamtzeile die Monate mit Wert und trägt **„unvollständig"**, und Abweichung und % des Jahres zeigen „—" — ein Teil des Jahres gegen die Prognose für das ganze Jahr wäre keine Abweichung.
+
+- **Prognosegüte:** wie weit die Prognosen neben dem gemessenen Ertrag lagen — **Tagesfehler** (kWh), **Schieflage** (kWh, plus = zu hoch), **Fehler ÷ Ertrag** (%) und **Treffer** (Anteil der Tage, an denen die Prognose höchstens 25 % des gemessenen Ertrags, mindestens 1 kWh, danebenlag). Zeilen: eedc, Wetterdienst ohne Korrektur (Open-Meteo), „wie gestern" und Monatsmittel (PVGIS). Oben wählst du **Zeitraum** (14, 30, 90 Tage) und **Stand** (Vortag, Morgen, Mittag, Abend); beide gelten auch für Quellen-Vergleich, Fehlerkalender und „Nach Wetterlage und Monat". Gezählt wird über die gemeinsamen Tage dieser Tabelle; der Satz über der Tabelle nennt ihre Zahl, den ersten und letzten davon und den Stand, für den gezählt wurde; unter 20 Tagen steht „noch nicht belastbar". Am Stand „Abend" zählt für NoxCast die „Prognose heute", die NoxCast um 6 Uhr festschreibt. Darunter **Tage des Zeitraums**, **Nutzen der Korrektur** (je Monat; ist die Korrektur ausgesetzt, steht es dort), **Lernfaktor O1+O2** und **Wetter-Stratifizierung**.
 - **Sonnenbahn und Korrekturprofil:** wo die Sonne über der Anlage steht, das Horizontprofil, die Felder des Korrekturprofils und der Faktor, mit dem eedc jede Stunde von heute rechnet — ein eigener Block nach der Prognosegüte, mit eigenem Schalter „Diagramm | Tabelle" und eigenem Vollbild; erklärt im [Handbuch Prognosen §5.3](HANDBUCH_PROGNOSEN.md#sonnenbahn-und-korrekturprofil--das-diagramm). Hattest du die Karte geparkt, bleibt der Block verborgen, bis du sie vom Parkplatz holst.
-- **Quellen-Vergleich:** dieselben Kennzahlen für jede gezählte Quelle, in fester Reihenfolge, nicht nach Rang — über die eigenen gemeinsamen Tage dieser Tabelle. Nur, wenn Solcast, SFML oder NoxCast Werte haben oder gewählt sind.
+- **Quellen-Vergleich:** dieselben Kennzahlen für jede gezählte Quelle, in fester Reihenfolge, nicht nach Rang — über die eigenen gemeinsamen Tage dieser Tabelle. Nur, wenn Solcast, SFML oder NoxCast Werte haben oder gewählt sind. Zeitraum und Stand wählst du hier im Vollbild, oben im Kopf.
 - **Fehlerkalender:** je Tag eine Kachel — zu hoch, zu niedrig oder Treffer.
 - **Nach Wetterlage und Monat:** die Kennzahlen je Wetterlage (klar, diffus, wechselhaft, ohne Wetterdaten) und je Monat.
 - **Stände eines Tages:** was jede Quelle zu jeder Stunde für den ganzen Tag erwartet hat, und was gemessen wurde — im Diagramm eine Linie je Quelle, der gemessene Ertrag waagerecht mit dem Treffer-Bereich als Band.
@@ -1541,6 +1601,8 @@ Bei mehreren Anlagen zählen SFML, NoxCast und Solcast über Home Assistant nur 
 - **Berechnungsgrundlage:** Methodik und Ø-Werte, standardmäßig eingeklappt
 
 **Was genau als „gespart" zählt.** Gespart ist, was du **selbst verbraucht** hast: jede eigene Kilowattstunde, die Netzstrom ersetzt, vermeidet den deutschen Strommix (380 g CO₂/kWh). **Eingespeister Strom zählt hier nicht mit** — er verdrängt Netzstrom beim Abnehmer, nicht bei dir. Dazu kommen die beiden anderen Quellen: die **Wärmepumpe** (vermiedene fossile Wärme abzüglich ihres Stroms) und die **E-Mobilität** (vermiedener Kraftstoff abzüglich der Netzladung).
+
+**Welche Wärmepumpen zählen.** Verglichen werden nur die Wärmepumpen, bei denen unter „Energieträger der Vergleichsheizung" ein Energieträger steht: ihre Wärme gegen ihren Strom, ohne den Strom ihres Kühlbetriebs — Kühlen ersetzt keine Heizung. Eine Wärmepumpe oder ein Klimagerät mit „Kein Vergleich" bringt hier weder Wärme noch Strom ein; sein Strom zählt über deinen Eigenverbrauch. Diese Regel gilt seit 4.4.3 in jeder Sicht gleich — auf dieser Seite, in *Cockpit → Jahr*, in den PDF-Berichten, im CO₂-Sensor in Home Assistant, in der Community und auf der Seite der Wärmepumpe.
 
 > **Eine Zahl, überall dieselbe.** Diese Seite, der Block „CO₂-Bilanz" in [Cockpit → Jahr/Gesamt](#24-jahrgesamt) und der CO₂-Sensor in Home Assistant nennen seit Juli 2026 denselben Wert. Vorher rechnete diese Seite auf der **Erzeugung** statt auf dem Eigenverbrauch und ließ Wärmepumpe und E-Mobilität weg — sie lag dadurch zu hoch. Wenn deine CO₂-Zahl hier einmalig kleiner geworden ist, ist das die Korrektur; deine Anlage hat sich nicht verschlechtert.
 
@@ -1577,12 +1639,21 @@ Der interaktive Überblick über alle Monatswerte in einer sortierbaren Tabelle 
 
 > **Monat ohne PV-Wert.** Trägt ein abgeschlossener Monat keine PV-Erzeugung (weder Modul- noch Balkonkraftwerk-Wert noch
 > Tageswerte), stehen **„PV-Erzeugung"** und **„Spez. Ertrag"** als „—", nicht als 0 — wie Einspeisung und Eigenverbrauch
-> daneben. Eine gemessene 0 bleibt 0. Den spezifischen Ertrag liefert eedc fertig: PV-Erzeugung des Monats ÷ kWp der am
+> daneben. Eine gemessene 0 bleibt 0 — auch eine 0 im Monatsabschluss, eingetragen oder importiert: dann zeigen Monat und
+> Jahr 0, auch wenn Home Assistant mehr meldet (PV, Speicher, Balkonkraftwerk, Wärmepumpe, Kilometer und Verbrauch des
+> E-Autos, V2H-Rückspeisung und externe Ladung, sonstige Erzeuger; im laufenden Monat gewinnt der frischere Wert). In dieser Tabelle stehen V2H-Rückspeisung, externe Ladung (kWh und €), Ladevorgänge und Fahrverbrauch des
+> E-Autos als 0, wenn der Abschluss eine 0 trägt, und als „—“ nur, wenn das Feld leer ist. Liegt dein «PV-Gesamtwert der Anlage» über der
+> Summe deiner PV-Quellen, rechnet eedc mit der Summe der Quellen, und der Daten-Checker nennt den Monat
+> ([Anlagenwert über der Summe der Geräte](HANDBUCH_DATEN_CHECKER.md#md_anlagenwert_ueber_geraeten)). Weicht ein gespeicherter
+> Monatsabschluss von dem Monatswert ab, den Home Assistant heute führt, zeigt eedc den gespeicherten Wert und der
+> Daten-Checker nennt das Feld ([Monatsabschluss weicht vom Monatswert in Home Assistant ab](HANDBUCH_DATEN_CHECKER.md#md_weicht_von_ha_ab)). Den spezifischen Ertrag liefert eedc fertig: PV-Erzeugung des Monats ÷ kWp der am
 > Monatsende aktiven PV-Module und Balkonkraftwerke (ohne gepflegte Leistung: die kWp der Anlage), **nicht** aufs Jahr hochgerechnet.
 
 > **Womit sich eine Zeile vergleicht.** Jede Monatszeile steht ihrem **eigenen** Vorjahresmonat gegenüber — Dezember 2025 dem Dezember 2024, auch wenn der Zeitraum „Alle Jahre" umfasst. Gibt es diesen Vorjahresmonat nicht (weil deine Aufzeichnung später beginnt), bleibt die Vergleichsspalte **leer („—")**; es wird kein Ersatzwert eingesetzt und kein Δ von 0,0 % angezeigt. Dasselbe gilt für Tageszeilen.
 >
 > Die **Summenzeile** hält sich an dieselbe Regel: Sie vergleicht nur, wenn **jede** angezeigte Zeile ein Gegenstück hat. Bei „Alle Jahre" ist das nicht der Fall — die ersten Monate deiner Aufzeichnung haben kein Vorjahr —, dort bleibt die Vergleichs-Spalte des Fußes leer, während die Δ-Werte der einzelnen Zeilen vollständig darüber stehen. Andernfalls stünde dort z. B. die Summe aus 37 Monaten neben der aus 25: eine Prozentzahl, die sich wie eine Aussage über deine Anlage liest und keine ist. Die „aktuell"-Zelle bleibt immer die Summe der Spalte darüber. **Warum sie schweigt, steht unter der Tabelle** — mit der Anzahl der Monate bzw. Tage, die kein Gegenstück haben; derselbe Satz erscheint als Hinweis, wenn du auf die leere Zelle zeigst.
+>
+> **Summe über einen Teil der Zeilen: „unvollständig".** Fehlt einer angezeigten Zeile der Wert einer Spalte (sie zeigt „—", etwa weil dein Zähler an diesen Tagen keine Daten geliefert hat), zählt die Summenzeile die Zeilen mit Wert, und unter ihr steht **„unvollständig"** — ebenso unter einem Durchschnitt über einen Teil der Zeilen. Δ und % zeigen dann „—", auch wenn der Vorperiode ein Wert fehlt: eine Differenz zwischen einer Summe aus sechs Tagen und einer aus dreißig wäre keine Aussage über deine Anlage. Eine 0 ist ein Wert und macht die Summe nicht unvollständig. Hat keine Zeile einen Wert, steht in der Summenzeile „—". Im CSV-Export trägt die Summenzeile „(unvollständig: …)" mit den betroffenen Spalten, die Δ-Zelle bleibt leer. Dieselbe Regel gilt für die Summenzeile der **Tabellenansicht** eines Diagramms.
 >
 > *Bis Version 4.0.5 wurden über mehrjährige Zeiträume alle Jahrgänge desselben Monats verwechselt: jede Zeile verglich sich mit dem jüngsten davon, im Extremfall mit sich selbst (identische Zahlen, Δ 0,0 %). Wenn deine Vorjahresspalte vorher gespiegelte Werte zeigte, ist das die Korrektur.*
 
@@ -1647,7 +1718,7 @@ Der interaktive Überblick über alle Monatswerte in einer sortierbaren Tabelle 
 > | Gruppe | Monatsansicht | Tagesansicht |
 > | --- | --- | --- |
 > | **E-Auto** | Gefahren (km), **Fahrverbrauch**, **Verbrauch (kWh/100 km)**, E-Auto-Ladung, **Ladung extern** (kWh und €), **V2H-Entladung**, **Ladevorgänge**, Wallbox-Ladung, Wallbox-PV-Ladung, Wallbox-PV-Anteil | Gefahren (km), **Fahrverbrauch**, **V2H-Entladung**, **Ladevorgänge**, **Wallbox-Ladung** |
-> | **Wärmepumpe** | Strom, Strom Heizen/WW, Wärme (gesamt/Heizen/WW), JAZ, **JAZ Heizen**, **JAZ WW**, **JAZ Kühlen**, **Strom Kühlen/Lüften/Entfeuchten**, **Strom nicht aufgeteilt**, **Kälte**, **Zusatzheizung** | Strom, **Wärme**, **Strom Heizbetrieb**, **Strom Warmwasserbetrieb**, **Strom Kühlen/Lüften/Entfeuchten**, **Strom nicht aufgeteilt**, **Kälte**, **Zusatzheizung**, **Starts**, **Betriebszeit (min)** |
+> | **Wärmepumpe** | Strom, Strom Heizen/WW, Wärme (gesamt/Heizen/WW), Arbeitszahl, **Arbeitszahl Heizen**, **Arbeitszahl WW**, **Arbeitszahl Kühlen**, **Strom Kühlen/Lüften/Entfeuchten**, **Strom nicht aufgeteilt**, **Kälte**, **Zusatzheizung** | Strom, **Wärme**, **Strom Heizbetrieb**, **Strom Warmwasserbetrieb**, **Strom Kühlen/Lüften/Entfeuchten**, **Strom nicht aufgeteilt**, **Kälte**, **Zusatzheizung**, **Starts**, **Betriebszeit (min)** |
 > | **Speicher** | Ladung, Entladung, Effizienz, **Netzladung** | Ladung, Entladung, Effizienz, **Vollzyklen (Entladung)** |
 > | Weitere | **Ø Außentemperatur**, **Dienstliche Ladekosten** (Finanzen), Abgabe an Dritte | **Temperatur min**, **Börsenpreis min**, **Abgabe an Dritte** |
 >
@@ -1660,7 +1731,7 @@ Der interaktive Überblick über alle Monatswerte in einer sortierbaren Tabelle 
 >   *Cockpit → Monat*: ein Monat mit 0 zeigt „—". Der Betriebsart-Strom (Kühlen, Lüften, Entfeuchten, nicht
 >   aufgeteilt) steht nur, wenn deine Wärmepumpe ihn aufteilt (Betriebsart-Zähler oder Betriebsmodus-Signal), die
 >   **Zusatzheizung** nur mit einem Heizstab-Zähler. Die Arbeitszahlen je Funktion sind dieselben wie in
->   *Cockpit → Monat*; wie bei der JAZ gibt es darunter **keine Summenzeile** — ein Quotient wird nicht gemittelt.
+>   *Cockpit → Monat*; wie bei der Arbeitszahl gibt es darunter **keine Summenzeile** — ein Quotient wird nicht gemittelt.
 > - **Am Tag zählen nur private Geräte** — ein Dienstwagen und eine dienstliche Wallbox stehen nicht in der Summe,
 >   genau wie im Monat. Die Tageswerte von E-Auto und Wallbox kommen aus der Mitschrift (Kilometerstand,
 >   Fahrverbrauch, Ladezustand); ohne sie steht „—". ⚠ **Nach einer Lücke im Kilometerstand** trägt der Tag der
@@ -1679,9 +1750,10 @@ Der interaktive Überblick über alle Monatswerte in einer sortierbaren Tabelle 
 >   als „WP Strom Heizen/WW" der Monatsansicht.** Die Monatsspalten sind deine **getrennten Zähler** — Summanden:
 >   Heizen + Warmwasser ergeben den Gesamtstrom. Die Tagesspalten sind eine **Teilmenge** des Gesamtstroms aus
 >   mitgeschriebenen Betriebsart-Stunden. **Addiere sie nie** — sonst zählt derselbe Strom doppelt.
-> - **Starts und Betriebszeit** sind die Tageszähler deines Herstellers, summiert über die Wärmepumpen wie in
->   *Cockpit → Monat*; die Betriebszeit steht in ganzen Minuten. Eine Monatsspalte gibt es dafür nicht — die
->   Summe über den Monat steht in *Cockpit → Monat*.
+> - **Starts und Betriebszeit** sind die Tageszähler deines Herstellers, hier summiert über die Wärmepumpen — wie die
+>   Kacheln in *Cockpit → Monat*; die Betriebszeit steht in ganzen Minuten. Je Gerät stehen sie ab zwei Geräten mit
+>   Zählerwert in *Cockpit → Tag, Monat, Jahr* in der Tabelle *Zahlen je Gerät*. Eine Monatsspalte gibt es dafür nicht —
+>   die Summe über den Monat steht in *Cockpit → Monat*.
 > - **„Vollzyklen (Entladung)"** ist Entladung ÷ Kapazität des Tages — nicht dasselbe wie die **SoC-Hübe** unter
 >   „Tagesdetail" (Hub des Ladestands).
 > - **Nur in der Tagesansicht (*Cockpit → Tag*)** stehen die Arbeitszahlen des Tages (gesamt und je Funktion), die
@@ -1721,6 +1793,8 @@ Der Community-Bereich hat **sechs Reiter**: **Übersicht · PV-Ertrag · Kompone
 **Übersicht** — Radar-Chart (eigene Performance vs. Community auf mehreren Achsen), **Ranking** (Platz X von Y, gesamt und regional) und **Achievements** (Solarprofi, Regionalchampion, Autarkiemeister, Effizienzwunder, Wärmekönig, Grüner Fahrer, Dauerbrenner).
 
 **PV-Ertrag** — dein spezifischer Ertrag (kWh/kWp) vs. Community-Durchschnitt, monatlicher Vergleich und ein Histogramm deiner Einordnung in der Verteilung.
+
+> **Durch welche Leistung geteilt wird.** Je Monat durch die Leistung, die eedc mit dem Monat sendet — dieselbe wie in *Cockpit → Monat*: deine PV-Module und Balkonkraftwerke am Monatsende (die eingetragene Anlagenleistung nur, wenn diese Summe 0 ist). Deine Größenklasse und dein Platz in der Verteilung nach Anlagengröße richten sich weiter nach der eingetragenen Anlagenleistung (*Einstellungen → Stammdaten*). Monate, die eedc vor dieser Version gesendet hat, teilt die Community durch die Anlagenleistung, bis eedc sie neu sendet — einmal nach dem Update geschieht das von selbst, wenn das Teilen eingeschaltet ist ([Einstellungen §2.4](HANDBUCH_EINSTELLUNGEN.md#24-community-share)).
 
 > **Woraus der Jahreswert entsteht.** Aus deinen **zwölf lückenlosen** jüngsten abgeschlossenen Monaten. Hat deine Anlage weniger, rechnet der Community-Server **saisonal** hoch — mit der PVGIS-Ertragserwartung deines Standorts als Maßstab, nicht mit dem Faktor zwölf — und eedc schreibt *„hochgerechnet aus 5 von 12 Monaten"* unter die Zahl. Ein Frühling zählt so als Frühling. Ohne aktive **Solarprognose** (Einstellungen → Solarprognose) fehlt dieser Maßstab, und unter zwölf Monaten gibt es dann keinen Jahreswert und keinen Rang; eedc sagt es dir an dieser Stelle. Die **monatlichen** Vergleiche gelten unabhängig davon. Ein Monat ohne Community-Mittel bekommt keinen Vergleichsbalken — vorher stand dort ein Zwölftel des Jahreswerts, das im Winter jede Anlage rot und im Sommer jede grün färbte.
 

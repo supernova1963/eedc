@@ -8,18 +8,31 @@ Anlagenzähler, Speicher Ladung/Entladung, Erzeuger hinter dem Zähler). Je Zeit
    werden je Menge EINMAL gebildet (eine Anlage mit vier Anschaffungen hat fünf Mengen, nicht 4 400 Tage);
 2. je Kanal Δ und Abdeckung über ``lesen.reihe_stapel`` — EINE Anweisung für alle Zeiträume;
 3. die EINE Quellenwahl (§3b) mit Entweder-oder (W2-R4, Bestätigung B-4): eine Ersatzgruppe ist gedeckt, wenn ein
-   Kanal der Gruppe den Zeitraum voll deckt; jeder übrige Zähler muss selbst voll decken. ``kanal`` ⇒ die Komposition
+   Kanal der Gruppe den Zeitraum deckt; jeder übrige Zähler muss selbst decken («deckt»: voll, Lückentag oder
+   andauernde Lücke, ``_gedeckt`` — beide unten). ``kanal`` ⇒ die Komposition
    ``core/berechnungen/bilanz_zeitraum.komponiere_bilanz_zeitraum`` (W2-R1…R5); ``bestand`` ⇒ der Aufrufer rechnet
    den Zeitraum mit dem heutigen Leser (Lesart 1).
 
 **Kein Deckel, kein Rücksprung-Verwurf** (R-5, HA-Teil): das Δ ist der Spiegel, wie HA ihn führt. Für Nicht-HA-
 Quellen ist der Kanal die eigene Summe — dort wirkt der Deckel schon als Schreibfilter (``schreiber.py``).
 
-**Lückentag wie HA** (Auftrag Punkt 4, Gegenprüfung „Übersehen" T4): an einem BEENDETEN Tag zählt ein Kanal, dessen
-Rand in einer Spanne > Tag liegt (``feiner_als_spanne``), als gedeckt, mit ``teil_delta`` — der erste Tag nach einer
-Randlücke trägt die Lückenmenge; ein Tag ganz in der Lücke trägt 0 — mit Wahl ``kanal``, nicht „ohne Wert" (die
-Formulierung „ohne Punkt" der Gegenprüfung T4 galt dem Tageskanal von Weg 1) —, wie das HA-Energie-Dashboard. Regel (c) der Lese-Schicht
-bleibt für Monate und den laufenden Tag.
+**Lückentag** (Auftrag Punkt 4, Gegenprüfung „Übersehen" T4; seit HP-1, docs/HA-PARITAET.md): an einem BEENDETEN Tag
+zählt ein Kanal, dessen Rand in einer Spanne > Tag liegt (``feiner_als_spanne``), als gedeckt — die Wahl bleibt ``kanal``.
+Der erste Tag nach einer Randlücke trägt die Lückenmenge (``teil_delta``); ein Tag ganz in der Lücke — die Quelle führt im
+Tag keine Zeile (``Zeitraum.traegt_zeile``) — hat an diesem Zähler **keinen Wert** («—»), nicht 0: Home Assistant führt für
+einen Zeitraum ohne gültigen Stand keine Zeile (HA-PARITAET §1). Die Menge steht an der ersten Stunde mit Zeile danach; die
+Summe über Ausfall und Rückkehr bleibt. Regel (c) der Lese-Schicht bleibt für Monate und den laufenden Tag.
+
+**Andauernde Lücke** (seit 19.12.2026; ``quellenwahl.endet_mit_teilwert``): ein abgeschlossener Tag oder Monat, in dem die
+Quelle vor dem Ende ihre letzte Zeile führt (``endet_vor_bis``), zählt ebenso als gedeckt — derselbe Tag zeigt dasselbe wie
+in einer Lücke mit Rückkehr: mit Zeile den Teilwert (letzter Stand im Zeitraum minus letzter Stand davor, wie HA), ohne Zeile
+«—». Die Gruppe bleibt ``kanal``, nichts füllt den Wert aus einem anderen Pfad, ein anderer Zähler der Gruppe behält seinen
+Wert. Der laufende Zeitraum bleibt (Regel (b) der Lese-Schicht).
+
+**Lücke am Rand** (HP-3 in docs/HA-PARITAET.md, 19.12.2026; ``randluecke``): welche Kategorien eines abgeschlossenen
+Kanal-Zeitraums ihn nicht ganz decken — ``endet_vor_bis`` (Teilwert bei andauerndem Ausfall) oder ``feiner_als_spanne``
+(erster Tag eines Ausfalls, Tag der Rückkehr mit der Menge der Lücke) —, trägt ``KanalZeitraum.randluecke_kategorien``. Die
+Anzeige ändert das nicht; für die Prognose ist ein solcher PV-Tag kein Vergleichstag (``kanal_stunden.pv_ist_je_tag``).
 
 Rückgabeformen: je Tag ``bilanz_adapter.KanalTag`` (Fassung ``weg2``), je Monat ``monats_aus_tagen.TagesMonatsSumme``
 (über dieselbe Faltung ``falte_monat``); dazu die Fassaden ``lade_monats_summen`` (Kanal-Monate + Bestand-Monate,
@@ -64,6 +77,7 @@ from backend.services.kanal.fenster import (
     tagesfenster,
 )
 from backend.services.kanal.lesen import (
+    GRUND_ENDET_VOR_BIS,
     GRUND_FEINER_ALS_SPANNE,
     GRUND_KEIN_KANAL,
     Zeitraum,
@@ -71,7 +85,7 @@ from backend.services.kanal.lesen import (
     reihe_stapel,
     soll_ende,
 )
-from backend.services.kanal.quellenwahl import QUELLE_BESTAND, QUELLE_KANAL, Quellenwahl
+from backend.services.kanal.quellenwahl import QUELLE_BESTAND, QUELLE_KANAL, Quellenwahl, endet_mit_teilwert
 from backend.services.snapshot.keys import PV_AGGREGAT_BASIS_FELD
 from backend.services.snapshot.komponenten_beitraege import resolve_either_or_eintraege
 
@@ -155,6 +169,9 @@ class KanalZeitraum:
 
     wahl: Quellenwahl
     komposition: Optional[BilanzZeitraum]
+    #: Die Kategorien der gewählten Zähler, die den abgeschlossenen Zeitraum nicht ganz decken (``randluecke``: Lücke am
+    #: Rand, HP-3) — ihr Wert gilt wie in HA, für die Prognose ist der Tag kein Vergleichstag. Leer bei ``bestand``.
+    randluecke_kategorien: frozenset[str] = frozenset()
 
 
 def _gedeckt(z: Optional[Zeitraum], lueckentag: bool) -> tuple[bool, Optional[float]]:
@@ -162,9 +179,27 @@ def _gedeckt(z: Optional[Zeitraum], lueckentag: bool) -> tuple[bool, Optional[fl
         return False, None
     if z.voll:
         return True, z.delta
+    if endet_mit_teilwert(z):      # andauernde Lücke wie HA (Modulkopf): Tag und Monat, abgeschlossen
+        return True, z.teil_delta
     if lueckentag and z.grund == GRUND_FEINER_ALS_SPANNE and not z.laufend and z.teil_delta is not None:
         return True, z.teil_delta
     return False, None
+
+
+def randluecke(z: Optional[Zeitraum]) -> bool:
+    """Deckt der Zähler den abgeschlossenen Zeitraum nicht ganz? — eine Lücke am Rand (HP-3, docs/HA-PARITAET.md): die
+    Quelle führt ihre letzte Zeile vor dem Ende (``endet_vor_bis``, Teilwert bei andauerndem Ausfall) oder ein Rand liegt
+    in einer Spanne über die Länge des Zeitraums (``feiner_als_spanne``: erster Tag eines Ausfalls, Tag der Rückkehr mit
+    der Menge der Lücke). Eine Lücke im Inneren mit gedeckten Rändern ist ``voll``. Der laufende Zeitraum trägt die Marke
+    nicht. **Die eine Stelle der Marke** ``KanalZeitraum.randluecke_kategorien``."""
+    return z is not None and not z.laufend and z.grund in (GRUND_ENDET_VOR_BIS, GRUND_FEINER_ALS_SPANNE)
+
+
+def gedeckt_mit_wert(z: Optional[Zeitraum], lueckentag: bool) -> tuple[bool, Optional[float]]:
+    """``(gedeckt, Wert)`` — wie ``_gedeckt``, aber ein gedeckter Zeitraum, in dem die Quelle keine Zeile führt, hat
+    keinen Wert (HP-1, docs/HA-PARITAET.md): ``(True, None)``. Die Wahl bleibt ``kanal``, nichts füllt den Wert."""
+    ok, d = _gedeckt(z, lueckentag)
+    return ok, (d if ok and z.traegt_zeile else None)
 
 
 #: Weg B (F2): alle Felder der Gruppe sind im Zeitraum bewusst leer — die Wahl bleibt beim Bestand (keine Aussage), der
@@ -181,27 +216,30 @@ def waehle_und_komponiere(
     if not eintraege:
         return KanalZeitraum(Quellenwahl(QUELLE_BESTAND, {"": GRUND_BEWUSST_LEER if alle_bewusst_leer else "keine_eingaenge"},
                                          {}), None)
+    # HP-1: «gedeckt» trägt die Wahl (auch die Entweder-oder-Wahl, wie vorher); ``deltas`` nur den Wert einer Zeile.
+    gedeckt: set[str] = set()
     deltas: dict[str, Optional[float]] = {}
     for e in eintraege:
-        ok, d = _gedeckt(ergebnisse.get(e.schluessel), lueckentag)
-        deltas[e.schluessel] = d if ok else None
+        ok, deltas[e.schluessel] = gedeckt_mit_wert(ergebnisse.get(e.schluessel), lueckentag)
+        if ok:
+            gedeckt.add(e.schluessel)
     gruende: dict[str, str] = {}
     gruppen: dict[str, list] = {}
     for e in eintraege:
         if e.gruppe:
             gruppen.setdefault(e.gruppe, []).append(e)
-        elif deltas.get(e.schluessel) is None:
+        elif e.schluessel not in gedeckt:
             z = ergebnisse.get(e.schluessel)
             gruende[e.schluessel] = GRUND_KEIN_KANAL if z is None else (z.grund or "nicht_voll")
     for mitglieder in gruppen.values():
-        if not any(deltas.get(e.schluessel) is not None for e in mitglieder):
+        if not any(e.schluessel in gedeckt for e in mitglieder):
             z = ergebnisse.get(mitglieder[0].schluessel)
             gruende[mitglieder[0].schluessel] = GRUND_KEIN_KANAL if z is None else (z.grund or "nicht_voll")
     vorhanden = {e.schluessel: ergebnisse[e.schluessel] for e in eintraege if e.schluessel in ergebnisse}
     if gruende:
         return KanalZeitraum(Quellenwahl(QUELLE_BESTAND, gruende, vorhanden), None)
     gewaehlt = resolve_either_or_eintraege(
-        eintraege, gruppe_fn=lambda e: e.gruppe, hat_tagesdaten_fn=lambda e: deltas.get(e.schluessel) is not None,
+        eintraege, gruppe_fn=lambda e: e.gruppe, hat_tagesdaten_fn=lambda e: e.schluessel in gedeckt,
     )
     eingaenge = []
     for e in gewaehlt:
@@ -209,8 +247,19 @@ def waehle_und_komponiere(
         if e.kategorie == "pv" and e.sensor_key != _AGGREGAT_KEY:
             pv_id = int(e.sensor_key.split(":", 2)[1])
         eingaenge.append(Eingang(e.kategorie, e.target_key, e.vorzeichen, deltas.get(e.schluessel), pv_id))
+    # HP-1: ohne Zeile ist der Zeitraum gedeckt, aber ohne Wert — eine leere Komposition (alle Achsen «—»), kein Bestand.
     return KanalZeitraum(Quellenwahl(QUELLE_KANAL, {}, vorhanden),
-                         komponiere_bilanz_zeitraum(eingaenge, traeger, dc_grund=dc_grund))
+                         komponiere_bilanz_zeitraum(eingaenge, _traeger_mit_zeile(traeger, eingaenge),
+                                                    dc_grund=dc_grund, leer_ist_zeitraum=True),
+                         frozenset(e.kategorie for e in gewaehlt if randluecke(ergebnisse.get(e.schluessel))))
+
+
+def _traeger_mit_zeile(traeger: Sequence[PvTraeger], eingaenge: Sequence[Eingang]) -> list[PvTraeger]:
+    """HP-1 (H-1): ohne die PV-Geräte mit eigenem Zähler, der im Zeitraum keine Zeile führt — sie sind weder gemessen
+    noch Empfänger eines kWp-Anteils (Regel Nr. 4; wie ``stunden_leser._traeger_der_stunde`` je Stunde)."""
+    mit = {e.pv_inv_id for e in eingaenge if e.pv_inv_id is not None and e.delta is not None}
+    stumm = {e.pv_inv_id for e in eingaenge if e.pv_inv_id is not None and e.delta is None} - mit
+    return [t for t in traeger if t.inv_id not in stumm]
 
 
 async def _ergebnisse(db, anlage_id: int, keys: set[str], grenzen: list[int], jetzt: int) -> dict[str, list]:
@@ -360,12 +409,13 @@ async def _monate_bilanz(
 # ── Rückgabeformen ──────────────────────────────────────────────────────────
 
 
-def als_kanaltag(datum: date, k: BilanzZeitraum) -> KanalTag:
+def als_kanaltag(datum: date, k: BilanzZeitraum, *, randluecke_kategorien: frozenset[str] = frozenset()) -> KanalTag:
     return KanalTag(
         datum=datum, fassung=FASSUNG_WEG2, komponenten_kwh={kk: round(v, 2) for kk, v in k.komponenten.items()},
         pv_marken=dict(k.marken), verworfen={}, bilanz=k.bilanz, stunden=0,
         wandlungsverluste_kwh=k.pv.wandlungsverluste_kwh if k.pv else None,
         verluste_grund=k.pv.verluste_grund if k.pv else None,
+        randluecke_kategorien=randluecke_kategorien,
     )
 
 
@@ -516,7 +566,7 @@ async def kanal_tage(
 
 async def _kanal_tage(db: AsyncSession, anlage_id: int, von: date, bis: date, jetzt: int) -> dict[date, KanalTag]:
     """``kanal_tage`` ohne Speicher."""
-    return {t: als_kanaltag(t, kz.komposition)
+    return {t: als_kanaltag(t, kz.komposition, randluecke_kategorien=kz.randluecke_kategorien)
             for t, kz in (await tage_bilanz(db, anlage_id, von, bis, jetzt=jetzt)).items()
             if kz.wahl.quelle == QUELLE_KANAL and kz.komposition is not None}
 

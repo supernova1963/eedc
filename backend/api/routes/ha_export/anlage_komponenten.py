@@ -15,12 +15,13 @@ from backend.core.investition_kennwerte import (
 )
 from backend.core.berechnungen import (
     berechne_wp_alternativkosten_ersparnis,
+    ersetzt_keine_heizung,
     imd_typ_beitrag,
     speicher_wirkungsgrad,
     vollzyklen as berechne_vollzyklen,
 )
 from backend.api.routes.strompreise import resolve_strompreis_for_komponente
-from backend.services.monats_fakten import tarife_der_monate
+from backend.services.monats_fakten import speicher_entladung_der_fakten, tarife_der_monate
 from backend.core.berechnungen.kapitalrechnung import (
     ErsparnisPosten,
     jahres_ersparnis_euro,
@@ -31,6 +32,7 @@ from backend.models.investition import InvestitionMonatsdaten
 from backend.core.investition_parameter import (
     PARAM_E_AUTO,
     PARAM_E_AUTO_DEFAULTS,
+    PARAM_WAERMEPUMPE,
     ist_privates_eauto,
     km_des_monats,
 )
@@ -318,7 +320,12 @@ def alternativkosten_und_co2(
     # DI-2: WP-CO₂-Aggregate (gemessene Wärme/Strom) über den kanonischen
     # Zeilen-Helper `imd_typ_beitrag` — dieselbe Wärme-/Strom-Auflösung wie das
     # Cockpit (waerme_kwh-Vorrang, sonst Heizung+Warmwasser; WP-Split-Strom).
-    wp_ids = {w.id for w in waermepumpen}
+    # N-885 (N-88/F2b, N-256): nur die Geräte, die eine Heizung ersetzen — deren Wärme, Strom und Kühlstrom, dieselbe
+    # Grundmenge wie `WpFakten.*_mit_ersatz_kwh` in Cockpit, Auswertung und PDF.
+    wp_ids = {
+        w.id for w in waermepumpen
+        if not ersetzt_keine_heizung((w.parameter or {}).get(PARAM_WAERMEPUMPE["ALTER_ENERGIETRAEGER"]))
+    }
     co2_wp_waerme_kwh = 0.0
     co2_wp_strom_kwh = 0.0
     co2_wp_kuehlen_kwh = 0.0
@@ -355,7 +362,7 @@ def ertrag_und_amortisation(
     bisherige_wp_ersparnis,
     emob_posten,
     jahres_ertraege_ges,
-    monatsdaten,
+    bilanz_monate,
     netto_ertrag,
     relevante_kosten,
     sonstige_ausgaben_gesamt,
@@ -403,7 +410,11 @@ def ertrag_und_amortisation(
     # Monaten; WP und E-Autos bringen ihre eigene Laufzeit mit. Vorher lief
     # alles durch `len(monatsdaten)`, und jede nachgerüstete Komponente wurde
     # dadurch verdünnt — bei vollem Kostenanteil im Nenner.
-    anzahl_monate = len(monatsdaten)
+    # Harte Regel Nr. 6 (wie Auswertungen → ROI, R3): gezählt werden nur die Monate, deren Ertrag in der Bilanz
+    # steht — `_bilanz_monate` aus `monatsfakten_und_energie` (Zählerzeile, erfasstes Netz, aktiver Erzeuger). Bis
+    # 22.12.2026 zählte jede Monatszeile, auch ein Monat ohne erfasstes Netz, und verdünnte Ersparnis, ROI und
+    # Amortisation.
+    anzahl_monate = len(bilanz_monate)
     ersparnis_posten = [
         ErsparnisPosten("Anlagenbilanz", bilanz_ohne_sonstige, anzahl_monate),
         *wp_posten,
@@ -435,7 +446,7 @@ def ertrag_und_amortisation(
     return {k: _loc[k] for k in ("amortisation_jahre", "ersparnis_posten", "jahres_ersparnis", "kapitaleinsatz", "roi_prozent",) if k in _loc}
 
 
-def speicher_kpis(*, batterie_entladung, batterie_ladung, investitionen):
+def speicher_kpis(*, batterie_entladung, batterie_ladung, fakten, investitionen):
     """Speicher-Kapazität aus den Investitionen, Wirkungsgrad über den Layer-SoT (N-252) und Zyklen.
 
     Aus `calculate_anlage_sensors` Zeilen 816-863 (Stand vor dem Umzug) byte-identisch herausgeloest — Vorlage 8b.
@@ -485,8 +496,11 @@ def speicher_kpis(*, batterie_entladung, batterie_ladung, investitionen):
         batterie_ladung, batterie_entladung, None, langes_fenster_quelle="fenster_lang"
     )
     speicher_effizienz = _eta_ha.prozent
-    # Layer-SoT statt eigener Division — dieselbe Zahl wie Hub/Monat/PDF.
-    speicher_zyklen = berechne_vollzyklen(batterie_entladung, speicher_kapazitaet)
+    # Layer-SoT statt eigener Division — dieselbe Zahl wie Hub/Monat/PDF. Eine Entladung mit Wert, auch 0, ergibt einen
+    # Sensorwert (0 Zyklen, Harte Regel «Zähler und HA-Parität» Nr. 2 c); ohne einen Monat mit Wert bleibt er leer.
+    speicher_zyklen = berechne_vollzyklen(
+        batterie_entladung if batterie_entladung > 0 or speicher_entladung_der_fakten(fakten) is not None else None,
+        speicher_kapazitaet)
     _loc = locals()  # nur gebundene Namen zurueckgeben — ein bedingt gesetzter Name bleibt sonst UnboundLocal
     return {k: _loc[k] for k in ("speicher_effizienz", "speicher_kapazitaet", "speicher_zyklen",) if k in _loc}
 

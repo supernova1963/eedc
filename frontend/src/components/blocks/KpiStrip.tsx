@@ -9,8 +9,9 @@ import type { LucideIcon } from 'lucide-react'
 import { KPICard } from '../ui'
 import { Parkbar } from '../park'
 import type { KomponentenColor } from '../../lib/komponentenStyle'
+import type { BefundVerweis } from '../../api/energie_profil'
 
-export interface KpiStripItem {
+interface KpiStripBasis {
   title: string
   value: string | number
   unit?: string
@@ -20,7 +21,6 @@ export interface KpiStripItem {
   subtitle?: string
   /** Trend-Pfeil ↑/↓ neben dem Wert. */
   trend?: 'up' | 'down'
-  onClick?: () => void
   // A6-Tooltip-Slot (Berechnungsdetails) — durchgereicht an KPICard.
   formel?: string
   berechnung?: string
@@ -33,6 +33,9 @@ export interface KpiStripItem {
   /** Element-Park-id (IA-V4 SLICE 1). Nur gesetzt → Kachel wird parkbar umhüllt;
    *  ohne ParkProvider (Produktion/v3) bleibt {@link Parkbar} inert. */
   parkId?: string
+  /** Grundlage der Park-ID, wenn sie nicht dem Titel folgen soll (N-882: die Arbeitszahl heißt je Zeitraum anders,
+   *  ihre Park-ID bleibt). Default = `title`. */
+  parkSchluessel?: string
   /** Park-Chip-Beschriftung, falls sie sich vom Kachel-`title` unterscheiden soll
    *  (z. B. Geräte-Präfix „Heizstab · Verbrauch" bei mehreren Sonstiges-Geräten,
    *  damit die Parkplatz-Chips eindeutig bleiben). Default = `title`. */
@@ -44,6 +47,13 @@ export interface KpiStripItem {
   /** Ein eigenes Bild statt des Icons (z. B. das Wetter-Symbol), trägt seine Farbe selbst. */
   symbol?: ReactNode
 }
+
+/** Durchgereicht an KPICard: die Kachel als Knopf (`onClick`) oder mit Symbol «siehe Daten-Checker» neben dem Wert
+ *  (`verweis`, aus der Antwort) — nie beides (kein Sprung im Knopf, Typ wie `KPICardProps`). */
+export type KpiStripItem = KpiStripBasis & (
+  | { onClick?: () => void; verweis?: never }
+  | { onClick?: never; verweis?: BefundVerweis | null }
+)
 
 export function KpiStrip({ kpis }: { kpis: KpiStripItem[] }) {
   // Inhaltsabhängige Spaltenreduzierung (#243): auto-fit + minmax(248px) senkt die
@@ -62,7 +72,6 @@ export function KpiStrip({ kpis }: { kpis: KpiStripItem[] }) {
             trend={k.trend}
             color={k.color}
             icon={k.icon}
-            onClick={k.onClick}
             formel={k.formel}
             berechnung={k.berechnung}
             ergebnis={k.ergebnis}
@@ -71,6 +80,7 @@ export function KpiStrip({ kpis }: { kpis: KpiStripItem[] }) {
             titelZusatz={k.titelZusatz}
             subtitleUmbruch={k.subtitleUmbruch}
             symbol={k.symbol}
+            {...(k.verweis !== undefined ? { verweis: k.verweis } : { onClick: k.onClick })}
           />
         )
         // parkId gesetzt → parkbar umhüllen (inert ohne ParkProvider). Ohne parkId

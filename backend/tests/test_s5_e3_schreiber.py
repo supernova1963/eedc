@@ -329,8 +329,51 @@ async def test_ueberschuss_defizit_der_tage_wie_tage_werte_bestand_tageszeile(uh
         tz = (await ds.db.execute(select(TagesZusammenfassung).where(
             TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == TAG))).scalar_one()
         bestand = await ueberschuss_defizit_der_tage(ds.db, ds.aid, TAG, TAG)
+        gespeichert = (tz.ueberschuss_kwh, tz.defizit_kwh)
+        # Harte Regel «Zähler und HA-Parität» Nr. 2 c an einer alten Tageszeile (Etappe 1 Lauf 4): leer gespeichert,
+        # die Stundenzeilen führen den Überschuss mit Wert und Summe 0 ⇒ 0; das Defizit trägt eine Stunde über 0 ⇒ es
+        # bleibt leer, wie gespeichert (nichts wird aus den Stunden nachgetragen). Gegenprobe: Stunden ohne Wert ⇒ leer.
+        await ds.db.execute(update(TagesZusammenfassung).where(
+            TagesZusammenfassung.anlage_id == ds.aid, TagesZusammenfassung.datum == TAG).values(
+            ueberschuss_kwh=None, defizit_kwh=None))
+        tep = (TagesEnergieProfil.anlage_id == ds.aid, TagesEnergieProfil.datum == TAG)
+        await ds.db.execute(update(TagesEnergieProfil).where(*tep).values(ueberschuss_kw=0.0, defizit_kw=0.0))
+        await ds.db.execute(update(TagesEnergieProfil).where(*tep, TagesEnergieProfil.stunde == 12).values(defizit_kw=0.5))
+        await ds.db.commit()
+        alt_null = await ueberschuss_defizit_der_tage(ds.db, ds.aid, TAG, TAG)
+        await ds.db.execute(update(TagesEnergieProfil).where(*tep).values(ueberschuss_kw=None))
+        await ds.db.commit()
+        alt_leer = await ueberschuss_defizit_der_tage(ds.db, ds.aid, TAG, TAG)
     assert round(kanal[TAG][0], 3) == tw[TAG].ueberschuss_kwh and round(kanal[TAG][1], 3) == tw[TAG].defizit_kwh
-    assert bestand[TAG] == (tz.ueberschuss_kwh, tz.defizit_kwh)
+    assert bestand[TAG] == gespeichert
+    assert alt_null[TAG] == (0.0, None)
+    assert alt_leer[TAG] == (None, None)
+
+
+def test_ueberschuss_defizit_gerechnete_null_bleibt_null():
+    """Harte Regel «Zähler und HA-Parität» Nr. 2 c: ein Kanal-Tag, an dem PV und Verbrauch sich je Stunde decken, hat
+    Überschuss und Defizit 0 — auch in der Form der Tageszeile (bis dahin 0 ⇒ leer); ohne Verbrauch kein Wert. Dazu der
+    Tages-Akkumulator des Schreibers: ohne eine Stunde mit PV und Verbrauch kein Wert, nicht 0."""
+    from types import SimpleNamespace
+
+    from backend.services.energie_profil.aggregator import TagesAkkumulator
+    from backend.services.energie_profil.kanal_stunden import _ueberschuss_defizit
+
+    stunden = [SimpleNamespace(stunde=h, pv_kw=1.0, verbrauch_kw=1.0, einspeisung_kw=0.0, netzbezug_kw=0.0,
+                               batterie_kw=None) for h in range(24)]
+    assert _ueberschuss_defizit(stunden, True) == (0.0, 0.0)
+    assert _ueberschuss_defizit(stunden, False) == (0.0, 0.0)
+    ohne = [SimpleNamespace(**{**vars(z), "verbrauch_kw": None}) for z in stunden]
+    assert _ueberschuss_defizit(ohne, True) == (None, None)
+    akku = TagesAkkumulator()
+    assert (akku.tages_ueberschuss, akku.tages_defizit) == (None, None)
+    # Der zweite Schreiber (umgelegte Tage, Etappe 1 Lauf 4): eine gerechnete 0 wird 0, ohne Stunde mit Wert leer.
+    from backend.services.kanal.umgelegte_tage_bilden import _summe
+
+    assert _summe({h: SimpleNamespace(ueberschuss_kw=0.0) for h in range(3)}, "ueberschuss_kw") == 0.0
+    assert _summe({0: SimpleNamespace(ueberschuss_kw=None), 1: SimpleNamespace(ueberschuss_kw=1.234)},
+                  "ueberschuss_kw") == 1.23
+    assert _summe({0: SimpleNamespace(ueberschuss_kw=None)}, "ueberschuss_kw") is None
 
 
 async def test_rollup_monat_liest_kanal_tage_aus_der_lesestelle(uhr):

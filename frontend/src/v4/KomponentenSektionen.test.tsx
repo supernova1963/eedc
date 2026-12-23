@@ -51,7 +51,7 @@ describe('baueKomponentenBloecke — Aktiv-Gating', () => {
     expect(b.summary).toMatch(/73 % η/)
   })
 
-  it('WP-Summary trägt die JAZ — aus dem Backend, nicht selbst gerechnet', () => {
+  it('WP-Summary trägt die Arbeitszahl — aus dem Backend, nicht selbst gerechnet', () => {
     // ⚠ **Diese Probe hieß bis 26.08.2026 „JAZ (Wärme ÷ Strom)" und setzte nur
     // die beiden Mengen.** Damit hat sie genau die Client-Formel verteidigt,
     // die Befund W-3 ausmacht: Der Quotient entstand hier, **ohne** die
@@ -65,17 +65,18 @@ describe('baueKomponentenBloecke — Aktiv-Gating', () => {
     const b = baueKomponentenBloecke(d({
       wp_strom_kwh: 330, wp_waerme_kwh: 1254, wp_jaz: 3.8,
     }))[0]
-    expect(b.summary).toMatch(/JAZ 3,80/)
+    // N-882: am Monat heißt sie «Arbeitszahl» (vorher «JAZ»).
+    expect(b.summary).toMatch(/^Arbeitszahl 3,80/)
   })
 
-  it('WP-Summary zeigt KEINE JAZ, wenn der Layer sie sperrt', () => {
+  it('WP-Summary zeigt KEINE Arbeitszahl, wenn der Layer sie sperrt', () => {
     // Die Gegenprobe, die vorher unmöglich war: Bei abgeleiteter Wärme liefert
     // das Backend `wp_jaz: null` — und die Summary nennt dann auch keine.
     // Vorher rechnete der Client 1254/330 trotzdem aus.
     const b = baueKomponentenBloecke(d({
       wp_strom_kwh: 330, wp_waerme_kwh: 1254, wp_jaz: null,
     }))[0]
-    expect(b.summary).not.toMatch(/JAZ/)
+    expect(b.summary).not.toMatch(/Arbeitszahl|JAZ/)
     expect(b.summary).toMatch(/1\.254 kWh Wärme/)
   })
 
@@ -244,11 +245,22 @@ describe('Komponenten-Detail (E-Gegencheck)', () => {
     expect(tag.wp_modus_herkunft).toEqual(herkunft)
   })
 
-  it('WP ohne Counter-Daten: keine #238-Kacheln', () => {
+  it('WP ohne Counter-Daten: keine #238-Kacheln; Zähler mit 0 ⇒ Kachel mit 0 (Harte Regel Nr. 2)', () => {
     const bloecke = baueKomponentenBloecke(d({ wp_strom_kwh: 330, wp_waerme_kwh: 1254 }))
-    renderBlock(bloecke, 'k-waermepumpe')
+    const { unmount } = renderBlock(bloecke, 'k-waermepumpe')
     expect(screen.queryByText('Kompressor-Starts')).not.toBeInTheDocument()
     expect(screen.queryByText('Betriebsstunden')).not.toBeInTheDocument()
+    unmount()
+    // Gegenprobe: der Zähler führt im Monat nur Tage mit 0 — die Kacheln stehen mit 0, nicht ausgeblendet.
+    const mitNull = baueKomponentenBloecke(d({
+      wp_strom_kwh: 330, wp_waerme_kwh: 1254,
+      wp_starts_max_tag: 0, wp_starts_summe_monat: 0,
+      wp_betriebsstunden_max_tag: 0, wp_betriebsstunden_summe_monat: 0,
+    }))
+    renderBlock(mitNull, 'k-waermepumpe')
+    expect(screen.getByText('Kompressor-Starts')).toBeInTheDocument()
+    expect(screen.getByText('Max/Tag: 0')).toBeInTheDocument()
+    expect(screen.getByText('Betriebsstunden')).toBeInTheDocument()
   })
 
   it('E-Mobilität: Netz-Anteil + extern + V2H-Rückspeisung', () => {

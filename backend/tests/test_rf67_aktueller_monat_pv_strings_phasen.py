@@ -230,12 +230,12 @@ def _sicht(**kw):
                 wp_az_kuehlen=_GRUND)
     args.update(kw)
     out = geraete_sicht(**args)
-    assert len(out) == 15
+    assert len(out) == 16   # N-878: dazu `emob_ladung_mit_pv_wert`
     return out
 
 
-def _emob(netz=0.0, extern=0.0, v2h=0.0):
-    return SimpleNamespace(ladung_netz_kwh=netz, extern_kwh=extern, v2h_entladung_kwh=v2h)
+def _emob(netz=0.0, extern=0.0, v2h=0.0, mit_pv_wert=0.0):
+    return SimpleNamespace(ladung_netz_kwh=netz, extern_kwh=extern, v2h_entladung_kwh=v2h, ladung_mit_pv_wert_kwh=mit_pv_wert)
 
 
 def test_c1d_emob_split_aus_dem_monats_fakt():
@@ -243,17 +243,27 @@ def test_c1d_emob_split_aus_dem_monats_fakt():
     assert (out["emob_pv"], out["emob_ladung_netz"], out["emob_ladung_extern"], out["emob_v2h"]) == (40.0, 12.35, 7.0, 3.0)
     leer = _sicht(mf_emob=_emob())
     assert (leer["emob_ladung_netz"], leer["emob_ladung_extern"], leer["emob_v2h"]) == (None, None, None)
+    # N-881 Teil 3: im abgeschlossenen Monat mit Marke «hat Wert» ist eine gespeicherte 0 an V2H und Extern 0;
+    # Gegenproben: ohne Marke (oben) und mit nur einer der beiden Marken.
+    null = _sicht(mf_emob=_emob(), emob_mit_wert=frozenset({"eauto_v2h", "emob_extern_kwh"}))
+    assert (null["emob_ladung_netz"], null["emob_ladung_extern"], null["emob_v2h"]) == (None, 0.0, 0.0)
+    nur_v2h = _sicht(mf_emob=_emob(), emob_mit_wert=frozenset({"eauto_v2h"}))
+    assert (nur_v2h["emob_ladung_extern"], nur_v2h["emob_v2h"]) == (None, 0.0)
 
 
 def test_n555_entscheid_der_route_schliesst_die_trias():
     """Hat die Route den Monat selbst entschieden, kommen PV/Netz/Extern geschlossen aus ihrem Pool (#262) — auch gegen
     einen Netz-Anteil im Fakt; V2H bleibt der des Fakts."""
-    pool = SimpleNamespace(pv_kwh=20.004, netz_kwh=0.0, extern_kwh=5.555)
+    pool = SimpleNamespace(pv_kwh=20.004, netz_kwh=0.0, extern_kwh=5.555, ladung_mit_pv_wert_kwh=20.004)
     out = _sicht(get_val=lambda k: 40.0, mf_emob=_emob(12.0, 7.0, 3.0), emob_entscheid=SimpleNamespace(pool=pool))
     assert (out["emob_pv"], out["emob_ladung_netz"], out["emob_ladung_extern"], out["emob_v2h"]) == (20.0, None, 5.55, 3.0)
     ohne_extern = _sicht(mf_emob=_emob(12.0, 7.0), emob_entscheid=SimpleNamespace(pool=SimpleNamespace(
-        pv_kwh=0.0, netz_kwh=9.0, extern_kwh=0.0)))
+        pv_kwh=0.0, netz_kwh=9.0, extern_kwh=0.0, ladung_mit_pv_wert_kwh=0.0)))
     assert (ohne_extern["emob_pv"], ohne_extern["emob_ladung_netz"], ohne_extern["emob_ladung_extern"]) == (None, 9.0, 7.0)
+    # N-878 (E-11b): trägt der PV-Teil einen Wert, ist auch eine 0 ein Wert — Nenner ist die Ladung mit PV-Wert.
+    null_mit_wert = _sicht(mf_emob=_emob(12.0, 7.0), emob_entscheid=SimpleNamespace(pool=SimpleNamespace(
+        pv_kwh=0.0, netz_kwh=9.0, extern_kwh=0.0, ladung_mit_pv_wert_kwh=9.004)))
+    assert (null_mit_wert["emob_pv"], null_mit_wert["emob_ladung_mit_pv_wert"]) == (0.0, 9.0)
 
 
 def test_bkw_eigenverbrauch_nur_ueber_null():
@@ -487,6 +497,23 @@ async def test_n609_nur_im_monat_aktive_waermepumpen_tragen_eine_zeile(waerme):
     out = await waerme([a, b], [_kennzahl(a), _kennzahl(b)], resolved=_resolved_je_geraet(1, 2))
     assert out["wp_ersparnis"] == 10.0
     assert "\n" not in out["wp_ersparnis_berechnung_text"]
+    assert out["wp_ersparnis_vorbehalt"] is None          # stillgelegt ist kein fehlendes Gerät
+    # R1 (Lauf 13, Harte Regel Nr. 6): der zweiten AKTIVEN Wärmepumpe fehlen Wärme und Strom ⇒ die Summe der ersten
+    # trägt «unvollständig»; eine gemessene 0 ist kein fehlendes Gerät; eine Wärmepumpe allein sieht nie eine Lücke.
+    from backend.core.berechnungen.waermepumpe_kennzahl import VORBEHALT_UNVOLLSTAENDIG
+    b = _inv(2)
+    luecke = await waerme([a, b], [_kennzahl(a), _kennzahl(b)], resolved=_resolved_je_geraet(1))
+    assert (luecke["wp_ersparnis"], luecke["wp_ersparnis_vorbehalt"]) == (10.0, VORBEHALT_UNVOLLSTAENDIG)
+    w, s = waerme_mod._WP_WAERME_D1_SUFFIX, waerme_mod._WP_STROM_K3_SUFFIX
+    null = await waerme([a, b], [_kennzahl(a), _kennzahl(b)],
+                        resolved=_resolved_je_geraet(1) | {f"inv_2_{w}": (0.0, None), f"inv_2_{s}": (0.0, None)})
+    assert (null["wp_ersparnis"], null["wp_ersparnis_vorbehalt"]) == (10.0, None)
+    assert (await waerme([a, b], [_kennzahl(a), _kennzahl(b)], resolved=_resolved_je_geraet(1, 2)))[
+        "wp_ersparnis_vorbehalt"] is None
+    allein = await waerme([a], [_kennzahl(a)], resolved=_resolved_je_geraet(1))
+    assert (allein["wp_ersparnis"], allein["wp_ersparnis_vorbehalt"]) == (10.0, None)
+    keiner = await waerme([a, b], [_kennzahl(a), _kennzahl(b)])
+    assert (keiner["wp_ersparnis"], keiner["wp_ersparnis_vorbehalt"]) == (None, None)
 
 
 @pytest.mark.asyncio

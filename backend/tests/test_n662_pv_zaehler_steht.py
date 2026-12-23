@@ -209,6 +209,17 @@ async def _luecken_befunde(db, monkeypatch, anlage_id: int, *, ha: bool = True):
     return befunde, checker._nicht_ausfuehrbar
 
 
+async def _zaehler_tage_befunde(db, anlage_id: int):
+    """``zaehler_ohne_tageswerte`` mit der Uhr und der Erreichbarkeit, die ``_luecken_befunde`` gestellt hat."""
+    from backend.services.daten_checker import DatenChecker
+
+    await db.commit()
+    anlage = (await db.execute(select(Anlage).options(selectinload(Anlage.investitionen))
+                               .where(Anlage.id == anlage_id))).scalar_one()
+    checker = DatenChecker(db)
+    return await checker._check_zaehler_ohne_tageswerte(anlage), checker._nicht_ausfuehrbar
+
+
 async def test_pv_zaehler_ohne_stundenwerte(db, monkeypatch):
     # Lage 1 — Modul-Zähler fällt aus: zurückliegend 5.–7.1. (Bündel am 8.1. 0 Uhr) und laufend seit 17.1. 0 Uhr.
     a = await factories.anlage(db, **MUENCHEN)
@@ -233,9 +244,136 @@ async def test_pv_zaehler_ohne_stundenwerte(db, monkeypatch):
     assert "(Sensor sensor.sued)" in b.details and "steht in der Stunde ab 08.01.2026, 0 Uhr" in b.details
     assert b.ziel is not None
 
+    # Lage 1b (Harte Regel «Zähler und HA-Parität» Nr. 6, Etappe 1 Lauf 4) — dieselbe Anlage für den Befund
+    # ``zaehler_ohne_tageswerte`` (Zähler ohne PV, ``services/daten_checker/zaehler_luecke.py``): solange Einspeisung und
+    # Wallbox an jedem Tag Zeilen führen — die Wallbox nur Zeilen mit 0 —, kein Befund, obwohl der PV-Zähler fehlt (PV
+    # nennt nur die Schwester). Dann fehlen der Einspeisung der 5.–7.1. ganz, am 10.1. nur die Stunden bis 12 Uhr, und ab
+    # dem 17.1. alles (auch der laufende 20.1.); der Wallbox fehlt der 12.1. ⇒ ein Befund mit zwei Zeilen; Ziel ist die
+    # Einspeisung (die meisten Tage). Der 10.1. (Tag mit Zeilen) und der 20.1. (laufend) stehen nicht darin.
+    from backend.services.daten_checker import zaehler_luecke as zl
+
+    wb = await factories.investition(db, a.id, "wallbox", bezeichnung="WB")
+    a.sensor_mapping = {**a.sensor_mapping, "investitionen": {
+        **a.sensor_mapping["investitionen"],
+        str(wb.id): {"felder": {"ladung_kwh": {"strategie": "sensor", "sensor_id": "sensor.wb"}}}}}
+    await _kanal(db, a.id, f"inv:{wb.id}:ladung_kwh", _null, entitaet="sensor.wb")
+    monkeypatch.setattr(zl, "uhr", lambda: JETZT)
+
+    async def neue(ha: bool = True):
+        befunde, nicht = await _luecken_befunde(db, monkeypatch, a.id, ha=ha)
+        checker_befunde = await _zaehler_tage_befunde(db, a.id)
+        return befunde, checker_befunde
+    pv_befunde, (zaehler_befunde, nicht) = await neue()
+    assert [b.code for b in pv_befunde] == ["pv_zaehler_ohne_stundenwerte"] and (zaehler_befunde, nicht) == ([], [])
+    await _loeschen(db, a.id, "basis:einspeisung", lambda t: datetime(2026, 1, 5) <= t < datetime(2026, 1, 8)
+                    or datetime(2026, 1, 10) <= t < datetime(2026, 1, 10, 12) or t >= datetime(2026, 1, 17))
+    await _loeschen(db, a.id, f"inv:{wb.id}:ladung_kwh", lambda t: t.date() == datetime(2026, 1, 12).date())
+    pv_befunde, (zaehler_befunde, nicht) = await neue()
+    assert [b.code for b in pv_befunde] == ["pv_zaehler_ohne_stundenwerte"] and nicht == []
+    assert [(b.code, b.schwere, b.kategorie, b.investition_id) for b in zaehler_befunde] == [
+        ("zaehler_ohne_tageswerte", CheckSeverity.INFO, CheckKategorie.ENERGIEPROFIL_ABDECKUNG.value, None)]
+    b = zaehler_befunde[0]
+    assert b.meldung == "2 Zähler haben an ganzen Tagen keine Werte geliefert"
+    assert [(z["schluessel"], z["tage"], z["von"], z["bis"], z["laufend"]) for z in b.werte["zaehler"]] == [
+        ("basis:einspeisung", 6, "2026-01-05", "2026-01-19", True),
+        (f"inv:{wb.id}:ladung_kwh", 1, "2026-01-12", "2026-01-12", False)]
+    assert "«Einspeisung» (Sensor sensor.einsp): von 05.01.2026 bis 19.01.2026, dauert an, 6 Tage ohne Wert" in b.details
+    assert "(Sensor sensor.wb): von 12.01.2026 bis 12.01.2026, 1 Tag ohne Wert" in b.details
+    from backend.services.daten_checker.ziele import ziel_datenquelle_schluessel
+
+    assert b.ziel == ziel_datenquelle_schluessel("basis:einspeisung")
+    # Die Deckung für die Sichten (Lauf 5): dieselben Tage, ohne Datenbank-Runde je Aufruf.
+    await db.commit()
+    anlage = (await db.execute(select(Anlage).where(Anlage.id == a.id))).scalar_one()
+    deckung = await zl.lade_deckung(db, anlage)
+    pv_key = f"inv:{sued.id}:pv_erzeugung_kwh"
+    assert [deckung.deckt("basis:einspeisung", datetime(2026, 1, d).date()) for d in (4, 5, 7, 10, 17, 19, 20)] == [
+        False, True, True, False, True, True, False]
+    assert deckung.deckt(f"inv:{wb.id}:ladung_kwh", datetime(2026, 1, 12).date())
+    assert not deckung.deckt(pv_key, datetime(2026, 1, 6).date()), "PV nennt nur die Schwester"
+    # Nur ein Zähler ⇒ die Meldung nennt ihn.
+    einer = zl._befund({"basis:einspeisung": "Einspeisung"}, zl.ZaehlerDeckung(deckung.zaehler[:1]))
+    assert einer.meldung == ("Zähler «Einspeisung» hat an 6 Tagen keine Werte geliefert "
+                             "(von 05.01.2026 bis 19.01.2026, dauert an)")
+    # Symbol «siehe Daten-Checker» in Cockpit → Tag (Lauf 5): dieselbe Deckung entscheidet, ob am «—» ein Verweis steht.
+    # Dazu ein Netzbezug-Zähler, der an jedem Tag Zeilen mit 0 führt. Am 5.–7.1. fehlen PV und Einspeisung und beide
+    # Befunde nennen den Tag; der 8.1. (Bündel), der 10.1. (Zeilen ab 12 Uhr) und der 4.1. tragen Werte; der Netzbezug
+    # zeigt 0 ohne Symbol. Die Lücke ab dem 17.1. dauert an: seit 19.12.2026 zeigt eedc diese Tage wie eine Lücke mit
+    # Rückkehr — als Zeile ohne Zahl an PV und Einspeisung mit demselben Symbol, der Netzbezug mit seinen Zeilen 0 (vorher
+    # lieferte die Route für sie keine Zeile). Steht die Uhr der Befunde so, dass der 5.–7.1. vor ihrem Fenster liegt,
+    # bleibt das «—» ohne Symbol; ohne laufende Quelle (Lage 2) ebenso (Gegenproben im selben Test).
+    from backend.api.routes.energie_profil.tage import get_tage_werte
+
+    # Vor dem Netzbezug-Zähler führt am 17.–19.1. kein Zähler der Bilanz eine Zeile: die Zeile ohne Zahl trägt auch keinen
+    # Wirkungsgrad des Speichers und keine Quelle dazu (vorher «keine-ladung»); Gegenprobe 4.1. mit Werten.
+    leer = {z.datum.day: z for z in await get_tage_werte(a.id, datetime(2026, 1, 4).date(), JETZT.date(), db)}
+    assert [leer[d].speicher_effizienz_quelle for d in (17, 18, 19)] == [None] * 3, leer[17]
+    assert leer[4].speicher_effizienz_quelle is not None
+    a.sensor_mapping = {**a.sensor_mapping, "basis": {
+        **a.sensor_mapping["basis"], "netzbezug": {"strategie": "sensor", "sensor_id": "sensor.netz"}}}
+    await _kanal(db, a.id, "basis:netzbezug", _null, entitaet="sensor.netz")
+    await db.commit()
+
+    async def tage():
+        z_ = {z.datum.day: z for z in await get_tage_werte(a.id, datetime(2026, 1, 4).date(), JETZT.date(), db)}
+        return z_, {d: {f: (v.code, v.schwere, v.zeile) for f, v in (z.verweise or {}).items()} for d, z in z_.items()}
+    zeilen, verweise = await tage()
+    pv_v = ("pv_zaehler_ohne_stundenwerte", "info", "Der PV-Zähler hat an diesem Tag keine Stundenwerte geliefert — "
+            "siehe Daten-Checker.")
+    zl_v = ("zaehler_ohne_tageswerte", "info", "Der Zähler hat an diesem Tag keine Werte geliefert — siehe Daten-Checker.")
+    assert {d: v for d, v in verweise.items() if v} == {
+        d: {"erzeugung": pv_v, "einspeisung": zl_v} for d in (5, 6, 7, 17, 18, 19)}, verweise
+    assert sorted(zeilen) == list(range(4, 20)) and all(z.netzbezug == 0 for z in zeilen.values())
+    assert all(zeilen[d].erzeugung is None and zeilen[d].einspeisung is None for d in (17, 18, 19))
+    assert zeilen[10].einspeisung is not None and zeilen[8].erzeugung is not None
+    spaeter = datetime(2026, 4, 7, 12, 0)    # der 7.1. ist der 91. Tag zurück: eben vor dem Fenster
+    monkeypatch.setattr(zl, "uhr", lambda: spaeter)
+    monkeypatch.setattr("backend.services.daten_checker.pv_zaehler_luecke.uhr", lambda: spaeter)
+    zeilen, verweise = await tage()
+    assert zeilen[7].erzeugung is None and zeilen[7].einspeisung is None and not any(verweise[d] for d in range(4, 17))
+    # Der Beginn im Text (Etappe 1 Lauf 8): steht die Uhr am 20.4., ist der 21.1. der erste Tag des Fensters. Die Lücke
+    # der Einspeisung begann am 17.1. — davor —, die von PV am 17.1. um 0 Uhr; Wallbox und Netzbezug liefern ab dem 20.1.
+    # 12 Uhr nicht mehr, ihre Lücke beginnt am 21.1. (am ersten Tag des Fensters). Jeder Text nennt den wirklichen Beginn
+    # und sagt, dass die Tageszahl nur die letzten 90 Tage zählt (Gegenprobe: vorher «seit 21.01.2026, 89 Tage» an der
+    # Einspeisung); innerhalb des Fensters (Uhr am 20.1. oben) bleibt die Zahl ohne Zusatz.
+    from backend.services.daten_checker import DatenChecker
+    from backend.services.daten_checker import pv_zaehler_luecke as pzl
+
+    danach = datetime(2026, 4, 20, 12, 0)
+    monkeypatch.setattr(zl, "uhr", lambda: danach)
+    monkeypatch.setattr(pzl, "uhr", lambda: danach)
+    (b,), _nicht = await _zaehler_tage_befunde(db, a.id)
+    assert [(z["schluessel"], z["tage"], z["von"]) for z in b.werte["zaehler"]] == [
+        ("basis:einspeisung", 89, "2026-01-21"), ("basis:netzbezug", 89, "2026-01-21"),
+        (f"inv:{wb.id}:ladung_kwh", 89, "2026-01-21")]
+    assert "«Einspeisung» (Sensor sensor.einsp): seit 17.01.2026, 89 der letzten 90 Tage ohne Wert." in b.details
+    assert "(Sensor sensor.netz): seit 21.01.2026, 89 der letzten 90 Tage ohne Wert." in b.details, b.details
+    assert "seit 21.01.2026, 89 Tage" not in b.details and "6 Tage ohne Wert" not in b.details
+    anlage = (await db.execute(select(Anlage).options(selectinload(Anlage.investitionen))
+                               .where(Anlage.id == a.id))).scalar_one()
+    deckung = await zl.lade_deckung(db, anlage)
+    einer = zl._befund({"basis:einspeisung": "Einspeisung"}, zl.ZaehlerDeckung(deckung.zaehler[:1]))
+    assert einer.meldung == ("Zähler «Einspeisung» hat an 89 der letzten 90 Tage keine Werte geliefert "
+                             "(seit 17.01.2026)")
+    (pv,) = await DatenChecker(db)._check_pv_zaehler_ohne_stundenwerte(anlage)
+    assert pv.meldung == "PV-Zähler «Süd – PV-Erzeugung» liefert seit 17.01.2026, 0 Uhr keine Stundenwerte"
+    assert pv.details.startswith("An 89 der letzten 90 Tage hatte eedc von diesem Zähler"), pv.details
+    assert "Seit 17.01.2026, 0 Uhr fehlen die Stundenwerte (89 der letzten 90 Tage mit Sonne ohne Wert)." in pv.details
+    # Ein vorbei gegangener Zeitraum ab dem Fensteranfang: die Meldung nennt seinen Beginn, nicht den ersten Tag im Fenster.
+    vorbei = pzl.Zeitraum(int(datetime(2026, 1, 20, 12).timestamp()), int(datetime(2026, 1, 24).timestamp()),
+                          [datetime(2026, 1, d).date() for d in (21, 22, 23)], ab_fensteranfang=True)
+    assert pzl.texte("Süd", "", [vorbei])[0] == (
+        "PV-Zähler «Süd» hat an 3 der letzten 90 Tage keine Stundenwerte geliefert (20.01.2026 … 23.01.2026)")
+    monkeypatch.setattr(pzl, "uhr", lambda: JETZT)
+    monkeypatch.setattr(zl, "uhr", lambda: JETZT)
+
     # Lage 2 — dieselben Zeilen, Home Assistant nicht erreichbar ⇒ kein Befund, die Prüfung ist «nicht ausführbar».
     befunde, nicht = await _luecken_befunde(db, monkeypatch, a.id, ha=False)
     assert befunde == [] and [n["grund"] for n in nicht] == ["Home Assistant nicht erreichbar"]
+    zaehler_befunde, nicht = await _zaehler_tage_befunde(db, a.id)
+    assert zaehler_befunde == [] and [n["grund"] for n in nicht] == ["Home Assistant nicht erreichbar"]
+    zeilen, verweise = await tage()
+    assert sorted(zeilen) == list(range(4, 20)) and not any(verweise.values()) and zeilen[6].erzeugung is None
 
     # Lage 3 — kein Ausfall: gemessene 0 kWh (Schnee ab 15.1.), Wechselrichter nachts ohne Zeilen, ein Zähler, der nur
     # einmal am Abend meldet. Und eine Anlage ohne PV-Zähler. Je ⇒ kein Befund, nichts «nicht ausführbar».

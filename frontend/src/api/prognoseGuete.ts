@@ -31,6 +31,9 @@ export interface GueteTabelle {
   /** Gemeinsame Tage DIESER Tabelle: jede ihrer Zeilen hat an jedem dieser Tage einen Wert, mit Tagesvergleich und gemessenem Ist. */
   tage: number
   belastbar: boolean
+  /** Erster und letzter gemeinsamer Tag DIESER Tabelle (ISO); `null` ohne gemeinsamen Tag. Dazwischen können Tage fehlen. */
+  erster_tag: string | null
+  letzter_tag: string | null
   zeilen: GueteZeile[]
   /** `keine_aktive_prognose`, wenn die Zeile «Monatsmittel» fehlt. */
   monatsmittel_fehlt: string | null
@@ -54,7 +57,7 @@ export interface GueteTag {
   datum: string
   /** Gezähltes Ist; `null` nur ohne PV-Schlüssel (dann «—»), gemessene 0 kWh stehen als 0. */
   ist_kwh: number | null
-  /** `null` an den gemeinsamen Tagen der Prognosegüte; sonst `kein_ist` · `ohne_tagesvergleich` · `keine_prognose` · `nicht_in_allen_zeilen`. */
+  /** `null` an den gemeinsamen Tagen der Prognosegüte; sonst `kein_ist` · `ohne_tagesvergleich` · `keine_prognose` · `nicht_in_allen_zeilen` · `pv_randluecke` (der PV-Zähler deckt den Tag nicht ganz; `ist_kwh` bleibt `null`). */
   grund: string | null
   /** Prognose je Zeile beider Tabellen (Name → kWh). */
   werte: Record<string, number>

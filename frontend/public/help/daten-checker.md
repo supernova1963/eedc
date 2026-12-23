@@ -200,7 +200,7 @@ Einzelne Befunde haben über Releases hinweg ihre Stufe gewechselt. Beispiele:
 ### 3.1 Alle Befunde <a name="alle-befunde"></a>
 
 <!-- erzeugt: scripts/daten-checker-handbuch.py §3 Anfang — nicht von Hand ändern -->
-eedc prüft **45 Kategorien** mit **207 Befunden** (gezählt an `CheckKategorie` und am Katalog der Handgriffe). Jeder Befund trägt genau einen Handgriff: eine **Aktion** mit Vorschau, einen **Sprung** an die Stelle, wo du ihn behebst, oder die **Auskunft** «Was gilt»; bestandene Prüfungen stehen gefaltet im Kopf ihrer Kategorie.
+eedc prüft **45 Kategorien** mit **212 Befunden** (gezählt an `CheckKategorie` und am Katalog der Handgriffe). Jeder Befund trägt genau einen Handgriff: eine **Aktion** mit Vorschau, einen **Sprung** an die Stelle, wo du ihn behebst, oder die **Auskunft** «Was gilt»; bestandene Prüfungen stehen gefaltet im Kopf ihrer Kategorie.
 
 | Befund | Abschnitt | Klasse | Knopf |
 | --- | --- | --- | --- |
@@ -258,6 +258,7 @@ eedc prüft **45 Kategorien** mit **207 Befunden** (gezählt an `CheckKategorie`
 | [Heimladung am Dienstwagen fehlt](#emob_dienstwagen_heimladung_fehlt) `emob_dienstwagen_heimladung_fehlt` | §4.3.9 | Sprung | Monat öffnen |
 | [E-Auto mit Ladung ohne Kilometer (oder Kilometer ohne Ladung)](#eauto_km_oder_ladung_fehlt) `eauto_km_oder_ladung_fehlt` | §4.3.9 | Sprung | Monat öffnen |
 | [PV-Ladung größer als Gesamtladung](#emob_pv_ladung_groesser_gesamt) `emob_pv_ladung_groesser_gesamt` | §4.5 | Sprung | Monat öffnen |
+| [Wallbox: Ladung passt nicht zu PV + Netz](#emob_wallbox_ladung_ungleich_pv_netz) `emob_wallbox_ladung_ungleich_pv_netz` | §4.5 | Sprung | Monat öffnen |
 | [Gleicher Sensor an Wallbox und E-Auto](#emob_gleicher_sensor_wallbox_eauto) `emob_gleicher_sensor_wallbox_eauto` | §4.3.9 | Sprung | Zuordnung prüfen |
 | [E-Auto: Zuordnung an «Heim: PV» oder «Heim: Netz»](#eauto_heim_pv_netz_zuordnung) `eauto_heim_pv_netz_zuordnung` | §4.3.9 | Sprung | Zuordnung prüfen |
 | [Plug-in-Hybrid: seine Ladung steht bei einem anderen Auto](#eauto_ladung_bei_anderem_auto) `eauto_ladung_bei_anderem_auto` | §4.3.9 | Sprung | Zuordnung prüfen |
@@ -282,6 +283,8 @@ eedc prüft **45 Kategorien** mit **207 Befunden** (gezählt an `CheckKategorie`
 | [Tage vor dem Umbau gerechnet](#tage_vor_umbau_ohne_regelmarke) `tage_vor_umbau_ohne_regelmarke` | §4.6 | Aktion | Tage neu aufbauen |
 | [Tage mit Mengen aus den gespeicherten Stundenwerten](#tage_ohne_kanal_deckung) `tage_ohne_kanal_deckung` | §4.6 | Auskunft | Was gilt |
 | [PV-Zähler liefert keine Stundenwerte](#pv_zaehler_ohne_stundenwerte) `pv_zaehler_ohne_stundenwerte` | §4.6 | Sprung | Zur Zuordnung |
+| [Zähler liefert an ganzen Tagen keine Werte](#zaehler_ohne_tageswerte) `zaehler_ohne_tageswerte` | §4.6 | Sprung | Zur Zuordnung |
+| [Zähler hat für abgeschlossene Monate keinen Monatswert](#zaehler_ohne_monatswert) `zaehler_ohne_monatswert` | §4.6 | Sprung | Zur Zuordnung |
 | [Tage mit mehr Einspeisung als Erzeugung](#einspeisung_groesser_erzeugung_tage) `einspeisung_groesser_erzeugung_tage` | §4.7 | Aktion | Tage neu aufbauen |
 | [Nachtrag nach eingefrorenem Zähler](#nachtrag_nach_eingefrorenem_zaehler) `nachtrag_nach_eingefrorenem_zaehler` | §4.7 | Auskunft | Was gilt |
 | [Stunden ohne Stundenwerte](#erfassung_stillstand) `erfassung_stillstand` | §4.7 | Auskunft | Was gilt |
@@ -328,6 +331,8 @@ eedc prüft **45 Kategorien** mit **207 Befunden** (gezählt an `CheckKategorie`
 | [Einspeisung größer als PV-Erzeugung](#md_einspeisung_groesser_pv) `md_einspeisung_groesser_pv` | §4.5 | Sprung | Monat öffnen |
 | [Mehr PV verwendet als erzeugt?](#md_mehr_pv_verwendet_als_erzeugt) `md_mehr_pv_verwendet_als_erzeugt` | §4.5 | Sprung | Monat öffnen |
 | [Mehr als dreimal so viel wie im Vorjahr](#md_feld_dreifach_vorjahr) `md_feld_dreifach_vorjahr` | §4.5 | Sprung | Monat öffnen |
+| [Anlagenwert über der Summe der Geräte](#md_anlagenwert_ueber_geraeten) `md_anlagenwert_ueber_geraeten` | §4.5 | Sprung | Monat öffnen |
+| [Monatsabschluss weicht vom Monatswert in Home Assistant ab](#md_weicht_von_ha_ab) `md_weicht_von_ha_ab` | §4.5 | Sprung | Monat öffnen |
 | [Wärmepumpen-Sensor ohne Langzeitstatistik — Live ja, Tagesverlauf nein](#sensor_ohne_langzeitstatistik) `sensor_ohne_langzeitstatistik` | §4.15a | Auskunft | Was gilt |
 | [MQTT-Empfang eingeschaltet, aber nicht verbunden](#mqtt_subscriber_laeuft_nicht) `mqtt_subscriber_laeuft_nicht` | §4.8 | Sprung | Zur Verbindung |
 | [MQTT-Topics erwartet, nie empfangen](#mqtt_topics_nie_empfangen) `mqtt_topics_nie_empfangen` | §4.8 | Sprung | Topics prüfen |
@@ -576,20 +581,20 @@ fordert eedc nicht ein.
 
 **Was eedc sieht**
 An der Anlage ist keine Leistung in kWp eingetragen (oder 0). Sind PV-Module oder ein Balkonkraftwerk angelegt, rechnen
-spezifischer Ertrag, Performance Ratio und Plausibilität mit deren Summe; die Anlagenleistung ist dann der Wert für den
-Community-Vergleich, die Berichte und die Beschriftung «PV Gesamt» — und der Rückfall, solange keine Erzeuger angelegt
-sind.
+spezifischer Ertrag, Performance Ratio und Plausibilität mit deren Summe; die Anlagenleistung ist dann der Wert für die
+Größenklasse im Community-Vergleich, die Berichte und die Beschriftung «PV Gesamt» — und der Rückfall, solange keine
+Erzeuger angelegt sind.
 
 **Lösungsweg**
 1. Am Befund **«Anlage bearbeiten»** klicken — das Anlagen-Formular öffnet sich am Feld «Leistung (kWp)».
 2. Die installierte Modulleistung (DC) eintragen, also die Summe deiner PV-Module — nicht die Summe der
-   Wechselrichter-Leistungen. Ein Balkonkraftwerk gehört nicht dazu, es ist eine eigene Anlage. **«Speichern»**.
+   Wechselrichter-Leistungen. Ein Balkonkraftwerk gehört nicht dazu, es ist eine eigene Komponente. **«Speichern»**.
 3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile steht mit der Leistung unter den bestandenen
    Prüfungen.
 
 **Was ohne Handlung gilt**
 Ohne angelegte Erzeuger bleiben die Kennzahlen, die durch die Anlagenleistung teilen, leer; mit Erzeugern rechnen sie mit
-deren Summe. Der Community-Vergleich kennt deine Anlagengröße nicht.
+deren Summe. Der Community-Vergleich kennt die Größenklasse deiner Anlage nicht.
 
 #### Anlagenleistung eingetragen <a name="anlagenleistung_ok"></a>
 
@@ -602,7 +607,8 @@ An der Anlage ist eine Leistung in kWp eingetragen; die Zeile nennt sie.
 
 **Was ohne Handlung gilt**
 eedc rechnet die Kennzahlen mit der Summe deiner Erzeuger-Komponenten; diese Leistung gilt nur ohne Erzeuger als Rückfall
-und ist der Wert für den Community-Vergleich und die Berichte.
+und ist der Wert für die Größenklasse im Community-Vergleich und für die Berichte. «Ertrag je kWp» in der Community teilt durch die
+Leistung, die eedc mit jedem Monat sendet (Erzeuger mit Balkonkraftwerk).
 
 #### Standort fehlt <a name="standort_fehlt"></a>
 
@@ -690,8 +696,9 @@ und lässt sich wieder aktivieren.
 **Was eedc sieht**
 Die «Leistung (kWp)» der Anlage weicht um mehr als 0,1 kWp von der Summe deiner aktiven PV-Module ab — sowohl ohne als
 auch mit Balkonkraftwerk gerechnet. eedc rechnet spezifischen Ertrag, Performance Ratio und die Plausibilitätsprüfungen
-mit der Modulsumme; die Anlagenleistung geht an den Community-Vergleich. Solange beide auseinanderliegen, vergleichst du
-dich dort mit einer anderen Anlagengröße als der, die du auswertest.
+mit der Summe der Erzeuger (Module und Balkonkraftwerke); auch der Community-Vergleich teilt den Ertrag je Monat durch
+diese Leistung, die eedc mit dem Monat sendet. Die Anlagenleistung bestimmt dort die Größenklasse, mit der du verglichen wirst.
+Solange beide auseinanderliegen, stehst du dort in der Gruppe einer anderen Anlagengröße als der, die du auswertest.
 
 **Lösungsweg**
 1. Am Befund **«Anlage bearbeiten»** klicken — das Anlagen-Formular öffnet sich am Feld «Leistung (kWp)».
@@ -701,8 +708,8 @@ dich dort mit einer anderen Anlagengröße als der, die du auswertest.
 4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile ist verschwunden.
 
 **Was ohne Handlung gilt**
-eedc überschreibt keine der beiden Angaben: Die Auswertungen rechnen mit der Modulsumme, der Community-Vergleich mit der
-Anlagenleistung.
+eedc überschreibt keine der beiden Angaben: Die Auswertungen und «Ertrag je kWp» in der Community rechnen mit der Summe
+der Erzeuger (Module und Balkonkraftwerke), die Größenklasse in der Community mit der Anlagenleistung.
 
 #### Modulleistung weit über der Wechselrichter-Leistung <a name="wr_modulleistung_vielfach"></a>
 
@@ -2353,7 +2360,8 @@ zusätzlich in den Fortschrittsbalken «Monatsdaten-Abdeckung» oben ein.
 
 **Was eedc sieht**
 Es gibt keinen einzigen Monat mit Einspeisung und Netzbezug. Cockpit, Aussicht, Amortisation und Community-Vergleich
-bleiben leer.
+bleiben leer. Bis der erste Monat gespeichert ist, liefert eedc auch keine Sensoren an Home Assistant: über MQTT weder
+die der Anlage noch die ihrer Geräte (auch keine Prognose- und Preis-Sensoren), per REST-Sensor keine der Anlage.
 
 **Lösungsweg**
 1. Am Befund **«Monat erfassen»** klicken — der Monatsabschluss des ersten Monats ab der «Inbetriebnahme (Anlage)»
@@ -2481,6 +2489,28 @@ erfasst hast. Welcher der beiden Werte stimmt, kann eedc nicht wissen.
 eedc zeigt als Ladung PV + Netz (ohne eingetragenen Netz-Anteil also den PV-Wert); stimmt der PV-Wert nicht, ist auch
 die gezeigte Ladung falsch. Der eingetragene Gesamtwert bleibt beiseitegelegt, bis einer der beiden Werte berichtigt ist.
 
+#### Wallbox: Ladung passt nicht zu PV + Netz <a name="emob_wallbox_ladung_ungleich_pv_netz"></a>
+
+**Was eedc sieht**
+An einer Wallbox sind für den Monat «Ladung gesamt», «Ladung PV» und eine Netz-Ladung gespeichert, aber PV + Netz
+ergibt nicht die Ladung (Abweichung über 0,1 kWh). Die Netz-Ladung hat im Formular kein eigenes Feld; sie stammt etwa
+aus einem Import. eedc zeigt als Ladung des Monats PV + Netz — die Ladung, die du siehst, ist dann nicht die, die du
+erfasst hast.
+
+**Lösungsweg**
+1. Am Befund **«Monat öffnen»** klicken — die Monatsdaten dieses Monats öffnen sich beim Feld «Ladung gesamt» der
+   Wallbox.
+2. «Ladung gesamt» und «Ladung PV» prüfen und, wenn nötig, berichtigen.
+3. **«Speichern & abschließen»** klicken (ist der Monat noch nicht erfasst: **«Monat erfassen & abschließen»**) — auch ohne
+   Änderung. eedc setzt die Netz-Ladung dabei auf «Ladung gesamt»
+   minus «Ladung PV».
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — der Monat ist aus der Zeile verschwunden.
+
+**Was ohne Handlung gilt**
+eedc zeigt als Ladung des Monats PV + Netz aus den gespeicherten Werten, nicht die eingetragene «Ladung gesamt». Trägt
+der Monat an der Wallbox einen Wert «Netzbezug zum Wallbox-Tarif», gilt seine Zahl (außer im Monat, in dem der Zähler
+zugeordnet wurde), und dieser Befund erscheint nicht.
+
 #### Keine Auffälligkeiten in den Monatsdaten <a name="monatsdaten_plausi_ok"></a>
 
 **Was eedc sieht**
@@ -2554,7 +2584,8 @@ Der Gesamtverbrauch des Monats rechnet ohne die Entladung und steht damit falsch
 
 **Was eedc sieht**
 Für den genannten Speicher steht im Monat eine Ladung, aber keine Entladung. Ohne Entladung gibt es keinen gemessenen
-Wirkungsgrad und keine Speicher-Ersparnis — der HA-Sensor meldet dann `wirkungsgrad_messung: keine-entladung`. Eine
+Wirkungsgrad und keine Speicher-Ersparnis — der HA-Sensor meldet dann `wirkungsgrad_messung: monat-ohne-wert` (ohne
+drei Monate mit Entladung: `keine-entladung`). Eine
 erfasste 0 ist ein Wert: ein Monat, in dem der Speicher nichts abgegeben hat, wird nicht gemeldet.
 
 **Lösungsweg**
@@ -2697,6 +2728,57 @@ Einspeisung) oder wenn ein Verbraucher dazugekommen ist — Wärmepumpe, E-Fahrz
 eedc rechnet mit dem erfassten Wert; ist er ein Eingabefehler, stehen der Monat und seine Vergleiche falsch.
 Stimmen beide Werte und hat der Anstieg einen Grund ohne neues Gerät — etwa ein Tarifwechsel, nach dem der Speicher aus dem Netz lädt, oder ein Zähler, der seither mehr erfasst —, bleibt die Warnung stehen. Zu tun ist nichts; eedc rechnet mit den erfassten Werten.
 
+#### Anlagenwert über der Summe der Geräte <a name="md_anlagenwert_ueber_geraeten"></a>
+
+**Was eedc sieht**
+Im Monatsabschluss steht ein «PV-Gesamtwert der Anlage» (bzw. «PV-Gesamtzähler aus Home Assistant»), und jede PV-Quelle des
+Monats — PV-Modul, Wechselrichter, Balkonkraftwerk — trägt einen eigenen Wert. Der Gesamtwert liegt um mehr als 2 % über der
+Summe dieser Werte. Häufig steht eine Quelle auf 0, weil ihr Zähler in Home Assistant still stand, während der Gesamtzähler
+weiterlief. eedc rechnet mit der Summe der Geräte: eine Quelle mit eigenem Wert behält ihn, auch eine 0 — der Gesamtwert füllt
+nur Quellen ohne Wert. Ein Monat, den die Kanäle mit einem Anlagenzähler decken, steht stattdessen unter «Messpunkt».
+
+**Lösungsweg**
+1. In Home Assistant unter *Einstellungen → Werkzeuge → Statistik* (ältere Versionen: *Entwicklerwerkzeuge → Statistik*) den
+   Sensor der Quelle mit 0 kWh suchen und prüfen, ob er im Monat gezählt hat.
+2. Hat die Quelle in diesem Monat wirklich nichts erzeugt, ist nichts zu tun — die Meldung bleibt als Hinweis stehen.
+3. Stand ihr Zähler still, ist das ein Fehler an der Quelle: am Befund **«Monat öffnen»** klicken — der Monat öffnet sich
+   bei der Quelle. Im Feld der Erzeugung dieser Quelle — «PV-Erzeugung» am PV-Modul oder Wechselrichter, «Erzeugung» am
+   Balkonkraftwerk — den richtigen Wert eintragen und speichern. Die Zuordnung des Sensors steht unter [Datenquellen](eedc:/einstellungen/datenquellen).
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — der Monat ist aus der Zeile verschwunden.
+
+**Was ohne Handlung gilt**
+eedc rechnet mit der Summe der Geräte; der Unterschied zum Gesamtwert zählt nicht als PV-Erzeugung, nicht im Eigenverbrauch und
+nicht in der Autarkie. Hat die Quelle wirklich nichts erzeugt, stimmt das so.
+
+#### Monatsabschluss weicht vom Monatswert in Home Assistant ab <a name="md_weicht_von_ha_ab"></a>
+
+**Was eedc sieht**
+Für ein Zählerfeld — Einspeisung, Netzbezug, PV-Gesamtzähler oder ein Zählerfeld eines Geräts — ist in einem abgeschlossenen
+Monat ein Wert gespeichert (Monatsabschluss von Hand, «Aus HA laden» oder Statistik-Import), und Home Assistant führt für denselben
+Monat heute einen anderen Wert: um mindestens 2 kWh und mindestens 5 % des größeren Werts (bei km, Ladevorgängen, Starts und
+Betriebsstunden mindestens 2 in der Einheit des Felds und 5 %). Verglichen wird nur, wenn dem Feld ein Sensor zugeordnet ist und
+Home Assistant im Monat gemessen hat. Eine gespeicherte 0 ist ein Wert und wird verglichen. Die Meldung steht einmal je Feld und
+nennt die Zahl der Monate und den Monat mit der größten Abweichung mit beiden Zahlen. Einen Monat, den schon «Gespeicherter
+Monatswert passt nicht mehr» oder «Anlagenwert über der Summe der Geräte» nennt, nennt diese Meldung nicht.
+
+**Lösungsweg**
+1. Am Befund **«Monat öffnen»** klicken — das Formular des Monats mit der größten Abweichung öffnet sich: bei Einspeisung,
+   Netzbezug oder PV-Gesamtzähler der Anlage beim Feld, bei einem Gerät beim Gerät; dort das Feld aus der Meldung suchen.
+2. Stimmt der gespeicherte Wert (etwa, weil er von einem geeichten Zähler abgelesen ist), ist nichts zu tun — eedc zeigt im
+   Cockpit für Monat und Jahr den gespeicherten Wert, und die Meldung bleibt als Hinweis stehen.
+3. Stimmt der Wert aus Home Assistant: entweder im geöffneten Monat den Wert eintragen und **«Speichern & abschließen»**
+   klicken — oder im [Statistik-Import](eedc:/einstellungen/integration?block=ha-statistik-import) **«Vorschau laden»**: der Monat
+   steht dort als «Konflikt»; ihn und das Feld ausgewählt lassen und mit **«… importieren»** übernehmen. Ausgewählte Konflikte
+   ersetzt der Import.
+4. Ist der Wert in Home Assistant selbst falsch, ihn dort unter *Einstellungen → Werkzeuge → Statistik* (ältere Versionen:
+   *Entwicklerwerkzeuge → Statistik*) beim Sensor berichtigen.
+5. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — sind alle Monate des Felds angeglichen, ist das Feld aus der
+   Liste verschwunden; sonst nennt die Meldung den nächsten Monat.
+
+**Was ohne Handlung gilt**
+Der gespeicherte Monatsabschluss geht vor: eedc rechnet und zeigt den Monat und das Jahr mit dem gespeicherten Wert. eedc ändert
+keinen gespeicherten Wert von selbst.
+
 #### Arbeitszahl höher, als eine Wärmepumpe leisten kann <a name="wp_arbeitszahl_zu_hoch"></a>
 
 **Was eedc sieht**
@@ -2766,9 +2848,10 @@ dem Energieprofil. Live-Anzeigen aus den Leistungs-Sensoren (W) funktionieren we
 > angekommen ist. **Das Fenster ist eine Woche:** Bleibt ein Befund stehen, obwohl du per MQTT publizierst, kam auf diesem
 > Topic seit über sieben Tagen nichts an. Dann prüfe deinen Publisher, nicht die Zuordnung.
 
-> **Ein „—“ in der Tagesansicht im Cockpit sagt selbst, woran es liegt.** Drei Lagen führen dorthin, und nur die erste
-> ist eine Aufgabe für dich: *Kein Zähler zugeordnet* · *Zähler zugeordnet, aber für diesen Tag liegen keine Zählerstände
-> vor* · *Der Zähler ist an diesem Tag zurückgesprungen*. Der mittlere Fall ist der Regelfall kurz nach einer Zuordnung:
+> **Am „—“ in der Tagesansicht im Cockpit steht das Symbol „siehe Daten-Checker“, wenn ein Befund den Fall nennt; der
+> Befund nennt den Grund.** Drei Lagen führen zu einem „—“, und nur die erste ist eine Aufgabe für dich: *kein Zähler
+> zugeordnet* · *Zähler zugeordnet, aber für diesen Tag liegen keine Zählerstände vor* · *der Zähler ist an diesem Tag
+> zurückgesprungen*. Der mittlere Fall ist der Regelfall kurz nach einer Zuordnung:
 > Der **Monats**wert steht da, weil er aus der Langzeitstatistik von Home Assistant kommt — **Tages**werte entstehen erst
 > ab der Zuordnung. Für einen Tag ohne Zählerstände bildet eedc keinen Tageswert.
 
@@ -2779,8 +2862,10 @@ dem Energieprofil. Live-Anzeigen aus den Leistungs-Sensoren (W) funktionieren we
 > zählen nicht mit. Ein **Balkonkraftwerk, an dem PV-Module hängen**, braucht keinen eigenen Zähler — die Module tragen
 > seine Erzeugung.
 
-> **Hinweis:** Diese Kategorie prüft nur das **Vorhandensein** der Zuordnung — ob der Zähler tatsächlich Daten liefert,
-> prüfen die MQTT-Topic-Abdeckung ([§4.8](#48-mqtt-topic-abdeckung)) bzw. Sensor-Mapping – HA-Statistics
+> **Hinweis:** Diese Kategorie prüft die **Zuordnung** und, für zugeordnete Zähler, ob sie **Werte liefern**: Stundenwerte
+> der PV-Zähler, Tageswerte der übrigen Zähler und Monatswerte für PV-Erzeugung, Einspeisung und Netzbezug (die drei Kästen
+> unten). Ob auf einem MQTT-Topic überhaupt etwas ankommt bzw. ob ein Sensor in Home Assistant eine Statistik führt, prüfen
+> die MQTT-Topic-Abdeckung ([§4.8](#48-mqtt-topic-abdeckung)) bzw. Sensor-Mapping – HA-Statistics
 > ([§4.9](#49-sensor-mapping--ha-statistics)). Unmögliche Stundenwerte erfasst [§4.7](#47-energieprofil--plausibilitaet).
 
 > **Ausnahme PV-Zähler: liefert er Stundenwerte?** Für die PV-Zähler (PV-Module, Balkonkraftwerk, Anlagenzähler «PV
@@ -2788,7 +2873,24 @@ dem Energieprofil. Live-Anzeigen aus den Leistungs-Sensoren (W) funktionieren we
 > geliefert hat, an einem ganzen Tag der letzten 90 Tage für keine Stunde mit Sonne einen Wert, steht der Hinweis «PV-Zähler
 > «…» liefert seit … keine Stundenwerte» (bzw. «… hat an … Tagen keine Stundenwerte geliefert») mit dem Knopf **«Zur
 > Zuordnung»**. Nachtstunden ohne Wert und gemessene 0 kWh sind kein Ausfall. eedc füllt die Lücke nicht: wie in Home
-> Assistant steht ihre Menge in der ersten Stunde danach, die Tage der Lücke tragen 0 kWh — auch in der Prognosegüte.
+> Assistant steht ihre Menge in der ersten Stunde danach; ein Tag ganz ohne Zeile hat für den Zähler keinen Wert («—»)
+> und zählt in der Prognosegüte nicht.
+
+> **Die übrigen Zähler: liefern sie an jedem Tag Werte?** Für Netzbezug, Einspeisung, Speicher, Wallbox, Wärmepumpe und
+> Sonstiges prüft diese Kategorie, ob ein zugeordneter Zähler, der schon Werte geliefert hat, an einem ganzen
+> abgeschlossenen Tag der letzten 90 Tage keine einzige Stundenzeile hat. Dann steht der Hinweis «Zähler «…» hat an … keine
+> Werte geliefert» (bei mehreren «… Zähler haben an ganzen Tagen keine Werte geliefert») mit dem Knopf **«Zur
+> Zuordnung»**; die Details nennen je Zähler den Zeitraum ab dem Tag nach seinem letzten Wert und die Zahl der Tage
+> ohne Wert in den letzten 90 Tagen. Ein Tag mit einzelnen fehlenden Stunden
+> und ein Tag mit 0 kWh haben einen Wert und stehen dort nicht. Ein solcher Tag hat für den Zähler wie in Home Assistant
+> keinen Wert («—», der mittlere Fall im Kasten oben), auch solange die Lücke andauert; liefert er wieder, steht die Menge
+> der Lücke in der ersten Stunde danach.
+
+> **Monatswerte: hat der Zähler für abgeschlossene Monate eine Menge?** Für PV-Erzeugung, Einspeisung und Netzbezug prüft
+> diese Kategorie, ob ein zugeordneter Zähler für einen abgeschlossenen Monat ab seinem ersten Wert keine Menge hat und
+> auch kein Monatsabschluss das Feld trägt. Dann zeigt die Monatsansicht im Cockpit für das Feld «—», und der Hinweis
+> [Zähler hat für abgeschlossene Monate keinen Monatswert](#zaehler_ohne_monatswert) nennt das Feld, die Zeiträume und die
+> Zahl der Monate, mit dem Knopf **«Zur Zuordnung»**. Ein Monat mit 0 kWh hat einen Wert und steht dort nicht.
 
 ---
 
@@ -2967,17 +3069,22 @@ Zählerständen. eedc liest ihre Mengen deshalb aus den gespeicherten Stunden- u
 Typisch sind Tage vor dem ersten gespeicherten Zählerstand. Die Details nennen auch die Zahl der Tage mit der neuen
 Deckung. Ein Feld, dessen Statistik in Home Assistant (bei MQTT: dessen erster Zählerstand) erst später beginnt, macht
 einen Tag nicht mehr zu einem solchen Tag: vor seinem Beginn hat dieses Feld keinen Wert, die übrigen zählen aus den
-Kanälen weiter — wie in Home Assistant. Ein Tag **nach** dem ersten gespeicherten Zählerstand steht hier, wenn an ihm die
-Stundenwerte eines Zählers fehlen, der vorher schon geliefert hat: eine Lücke der Quelle.
+Kanälen weiter — wie in Home Assistant. Ein Tag **nach** dem ersten gespeicherten Zählerstand steht hier, wenn an ihm ein
+Zähler noch keinen gespeicherten Stand hat oder seinen ersten erst im Lauf des Tages, während die übrigen schon liefern.
+Eine Lücke eines Zählers, der schon geliefert hat, bringt keinen Tag hierher — ob er wieder liefert oder die Lücke bis
+heute andauert: ein Tag der Lücke zeigt für ihn den Teil bis zu seinem letzten Stand oder keinen Wert («—»), wie in Home
+Assistant.
 
 **Lösungsweg**
 1. Den Zeitraum in der Meldung ansehen. Tage vor dem ersten gespeicherten Zählerstand: nichts zu tun — das ist kein
    Fehler. Der Knopf **«Was gilt»** am Befund öffnet diesen Text.
-2. Tage danach: dort hat ein Zähler keine Stundenwerte geliefert — ein Fehler der Quelle, den du an der Quelle behebst.
-   Ist es ein PV-Zähler, steht im Daten-Checker dazu der Hinweis **«PV-Zähler «…» liefert seit … keine Stundenwerte»**
-   (bzw. «… hat an … Tagen keine Stundenwerte geliefert»): seinem Lösungsweg folgen
-   ([PV-Zähler liefert keine Stundenwerte](#pv_zaehler_ohne_stundenwerte)). Bei einem anderen Zähler dieselben Schritte:
-   in Home Assistant die Statistik des Sensors prüfen, bei einem Zähler über MQTT die Publisher-Automation.
+2. Tage danach: dort beginnt ein Zähler später als die übrigen. Hat ein Zähler, der schon geliefert hat, eine Lücke,
+   steht der Tag nicht hier; die Lücke ist ein Fehler der Quelle, den du an der Quelle behebst. Ist es ein PV-Zähler,
+   steht im Daten-Checker dazu der Hinweis **«PV-Zähler «…» liefert seit … keine Stundenwerte»** (bzw. «… hat an …
+   Tagen keine Stundenwerte geliefert»): seinem Lösungsweg folgen
+   ([PV-Zähler liefert keine Stundenwerte](#pv_zaehler_ohne_stundenwerte)). Bei einem anderen Zähler steht dort der
+   Hinweis **«Zähler «…» hat an … keine Werte geliefert»** (bei mehreren «… Zähler haben an ganzen Tagen keine Werte
+   geliefert»): seinem Lösungsweg folgen ([Zähler liefert an ganzen Tagen keine Werte](#zaehler_ohne_tageswerte)).
 3. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — die Zeile bleibt, solange es solche Tage gibt; sie macht
    sichtbar, welche Tage noch aus den gespeicherten Werten rechnen.
 
@@ -2991,6 +3098,8 @@ schätzt die fehlenden Stunden nicht und verteilt keine Menge, wie Home Assistan
 Ein PV-Zähler der Anlage — ein PV-Modul, ein Balkonkraftwerk oder der Anlagenzähler «PV gesamt» — hatte an mindestens einem
 ganzen Tag der letzten 90 Tage für keine Stunde mit Sonne einen Stundenwert, obwohl er davor schon Werte geliefert hat. Die
 Meldung nennt den Zähler und, solange die Lücke andauert, seit wann; die Details nennen jeden Zeitraum mit Beginn und Ende.
+Der Beginn ist die Stunde nach dem letzten Wert des Zählers, auch wenn das länger als 90 Tage her ist; die Zahl der Tage
+zählt dann nur die letzten 90 Tage («89 der letzten 90 Tage»).
 Die Nacht zählt nicht — ein Wechselrichter, der nachts abschaltet, ist kein Ausfall —, und ein Zähler, der 0 kWh meldet
 (Winter, Schnee), liefert Werte. Der heutige Tag zählt erst, wenn seine Stunden mit Sonne vorbei sind.
 
@@ -3007,15 +3116,85 @@ Daten-Checkers die Prüfung als «nicht ausführbar» mit dem Grund.
    oder die Integration neu laden.
 3. Bei einem Zähler über MQTT: die Publisher-Automation prüfen — läuft sie noch, liefert ihre Quelle?
 4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — liefert der Zähler wieder Stundenwerte, nennt die Meldung keinen
-   laufenden Ausfall mehr. Ein abgeschlossener Zeitraum bleibt in der Zeile, bis er 90 Tage zurückliegt: so lange zählen ihn
-   auch die Prognosegüte und die Spanne.
+   laufenden Ausfall mehr. Ein abgeschlossener Zeitraum bleibt in der Zeile, bis er 90 Tage zurückliegt.
 
 **Was ohne Handlung gilt**
 eedc schätzt die fehlenden Stunden nicht und verteilt keine Menge: wie in Home Assistant steht die Menge einer Lücke in der
-ersten Stunde, die der Zähler wieder liefert, und die Tage der Lücke tragen für ihn 0 kWh. So gehen sie auch in die
-Prognosegüte, den Nutzen der Korrektur und die Spanne der Prognose ein. Solange der Zähler nichts liefert, zählt eedc für
-ihn 0 kWh, wie Home Assistant; ist er der einzige PV-Zähler der Anlage, steht der Export-Sensor «Prognose-Abweichung heute»
-ab der ersten Sonnenstunde auf −100 %.
+ersten Stunde, die der Zähler wieder liefert. Ein abgeschlossener Tag, für den der Zähler keine Zeile führt, hat für ihn
+keinen Wert («—») und zählt in der Prognosegüte, im Nutzen der Korrektur und in der Spanne der Prognose nicht. Am laufenden
+Tag gilt dasselbe: hat kein PV-Zähler der Anlage heute einen Stundenwert geliefert, zeigt «Bis jetzt» «—», und
+die Export-Sensoren «Prognose-Abweichung heute» und «Prognose-Abweichung auffällig» sind in Home Assistant «unbekannt» statt
+−100 %. Eine gemessene 0 bleibt 0.
+
+#### Zähler liefert an ganzen Tagen keine Werte <a name="zaehler_ohne_tageswerte"></a>
+
+**Was eedc sieht**
+Ein Zähler der Anlage — Netzbezug, Einspeisung, Ladung oder Entladung des Speichers, Ladung der Wallbox, Strom der
+Wärmepumpe oder ein sonstiger Erzeuger oder Verbraucher — hatte an mindestens einem ganzen Tag der letzten 90 Tage keinen
+einzigen Stundenwert, obwohl er davor schon Werte geliefert hat. Die Meldung nennt den Zähler (bei mehreren ihre Zahl); die
+Details nennen je Zähler den Zeitraum («seit …», wenn die Tage ohne Wert eine Lücke bilden, die andauert; sonst «von … bis …», bei andauernder Lücke mit «, dauert an») und die Zahl der Tage
+ohne Wert. Der Zeitraum beginnt am Tag nach dem letzten Wert des Zählers, auch wenn das länger als 90 Tage her ist; die
+Zahl der Tage zählt dann nur die letzten 90 Tage («89 der letzten 90 Tage»). Ein Tag, an dem nur einzelne Stunden fehlen, hat einen Wert und steht hier nicht; ebenso ein Tag, an dem der
+Zähler 0 kWh meldet. Der heutige Tag zählt erst, wenn er vorbei ist. PV-Zähler nennt der Hinweis
+[PV-Zähler liefert keine Stundenwerte](#pv_zaehler_ohne_stundenwerte).
+
+eedc prüft das nur, solange es die Werte des Zählers übernimmt: bei einem Sensor aus Home Assistant, wenn die
+Langzeitstatistik erreichbar ist, bei einem Zähler über MQTT, wenn der Empfang verbunden ist. Sonst zählt der Kopf des
+Daten-Checkers die Prüfung als «nicht ausführbar» mit dem Grund.
+
+**Lösungsweg**
+1. Am Befund **«Zur Zuordnung»** klicken — [Datenquellen](eedc:/einstellungen/datenquellen) (*Einstellungen → Datenquellen*)
+   öffnet sich beim Feld des Zählers mit den meisten Tagen ohne Wert. Prüfen, ob dort der Sensor bzw. das MQTT-Topic steht,
+   das diese Menge misst. Für einen weiteren Zähler aus den Details sein Feld in derselben Seite aufsuchen.
+2. Bei einem Sensor aus Home Assistant: in Home Assistant unter *Einstellungen → Werkzeuge → Statistik* (ältere Versionen:
+   *Entwicklerwerkzeuge → Statistik*) den Sensor aus den Details suchen. Fehlt er dort, meldet Home Assistant ein Problem mit
+   ihm oder zeigt der Sensor «Nicht verfügbar», das an seiner Integration beheben — etwa das Gerät wieder verbinden oder die
+   Integration neu laden.
+3. Bei einem Zähler über MQTT: die Publisher-Automation prüfen — läuft sie noch, sendet sie eine Zahl? Ein Text wie
+   «unavailable» oder «unknown» ist kein Zählerstand; eedc schreibt für ihn keinen Stand, bis wieder eine Zahl kommt.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — liefert der Zähler wieder Werte, nennt die Zeile keinen laufenden
+   Ausfall mehr. Ein abgeschlossener Zeitraum bleibt in der Zeile, bis er 90 Tage zurückliegt.
+
+**Was ohne Handlung gilt**
+eedc schätzt die fehlenden Stunden nicht und verteilt keine Menge: wie in Home Assistant hat ein Tag, für den der Zähler
+keine Zeile führt, für ihn keinen Wert («—») — auch solange die Lücke andauert —, und die Menge der Lücke steht in der
+ersten Stunde, die der Zähler wieder liefert. Die Summe eines Monats mit Ausfall und Rückkehr bleibt dieselbe. Ein gespeicherter Monatsabschluss geht weiter vor.
+
+#### Zähler hat für abgeschlossene Monate keinen Monatswert <a name="zaehler_ohne_monatswert"></a>
+
+**Was eedc sieht**
+Einem Feld der Monatsansicht — PV-Erzeugung, Einspeisung oder Netzbezug — ist ein Zähler zugeordnet, aber für mindestens
+einen abgeschlossenen Monat zeigt die Monatsansicht im Cockpit für das Feld «—»: die Quelle führt für den Monat keine Menge, und es gibt
+keinen Monatsabschluss mit dem Feld. Gezählt wird ab dem Monat, in dem der Zähler seinen ersten Wert geliefert hat; frühere
+Monate und der laufende Monat stehen hier nicht. Ein Monat, für den der Zähler 0 kWh meldet, hat einen Wert und steht hier
+nicht. Die Meldung nennt das Feld (bei mehreren ihre Zahl); die Details nennen je Feld den Zähler, die Zeiträume und die
+Zahl der Monate ohne Wert. Am «—» des Monats steht in der Monatsansicht im Cockpit das Symbol «siehe Daten-Checker», in der
+Jahresansicht über dem Vergleich (IST, Vorjahr, Ø) neben dem Hinweis «Summe unvollständig».
+
+Eine gespeicherte Monatszeile, die Einspeisung oder Netzbezug nicht führt, nennt der Hinweis
+[Einspeisung oder Netzbezug nicht erfasst](#md_feld_nicht_erfasst) — ein Monat steht nur in einem der beiden Hinweise, und
+das Symbol am «—» zeigt auf den, der ihn nennt.
+
+eedc prüft das auch, wenn Home Assistant gerade nicht erreichbar ist: der Hinweis nennt die Monate, die die Monatsansicht im
+Cockpit in diesem Moment ohne Wert zeigt.
+
+**Lösungsweg**
+1. Am Befund **«Zur Zuordnung»** klicken — [Datenquellen](eedc:/einstellungen/datenquellen) (*Einstellungen → Datenquellen*)
+   öffnet sich beim Feld mit den meisten Monaten ohne Wert. Prüfen, ob dort der Sensor bzw. das MQTT-Topic steht, das
+   diese Menge misst. Für ein weiteres Feld aus den Details seinen Zähler in derselben Seite aufsuchen.
+2. Bei einem Sensor aus Home Assistant: in Home Assistant unter *Einstellungen → Werkzeuge → Statistik* (ältere Versionen:
+   *Entwicklerwerkzeuge → Statistik*) den Sensor suchen und prüfen, ob er für die genannten Monate Werte führt. Bei einem
+   Zähler über MQTT: prüfen, ob die Publisher-Automation in diesen Monaten Zählerstände gesendet hat.
+3. Fehlt die Menge in Home Assistant bzw. an der Quelle, kann der Monatsabschluss sie tragen: unter
+   [Monatsdaten](eedc:/einstellungen/daten?block=monatsdaten) (*Einstellungen → Daten → Monatsdaten*) beim Monat
+   „Erfassen“ wählen, den gemessenen Wert eintragen und mit „Monat erfassen & abschließen“ speichern — hat der Monat schon
+   Werte, das Stift-Symbol und „Speichern & abschließen“.
+4. Erneut prüfen: im Daten-Checker **«Aktualisieren»** — der Monat ist aus der Zeile verschwunden.
+
+**Was ohne Handlung gilt**
+eedc schätzt die Menge nicht und verteilt nichts: wie in Home Assistant hat ein Monat, für den der Zähler keine Menge führt,
+für das Feld keinen Wert («—»). Die Summen des Jahres zählen nur die Monate mit Wert und sind als unvollständig
+beschriftet. Ein gespeicherter Monatsabschluss geht vor.
 
 ### 4.7 Energieprofil – Plausibilität <a name="47-energieprofil--plausibilitaet"></a>
 

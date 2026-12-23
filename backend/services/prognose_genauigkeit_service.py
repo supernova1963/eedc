@@ -19,7 +19,8 @@ und die Abweichungs-Ampel des HA-Exports (S3/P6, ``eedc_mae_prozent``):
    * ``abend`` — die eingefrorenen Abendstände: OpenMeteo ``pv_prognose_final_kwh`` (Fallback
      ``pv_prognose_kwh``, roh und **ungekappt**), eedc ``pv_prognose_eedc_final_kwh`` (seit N-782),
      Solcast ``solcast_prognose_kwh`` (letzter Schreiber, tagsüber per Satellit nachgeführt),
-     SFML ``sfml_prognose_kwh``.
+     SFML ``sfml_prognose_kwh``. (Die Güte nimmt SFML und NoxCast aus der Mitschrift, NoxCast am Abend mit
+     «Prognose heute» — :data:`ABEND_AUS_FESTEM_TAGESWERT`, N-880.)
 
    Wo kein Wert aufgezeichnet ist, steht ``None`` — „nicht erhoben", keine Rückrechnung, kein
    Rückfall auf einen anderen Stand (N-547-Haltung).
@@ -180,6 +181,10 @@ GUETE_QUELLEN: tuple[str, ...] = ("eedc", "openmeteo", "solcast", "sfml", "noxca
 HA_INTEGRATIONEN: tuple[str, ...] = ("solcast", "sfml", "noxcast")
 #: K3-3 Punkt 2: diese Quellen nehmen alle vier Stände aus der Mitschrift (``prognose_staende``), die übrigen nur «Morgen».
 NUR_MITSCHRIFT: tuple[str, ...] = ("sfml", "noxcast")
+#: N-880: diese Quellen gehen am Stand «Abend» mit dem festen Tageswert der Mitschrift ein (``modell_tag_kwh`` =
+#: «Prognose heute», von NoxCast um 6 Uhr festgeschrieben), nicht mit ``kwh`` («Erwartung heute» — abends der gezählte
+#: Ertrag der Quelle). Ein Tag ohne diesen Wert fehlt (ältere Stände tragen ihn nicht; nichts wird nachgefüllt).
+ABEND_AUS_FESTEM_TAGESWERT: tuple[str, ...] = ("noxcast",)
 #: Die Stände der Güte (K3-3) und der Zeitpunkt der Tageszeile, den «Vortag», «Mittag», «Abend» lesen (N-782).
 Stand = Literal["vortag", "morgen", "mittag", "abend"]
 STAENDE: tuple[str, ...] = ("vortag", "morgen", "mittag", "abend")
@@ -295,7 +300,8 @@ async def _prognose_je_tag(db, anlage_id: int, quelle: str, stand: str, tageszei
                            mit_staenden: set[str]) -> dict[date, float]:
     """Die Prognose ``P`` einer Quelle je Tag zum Stand (K3-3 Punkt 2): ``eedc``/``openmeteo``/``solcast`` «Vortag»,
     «Mittag», «Abend» aus der Tageszeile (:func:`prognosen_zum_zeitpunkt`), «Morgen» und jeder Stand von ``sfml``/``noxcast``
-    aus der Mitschrift (Lesestellen in ``prognose_staende``). Kein Wert ⇒ der Tag fehlt."""
+    aus der Mitschrift (Lesestellen in ``prognose_staende``); «Abend» von ``noxcast`` ist «Prognose heute» des letzten
+    Stands mit diesem Wert (:data:`ABEND_AUS_FESTEM_TAGESWERT`, ``stand_abend_fest``, N-880). Kein Wert ⇒ der Tag fehlt."""
     from backend.services import prognose_staende as ps
 
     if stand != "morgen" and quelle not in NUR_MITSCHRIFT:
@@ -304,13 +310,14 @@ async def _prognose_je_tag(db, anlage_id: int, quelle: str, stand: str, tageszei
         return {d: v for d, v in werte.items() if v is not None}
     if quelle not in mit_staenden:
         return {}
-    lesen = {"vortag": ps.stand_vortag, "morgen": ps.stand_morgen, "mittag": ps.stand_mittag,
-             "abend": ps.stand_abend}[stand]
+    fest = stand == "abend" and quelle in ABEND_AUS_FESTEM_TAGESWERT
+    lesen = ps.stand_abend_fest if fest else {"vortag": ps.stand_vortag, "morgen": ps.stand_morgen,
+                                               "mittag": ps.stand_mittag, "abend": ps.stand_abend}[stand]
     out: dict[date, float] = {}
     for tz in tageszeilen:
         s = await lesen(db, anlage_id, quelle, tz.datum)
         if s is not None:
-            out[tz.datum] = s.kwh
+            out[tz.datum] = s.modell_tag_kwh if fest else s.kwh
     return out
 
 
@@ -413,7 +420,8 @@ async def guete_tabellen(db, anlage_id: int, tageszeilen: Sequence, ist_je_tag: 
     Ein Tag zählt mit Tagesvergleich (nicht in ``ohne_vergleich``) und Ist; eine Zeile entsteht, wenn sie an mindestens
     einem solchen Tag einen Wert hat. ``quellen``: das Ergebnis von :func:`quellen_der_anlage` — eine nicht gezählte
     Quelle (Grund gesetzt) wird **vor** der Bildung der gemeinsamen Tage verworfen (F-21) und ändert weder «Tage» noch einen
-    Tagesfehler. Ein Tag in einer Lücke des PV-Zählers bleibt Ertrag 0 wie in Home Assistant (F-23).
+    Tagesfehler. Ein Tag, für den der PV-Zähler keine Zeile führt, hat kein Ist und zählt nicht (HP-1, docs/HA-PARITAET.md;
+    bis 18.12.2026 Ertrag 0, F-23); die Menge der Lücke steht am ersten Tag mit Zeile.
     """
     from backend.services.prognose_staende import quellen_mit_staenden
 
@@ -465,14 +473,18 @@ def korrektur_nutzen_je_monat(tageszeilen: Sequence, ist_je_tag: dict, ohne_verg
 # Eine Lesart (Auftrag Sitzung 6, Punkt 0): das Tages-Ist nur über ``pv_ist_gemessen_je_tag``, die Tage über
 # ``tage_ohne_tagesvergleich``; Kalender und Lagen zählen über die gemeinsamen Tage der Güte-Tabellen desselben Stands und
 # Zeitraums (Kalender und erste Gruppierung: Tabelle «Prognosegüte»; zweite Gruppierung: «Quellen-Vergleich») — nie über
-# ``tage[]`` der alten Felder. Ein Tag in einer Lücke des PV-Zählers bleibt Ertrag 0 wie in Home
-# Assistant (F-23); «kein Ist» heißt nur: kein PV-Schlüssel.
+# ``tage[]`` der alten Felder. Ein Tag, für den der PV-Zähler keine Zeile führt, hat kein Ist (HP-1, docs/HA-PARITAET.md;
+# bis 18.12.2026 Ertrag 0, F-23); «kein Ist» heißt: kein PV-Schlüssel bzw. kein Zähler der Bilanz mit Zeile.
 
 #: Gründe, aus denen ein Kalendertag keine Abweichung trägt (O-7).
 GRUND_KEIN_IST = "kein_ist"                          # keine Tageszeile oder kein PV-Schlüssel (Punkt 0)
 GRUND_OHNE_TAGESVERGLEICH = "ohne_tagesvergleich"    # Mitternachtsbündel oder verworfene PV (Zählerlücken wie HA)
 GRUND_KEINE_PROGNOSE = "keine_prognose"              # die Quelle nennt für den Tag keinen Wert zum Stand
 GRUND_NICHT_GEMEINSAM = "nicht_in_allen_zeilen"      # eine andere Zeile der Tabelle hat an dem Tag keinen Wert
+#: HP-3 (docs/HA-PARITAET.md): der PV-Zähler deckt den Tag nicht ganz (Lücke am Rand) — kein Vergleichstag; statt
+#: ``kein_ist`` in den Tagen neben der Güte (``tage_der_tabelle``), im Fehlerkalender (``kalender_der_quelle``) und in den
+#: «Ständen eines Tages» (``api/routes/prognose_guete.py::get_staende``, Feld ``ist_grund``).
+GRUND_RANDLUECKE = "pv_randluecke"
 
 
 @dataclass(frozen=True)
@@ -540,7 +552,8 @@ def _grund_ohne_abweichung(g: GueteGrundlage, reihe: Optional[dict], tag: date) 
     return GRUND_NICHT_GEMEINSAM
 
 
-def tage_der_tabelle(g: GueteGrundlage) -> list[tuple[date, Optional[float], Optional[str], dict]]:
+def tage_der_tabelle(g: GueteGrundlage, *, randluecke: frozenset
+                     ) -> list[tuple[date, Optional[float], Optional[str], dict]]:
     """O-5 (Tages-Ist neben der Güte, Stufe C4) — je Kalendertag des Fensters ``(Tag, gemessenes Ist, Grund, Prognose je
     Zeile)``. Grund ``None`` genau an den gemeinsamen Tagen der Tabelle «Prognosegüte» (Mindestfall); sonst der Grund wie im
     Kalender, gefragt an den Zeilen dieser Tabelle: ohne jede Zeile mit Wert ``keine_prognose``, mit einer
@@ -548,7 +561,12 @@ def tage_der_tabelle(g: GueteGrundlage) -> list[tuple[date, Optional[float], Opt
     ein Tag mit gemessenen 0 kWh steht mit 0. Kein Tag fällt heraus. Die Prognose je Zeile kommt an den Tagen mit
     Tagesvergleich und Ist aus jeder Zeile beider Tabellen (``tabellen.reihen`` — der 7-Tage-Vergleich liest auch die fremden
     Quellen); an den übrigen Tagen (O-10) die Prognose jeder gezählten Quelle zum selben Stand (``prognosen_ungezaehlt``) —
-    die Vergleichsgrößen «wie gestern» und «Monatsmittel» stehen nur an Tagen mit Ist."""
+    die Vergleichsgrößen «wie gestern» und «Monatsmittel» stehen nur an Tagen mit Ist.
+
+    ``randluecke`` (HP-3, docs/HA-PARITAET.md): die Tage, an denen der PV-Zähler eine Zeile führt, den Tag aber nicht ganz
+    deckt (``pv_ist_heute.pv_randluecke_tage(mit_wert=True)``) — sie tragen ``pv_randluecke`` statt ``kein_ist``. Das Ist
+    bleibt das gezählte (``None``, kein Vergleichstag): die Tabelle liest den Wert wie Cockpit → Tag nicht ein zweites Mal.
+    Güte, Spanne, Lernfaktor und Korrekturprofil sind davon nicht berührt."""
     gemeinsam = set(g.mindestfall.gemeinsame_tage)
     reihen_mf = g.mindestfall.reihen.values()
     out = []
@@ -560,16 +578,21 @@ def tage_der_tabelle(g: GueteGrundlage) -> list[tuple[date, Optional[float], Opt
         # «Prognosegüte» einen hat.
         mit_wert = any(tag in r for r in reihen_mf)
         grund = None if tag in gemeinsam else _grund_ohne_abweichung(g, {tag: None} if mit_wert else None, tag)
+        if grund == GRUND_KEIN_IST and tag in randluecke:
+            grund = GRUND_RANDLUECKE
         out.append((tag, g.ist_je_tag.get(tag), grund, werte))
         tag += timedelta(days=1)
     return out
 
 
-def kalender_der_quelle(g: GueteGrundlage, quelle: str) -> list[tuple[date, Optional[float], Optional[str], Optional[str]]]:
+def kalender_der_quelle(g: GueteGrundlage, quelle: str, *, randluecke: frozenset
+                        ) -> list[tuple[date, Optional[float], Optional[str], Optional[str]]]:
     """O-7 — je Kalendertag des Fensters ``(Tag, P − I in kWh, Stufe, Grund)`` der Zeile ``quelle``: Abweichung und Stufe
     (Layer ``kalender_tag``) genau an den Tagen, an denen jede Zeile der Tabelle «Prognosegüte» **und** die Quelle einen
     Wert haben — für eedc und den Wetterdienst ohne Korrektur (Zeilen der Tabelle) sind das ihre gemeinsamen Tage; sonst der
-    Grund. Die Quelle selbst kann eine fremde sein (Quelle der Seite)."""
+    Grund. Die Quelle selbst kann eine fremde sein (Quelle der Seite). ``randluecke`` (HP-3): dieselbe Menge wie
+    ``tage_der_tabelle`` — ein Tag, an dem der PV-Zähler eine Zeile führt, den Tag aber nicht ganz deckt, trägt
+    ``pv_randluecke`` statt ``kein_ist``; Abweichung und Stufe bleiben ``None`` (kein Vergleichstag)."""
     from backend.core.berechnungen.prognose_genauigkeit import kalender_tag
 
     reihe = g.tabellen.reihen.get((quelle, "quelle"))
@@ -581,7 +604,8 @@ def kalender_der_quelle(g: GueteGrundlage, quelle: str) -> list[tuple[date, Opti
             abweichung, stufe = kalender_tag(reihe[tag], g.tabellen.ist[tag])
             out.append((tag, abweichung, stufe, None))
         else:
-            out.append((tag, None, None, _grund_ohne_abweichung(g, reihe, tag)))
+            grund = _grund_ohne_abweichung(g, reihe, tag)
+            out.append((tag, None, None, GRUND_RANDLUECKE if grund == GRUND_KEIN_IST and tag in randluecke else grund))
         tag += timedelta(days=1)
     return out
 

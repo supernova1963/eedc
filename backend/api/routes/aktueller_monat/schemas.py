@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import NamedTuple, Optional
 from pydantic import BaseModel, Field, computed_field
 from backend.services.waerme_klima_block import WpGeraetZeile, WpMoeglichZeile
+from backend.api.routes.energie_profil._shared import BefundVerweisResponse
 from backend.core.berechnungen import anteilig, autarkie_prozent, einspeise_erloes_euro
 from backend.core.berechnungen import bkw_finanz as _bkw
 from backend.core.berechnungen import pv_anteil_ladung as _pv_anteil
@@ -164,6 +165,10 @@ class AktuellerMonatResponse(BaseModel):
     #: jeder abgeleiteten Kachel denselben Grund zu wiederholen wäre genau die
     #: Strich-Flut, gegen die die D-Sicht gebaut ist (WK-16ab/E-2).
     datenlage_gruende: dict[str, str] = {}
+    #: HP-1 (Harte Regel «Zähler und HA-Parität»): je Basis-Größe ohne Wert das Symbol «siehe Daten-Checker» am «—» —
+    #: Code, Schwere und Zeile des Befunds, der den Monat nennt (``zaehler_ohne_monatswert`` oder ``md_feld_nicht_erfasst``;
+    #: ``services/daten_checker/zaehler_ohne_monatswert.MonatsDeckung.verweis``). Ohne deckenden Befund kein Eintrag.
+    datenlage_verweise: dict[str, BefundVerweisResponse] = {}
 
     # Energie-Bilanz (kWh)
     pv_erzeugung_kwh: Optional[float] = None
@@ -252,6 +257,14 @@ class AktuellerMonatResponse(BaseModel):
     # (Spread-SoT), aufgesammelt statt zweitgerechnet.
     speicher_ersparnis_euro: Optional[float] = None
     hat_speicher: bool = False
+    # Etappe 1 Lauf 11 (Harte Regel «Zähler und HA-Parität» Nr. 6) — nur im Jahr-Kopf (`cockpit/jahr`), im Monat `None`:
+    # die Eingänge des Solar-Anteils paarweise (R-Q: Σ Ladung und Σ Netzladung über die Monate, die beide tragen, mit
+    # Fenster; `_falte_speicher`) und die Zahl der Monate mit Speicher in Betrieb, denen Ladung und Entladung fehlen
+    # (`services/jahres_aggregat.baue_jahr`) — die Gesamtzeile der Speicher-Tabelle heißt dann «unvollständig».
+    speicher_solaranteil_ladung_kwh: Optional[float] = None
+    speicher_solaranteil_netzladung_kwh: Optional[float] = None
+    speicher_solaranteil_fenster: Optional[str] = None
+    speicher_monate_ohne_wert: Optional[int] = None
 
     # Päckchen BB (9.11.2026, Z-Client-Halt H1): Bilanz, Verlust, Wirkungsverluste und Solar-Anteil des Speichers aus
     # den Feldern DIESER Antwort (Monat, Jahr-Kopf nach der Faltung, Jahr-Monate) — Layer `speicher_bilanz`; bis dahin
@@ -315,7 +328,13 @@ class AktuellerMonatResponse(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def speicher_solaranteil_prozent(self) -> Optional[float]:
-        """Solar-Anteil der Ladung (Spalte der Speicher-Tabelle in *Cockpit → Jahr*); ohne Netzladung `None`."""
+        """Solar-Anteil der Ladung (Spalte der Speicher-Tabelle in *Cockpit → Jahr*); ohne Netzladung `None`.
+
+        Im Zeitraum (``falte_zeitraum``, ``monat=0``) paarweise (R-Q, Etappe 1 Lauf 11): aus Σ Ladung und Σ Netzladung
+        über genau die Monate, die beide tragen; trägt kein Monat beide ⇒ `None`."""
+        if self.monat == 0:
+            return _speicher.speicher_solaranteil_prozent(
+                self.speicher_solaranteil_ladung_kwh, self.speicher_solaranteil_netzladung_kwh)
         return _speicher.speicher_solaranteil_prozent(self.speicher_ladung_kwh, self.speicher_ladung_netz_kwh)
 
     # Komponenten — Wärmepumpe
@@ -498,6 +517,9 @@ class AktuellerMonatResponse(BaseModel):
     emob_verbrauch_100km: Optional[float] = None
     emob_verbrauch_quelle: str = "keine"
     emob_ladung_pv_kwh: Optional[float] = None       # PV-Anteil der Ladung
+    #: N-878 (Entscheid Gernot 17.12.2026, E-11b): die Heimladung, deren PV-Teil einen Wert trägt — der Nenner von
+    #: ``emob_pv_anteil_prozent``. Im Monat die Heimladung oder ``None`` («kein Wert»), im Jahr die Σ der Monate mit Wert.
+    emob_ladung_mit_pv_wert_kwh: Optional[float] = None
     emob_ladung_netz_kwh: Optional[float] = None     # Netz-Anteil
     emob_ladung_extern_kwh: Optional[float] = None   # Extern (Ladesäule o.ä.)
     emob_v2h_kwh: Optional[float] = None             # V2H-Rückspeisung
@@ -520,7 +542,12 @@ class AktuellerMonatResponse(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def emob_pv_anteil_prozent(self) -> Optional[float]:
-        return _pv_anteil.pv_anteil_prozent(self.emob_ladung_pv_kwh, self.emob_ladung_kwh)
+        # N-878: nur die Ladung mit PV-Wert im Nenner (Monate ohne Wert zählen nicht, E-11b). Trägt der PV-Teil einen
+        # Wert, aber keine Antwort den Nenner (Antwort ohne das Feld gebaut), gilt die Ladung wie bisher.
+        nenner = self.emob_ladung_mit_pv_wert_kwh
+        if nenner is None and self.emob_ladung_pv_kwh is not None:
+            nenner = self.emob_ladung_kwh
+        return _pv_anteil.pv_anteil_prozent(self.emob_ladung_pv_kwh, nenner)
 
     # Komponenten — BKW
     bkw_erzeugung_kwh: Optional[float] = None
@@ -728,7 +755,7 @@ class AktuellerMonatResponse(BaseModel):
     # Grundlast (Nacht-Sockel; R12-1 ersetzt PVGIS-SOLL/IST). `grundlast_kwh` ist
     # additiv → Cockpit/Jahr summiert die Monate (analog soll_pv_kwh).
     grundlast_kw: Optional[float] = None              # Median der Nacht-Stunden-Leistung
-    grundlast_kwh: Optional[float] = None             # geschätzte Grundlast-Energie (kW × 24 × Tage)
+    grundlast_kwh: Optional[float] = None             # geschätzte Grundlast-Energie (kW × 24 × Tage, laufender Monat bis zur vollen Stunde)
     grundlast_anteil_prozent: Optional[float] = None  # Anteil am Gesamtverbrauch
 
     # Betriebskosten (anteilig, Σ betriebskosten_jahr / 12 der im Monat aktiven Investitionen — N-602)

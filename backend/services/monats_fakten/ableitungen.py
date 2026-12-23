@@ -19,6 +19,7 @@ from backend.core.berechnungen import (
 )
 from backend.core.berechnungen.bkw_finanz import BkwEigenverbrauchsAnteil, bkw_eigenverbrauch_anteil
 from backend.core.berechnungen.pv_verteilung import eigenverbrauch_ohne_verluste_kwh
+from backend.core.berechnungen.speicher_bilanz import SpeicherPaarSummen, speicher_paar_summen
 from backend.services.eauto_wirtschaftlichkeit import ART_GEMESSEN, ART_REST
 from backend.services.finanz_zeilen import FinanzZeileEingabe
 from backend.services.monats_fakten.fakten import EmobFakten, MonatsFakt, MonatsSchluessel
@@ -73,12 +74,17 @@ async def ist_pv_ladeanteil_prozent(
     niemandem gemeldet wird. Das ist ein eigener offener Fund (**N-201**,
     fehlende Plausibilitätsregel im Daten-Checker).
 
+    ⚠ **Nur Monate mit PV-Wert** (N-878, Fachregel E-11b, Entscheid Gernot 17.12.2026): der Nenner ist
+    ``EmobFakten.ladung_mit_pv_wert_kwh`` — die Ladung, deren PV-Teil einen Wert trägt (erfasst, auch 0, oder
+    abgeleitet). Eine Ladung ohne Wert zählte bis dahin als 0 % PV und zog den Anteil nach unten.
+
     Returns:
-        ``0…100``, oder ``None``, wenn im Zeitraum keine Heimladung stattfand —
-        „keine Aussage", nicht 0 %.
+        ``0…100``, oder ``None``, wenn im Zeitraum keine Heimladung mit PV-Wert
+        stattfand — „keine Aussage", nicht 0 %; der Aufrufer fällt dann auf
+        seinen Rückfall (``roi_standalone.py``: Vorgabe der E-Auto-Parameter).
     """
     fakten = await lade_monats_fakten(db, anlage_id, von=von, bis=bis)
-    ladung = sum(f.emob.ladung_kwh for f in fakten)
+    ladung = sum(f.emob.ladung_mit_pv_wert_kwh for f in fakten)
     if ladung <= 0:
         return None
     return sum(f.emob.ladung_pv_kwh for f in fakten) / ladung * 100
@@ -341,6 +347,45 @@ def bewertbare_wandlungsverluste_aus_fakten(fakten: Iterable[MonatsFakt]) -> flo
         bewertbare_wandlungsverluste_kwh(f.erzeugung.wandlungsverluste_kwh, f.erzeugung.verluste_grund)
         for f in fakten
     )
+
+
+def speicher_entladung_mit_wert(fakt: MonatsFakt) -> Optional[float]:
+    """Die Entladung des Monats, wenn sie einen Wert hat — auch 0 (Harte Regel «Zähler und HA-Parität» Nr. 2 c): die
+    Marke ``speicher_entladung`` in ``meta.mengen_mit_wert`` (Monatsabschluss oder Zeile der Tage, der Monatsabschluss
+    geht vor, ``bau._marken_aus_tagen``) oder eine Menge über 0; sonst ``None`` (Nr. 2 b). Eingang von ``vollzyklen``."""
+    e = fakt.speicher.entladung_kwh
+    return e if "speicher_entladung" in fakt.meta.mengen_mit_wert or e > 0 else None
+
+
+def pv_kwh_mit_wert(fakt: MonatsFakt) -> Optional[float]:
+    """Die PV-Erzeugung des Monats (Module + Balkonkraftwerk), wenn sie einen Wert hat — auch 0 (Harte Regel «Zähler und
+    HA-Parität» Nr. 2 c): die Marke ``pv`` in ``meta.mengen_mit_wert`` (``bau._mengen_mit_wert``) oder eine Menge über
+    0; sonst ``None`` (Nr. 2 b, Befund ``pv_erzeugung_fehlt_monate``). Dieselbe Regel wie Cockpit → Monat."""
+    pv = fakt.erzeugung.pv_kwh
+    return pv if "pv" in fakt.meta.mengen_mit_wert or pv > 0 else None
+
+
+def speicher_entladung_der_fakten(fakten: Iterable[MonatsFakt]) -> Optional[float]:
+    """Σ der Entladung über die Monate mit Wert (``speicher_entladung_mit_wert``); ``None``, wenn kein Monat einen Wert
+    trägt — eine Summe zählt die vorhandenen Werte (Nr. 6), ohne einen davon ist sie kein Wert."""
+    werte = [w for w in (speicher_entladung_mit_wert(f) for f in fakten) if w is not None]
+    return sum(werte) if werte else None
+
+
+def speicher_ladung_mit_wert(fakt: MonatsFakt) -> Optional[float]:
+    """Die Ladung des Monats, wenn sie einen Wert hat — auch 0 (Harte Regel Nr. 2 c): die Marke ``speicher_ladung`` in
+    ``meta.mengen_mit_wert`` oder eine Menge über 0; sonst ``None`` (Nr. 2 b). Dieselbe Regel wie die Entladung."""
+    lad = fakt.speicher.ladung_kwh
+    return lad if "speicher_ladung" in fakt.meta.mengen_mit_wert or lad > 0 else None
+
+
+def speicher_paar_der_fakten(fakten: Iterable[MonatsFakt]) -> SpeicherPaarSummen:
+    """Ladung, Entladung und Netzladung über genau die Monate, die Ladung UND Entladung mit Wert tragen (R-Q,
+    ``speicher_paar_summen``) — der Eingang des Wirkungsgrads im PDF-Jahresbericht wie am Speicher-Hub."""
+    return speicher_paar_summen([
+        (f.jahr, f.monat, speicher_ladung_mit_wert(f), speicher_entladung_mit_wert(f), f.speicher.netzladung_kwh)
+        for f in fakten
+    ])
 
 
 def pv_erzeugungs_monate(fakten: Iterable[MonatsFakt]) -> set[MonatsSchluessel]:

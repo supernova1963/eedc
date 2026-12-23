@@ -88,7 +88,9 @@ class NachhaltigkeitResponse(BaseModel):
     aequivalent_fluege_km: int
     co2_faktoren: Co2FaktorenAntwort
     monatswerte: list[NachhaltigkeitMonat]
-    autarkie_durchschnitt_prozent: float
+    #: Harte Regel «Zähler und HA-Parität» Nr. 6: Mittel über die Monate mit Autarkie; ohne einen solchen ``None``
+    #: («—»), nicht 0 %.
+    autarkie_durchschnitt_prozent: Optional[float]
     # B6/Y-4 (05.09.2026, SOLL §6 Präzisierung): die WP-CO₂ aus geschätzter Wärme
     # oder mit einem zweiten Erzeuger am Wärmezähler trägt ihren Vorbehalt —
     # dieselben Worte wie unter der Ersparnis in Hub und Cockpit. Bis dahin war
@@ -169,11 +171,11 @@ async def get_nachhaltigkeit(
                 fakt.erzeugung.verluste_grund,
             # N-736: und nur mit erfassten Netzfeldern (`meta.netz_erfasst`) — eine 0 ohne Herkunft ist keine Einspeisung.
             ) if fakt.meta.hat_zaehlerzeile and fakt.meta.netz_erfasst and fakt.meta.erzeuger_aktiv else 0.0,
-            wp_waerme_kwh=fakt.wp.waerme_kwh,
-            wp_strom_kwh=fakt.wp.strom_kwh,
-            # #263 K-2 (E-B): Kühlen ersetzt keine Heizung — sein Strom
-            # gehört nicht in die vermiedene Heiz-Emission.
-            wp_strom_kuehlen_kwh=fakt.wp.modus_strom_kuehlen_kwh,
+            # N-885 (N-88/F2b, N-256): nur die Geräte, die eine Heizung ersetzen — deren Wärme, Strom und Kühlstrom
+            # (#263 K-2, E-B: Kühlen ersetzt keine Heizung); dieselben drei Mengen wie `co2_bilanz_aus_fakt`.
+            wp_waerme_kwh=fakt.wp.waerme_mit_ersatz_kwh,
+            wp_strom_kwh=fakt.wp.strom_mit_ersatz_kwh,
+            wp_strom_kuehlen_kwh=fakt.wp.strom_kuehlen_mit_ersatz_kwh,
             emob_km=fakt.emob.km,
             # CO₂ wie Geld (Gernot 15.12.2026): ohne die Ladung der Hybride ohne erfasste km (E-19 Satz 3).
             emob_netz_ladung_kwh=emob_ladung_der_co2_bilanz(fakt.emob)[1],
@@ -231,7 +233,7 @@ async def get_nachhaltigkeit(
             (f.wp.abgrenzung_stoerung for f in fakten if f.wp.abgrenzung_stoerung), None,
         ),
     ) if co2_wp_total > 0 else None
-    autarkie_avg = autarkie_summe / autarkie_count if autarkie_count > 0 else 0
+    autarkie_avg = autarkie_summe / autarkie_count if autarkie_count > 0 else None
     aeq = co2_aequivalente(co2_gesamt)
 
     return NachhaltigkeitResponse(
@@ -246,6 +248,6 @@ async def get_nachhaltigkeit(
         aequivalent_fluege_km=int(aeq.fluege_km),
         co2_faktoren=Co2FaktorenAntwort(**vars(CO2_FAKTOREN)),
         monatswerte=monatswerte,
-        autarkie_durchschnitt_prozent=round(autarkie_avg, 1),
+        autarkie_durchschnitt_prozent=round(autarkie_avg, 1) if autarkie_avg is not None else None,
         co2_wp_vorbehalt=co2_wp_vorbehalt,
     )

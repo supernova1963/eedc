@@ -10,6 +10,7 @@ jeder Zeile sind Anwender-Verträge; die Reihenfolge der Meldungen ergibt sich a
 
 from typing import NamedTuple, Optional
 
+from backend.core.berechnungen.pv_verteilung import anlagenwert_ueber_geraeten_kwh, gemessene_module_mit_null
 from backend.core.field_definitions import get_speicher_netzladung_kwh
 from backend.core.zahlenformat import fmt_zahl
 from backend.models.anlage import Anlage
@@ -151,20 +152,58 @@ def _netzfelder_nicht_erfasst_ohne_zeile(kat, fakten, monate_mit_stunden: set[tu
 
     ``fakten``: die Monats-Fakten mit ``inkl_nur_tageswerte`` (eigener Aufruf im Orchestrator — die Fakten des Helfers
     ``_get_pv_erzeugung_map`` laden bewusst ohne das Flag, ``_helpers.py``)."""
-    from backend.services.monats_fakten import TAGESWERT_ZAEHLER
-
     ergebnisse: list[CheckErgebnis] = []
-    for f in fakten:
-        if f.meta.hat_zaehlerzeile or TAGESWERT_ZAEHLER not in f.meta.tageswert_gruppen:
-            continue
-        if not _hat_echte_tage(f, monate_mit_stunden):
-            continue
+    for f in _fakten_ohne_zeile_mit_tagen(fakten, monate_mit_stunden):
         prefix = f"{f.monat:02d}/{f.jahr}"
         ergebnisse += _netzfelder_nicht_erfasst(
             kat, prefix, einspeisung_erfasst=f.meta.einspeisung_erfasst,
             netzbezug_erfasst=f.meta.netzbezug_erfasst, ohne_zeile=True,
         )
     return ergebnisse
+
+
+def _fakten_ohne_zeile_mit_tagen(fakten, monate_mit_stunden: set[tuple[int, int]]):
+    """Die Monate ohne Monatszeile, die Prüfung 0 prüft (N-751): Tageswerte der Zählergruppe (``TAGESWERT_ZAEHLER``) und
+    echte Tage (``_hat_echte_tage``) — für den Befund (``_netzfelder_nicht_erfasst_ohne_zeile``) und für die Frage, ob er
+    einen Monat nennt (``netzfelder_nicht_erfasst_monate``)."""
+    from backend.services.monats_fakten import TAGESWERT_ZAEHLER
+
+    for f in fakten:
+        if f.meta.hat_zaehlerzeile or TAGESWERT_ZAEHLER not in f.meta.tageswert_gruppen:
+            continue
+        if _hat_echte_tage(f, monate_mit_stunden):
+            yield f
+
+
+def netzfelder_nicht_erfasst_monate(
+    monatsdaten: list[Monatsdaten], fakten, monate_mit_stunden: set[tuple[int, int]],
+) -> frozenset[tuple[str, int, int]]:
+    """Die ``(feld, jahr, monat)``, die der Befund ``md_feld_nicht_erfasst`` nennt — ohne den Befund zu bauen, für das
+    Symbol «siehe Daten-Checker» am «—» eines Monats (``zaehler_ohne_monatswert.MonatsDeckung``). Dieselben Prädikate
+    wie die Prüfung 0: mit Monatszeile ``netzfeld_ist_erfasst`` (wie im Orchestrator ``monatsdaten.py``), ohne Zeile die
+    Feld-Flags der Monats-Fakten der Monate aus ``_fakten_ohne_zeile_mit_tagen``. ``fakten``: mit ``inkl_nur_tageswerte``."""
+    from backend.services.monats_fakten import netzfeld_ist_erfasst
+
+    out: set[tuple[str, int, int]] = set()
+    for md in monatsdaten:
+        out |= {(_FELD_KEY[feld], md.jahr, md.monat) for _, feld, _ in _NETZFELDER_PRUEFUNG_0
+                if not netzfeld_ist_erfasst(md, _FELD_KEY[feld])}
+    for f in _fakten_ohne_zeile_mit_tagen(fakten, monate_mit_stunden):
+        erfasst = {"einspeisung_erfasst": f.meta.einspeisung_erfasst, "netzbezug_erfasst": f.meta.netzbezug_erfasst}
+        out |= {(_FELD_KEY[feld], f.jahr, f.monat) for flag, feld, _ in _NETZFELDER_PRUEFUNG_0 if not erfasst[flag]}
+    return frozenset(out)
+
+
+async def monate_mit_stunden(db, anlage_id: int) -> set[tuple[int, int]]:
+    """N-751: Monate mit mindestens einer Tageszeile, die Stunden trägt (``stunden_verfuegbar > 0``) — EINE Abfrage."""
+    from sqlalchemy import select
+
+    from backend.models.tages_energie_profil import TagesZusammenfassung
+
+    tage = (await db.execute(select(TagesZusammenfassung.datum).distinct().where(
+        TagesZusammenfassung.anlage_id == anlage_id, TagesZusammenfassung.stunden_verfuegbar > 0,
+    ))).scalars().all()
+    return {(d.year, d.month) for d in tage}
 
 
 def _speicher_index(
@@ -488,6 +527,50 @@ def _energiebilanz_negativ(
             # Bilanz rechnerisch positiv, aber Batterie-Daten fehlen → Warnung dass Wert unzuverlässig
             pass  # bereits durch Check 0 abgedeckt
     return ergebnisse
+
+
+def _anlagenwert_ueber_geraeten(kat, prefix: str, anlagenzeile: Monatsdaten, fakt) -> list[CheckErgebnis]:
+    """Prüfung 7 (N-881 Teil 2): der gespeicherte Anlagenwert liegt über der Summe der eigenen Werte aller PV-Quellen.
+
+    Nur in einem Monat mit gespeichertem Anlagenwert, in dem jede PV-Quelle einen eigenen Wert trägt (alle Module
+    «gemessen», kein Balkonkraftwerk mit Anteil am Anlagenwert) — dann rechnet eedc mit der Summe der Geräte (P7), und die
+    Differenz fiele ohne Satz weg. Ein Monat, den die Kanäle mit Anlagenzähler decken
+    (``erzeugung.wandlungsverluste_bezug_kwh``), gehört zur Regel (b) der Kategorie Messpunkt
+    (``messpunkt_zaehler_mehr_als_strings``) — kein Monat in beiden. Schwelle wie dort (``MEHR_ALS_STRINGS_PROZENT``).
+    Die Frage handelt VOM gespeicherten Feld (Empfängername ``anlagenzeile`` wie ``pv_sprung``)."""
+    from backend.services.daten_checker.datenquelle.messpunkt import MEHR_ALS_STRINGS_PROZENT
+
+    if fakt is None or anlagenzeile.pv_erzeugung_kwh is None:
+        return []
+    erz = fakt.erzeugung
+    module = erz.pv_je_modul
+    bkw = fakt.bkw.erzeugung_je_investition
+    if erz.wandlungsverluste_bezug_kwh is not None or erz.bkw_aus_anlagenwert_je_investition or not (module or bkw):
+        return []
+    null_module = gemessene_module_mit_null(module)
+    if null_module is None:
+        return []
+    differenz = anlagenwert_ueber_geraeten_kwh(
+        anlagenzeile.pv_erzeugung_kwh, erz.pv_kwh, schwelle_prozent=MEHR_ALS_STRINGS_PROZENT)
+    if differenz is None:
+        return []
+    null_bkw = sorted(i for i, kwh in bkw.items() if kwh == 0)
+    sprung = (null_module or null_bkw or sorted(module) or sorted(bkw))[0]
+    return [CheckErgebnis(
+        kategorie=kat, schwere=CheckSeverity.INFO, code="md_anlagenwert_ueber_geraeten",
+        meldung=(f"{prefix}: Anlagenwert über der Summe der Geräte ({fmt_zahl(anlagenzeile.pv_erzeugung_kwh, 0)} "
+                 f"gegen {fmt_zahl(erz.pv_kwh, 0)} kWh)"),
+        details=(
+            f"Im Monatsabschluss steht als PV-Gesamtwert der Anlage {fmt_zahl(anlagenzeile.pv_erzeugung_kwh, 1)} kWh, "
+            f"die PV-Quellen tragen zusammen {fmt_zahl(erz.pv_kwh, 1)} kWh — {fmt_zahl(differenz, 1)} kWh weniger"
+            + (f"; {len(null_module) + len(null_bkw)} Quelle(n) mit 0 kWh" if null_module or null_bkw else "")
+            + ". eedc rechnet mit der Summe der Geräte: jede Quelle mit eigenem Wert behält ihn, auch eine 0. Hat eine "
+            "Quelle wirklich nichts erzeugt, ist nichts zu tun. Stand ihr Zähler in Home Assistant still, ist das ein Fehler "
+            "an der Quelle: den Sensor in Home Assistant prüfen und im Monat in «PV-Erzeugung» (Balkonkraftwerk: «Erzeugung») "
+            "dieser Quelle den richtigen Wert eintragen."
+        ),
+        ziel=ziel_monat_label(prefix, geraet=sprung, feld="pv_erzeugung_kwh"),
+    )]
 
 
 class MonatsdatenPlausibilitaetChecks:

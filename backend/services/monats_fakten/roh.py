@@ -91,6 +91,10 @@ class _RohMonat:
         #: Verwechslung, die `hat_sonstigen_erzeuger` auf der anderen Seite
         #: verhindert (P4).
         self.hat_sonstigen_verbraucher = False
+        #: N-881 Teil 2: die Mengen des Monats, die eine sichtbare Zeile mit Wert trägt — auch 0
+        #: (``ImdTypBeitrag.mengen_mit_wert``; ohne abtretende BKW, Dienstwagen, Gastfahrzeuge und die km der Hybride,
+        #: deren Erfassung ``bau._emob_km_der_hybride`` entscheidet).
+        self.mengen_mit_wert: set[str] = set()
         self.bkw_je_investition: dict[int, float] = {}
         self.bkw_erzeugung = 0.0
         self.bkw_eigenverbrauch = 0.0
@@ -109,6 +113,9 @@ class _RohMonat:
         self.wp_waerme = 0.0
         self.wp_strom_mit_ersatz = 0.0
         self.wp_waerme_mit_ersatz = 0.0
+        #: N-885: die Geräte, deren Strom und Wärme in ``*_mit_ersatz`` stehen — ihr Kühlanteil (``wp_je_geraet``,
+        #: samt Nachtrag F-52) ist die dritte Eingabe des fossilen Vergleichs (``bau._wp_fakten``).
+        self.wp_geraete_mit_ersatz: set[int] = set()
         self.wp_heizung = 0.0
         self.wp_warmwasser = 0.0
         self.wp_strom_heizen = 0.0
@@ -444,6 +451,7 @@ class _RohMonat:
         # (`_erz_gewichte` + `_bkw_gewichte`).
         # Dort wäre es die Doppelzählung ein zweites Mal, auf der Geldachse.
         if not hat_abgetreten:
+            self.mengen_mit_wert |= b.mengen_mit_wert
             self.bkw_je_investition[inv.id] = (
                 self.bkw_je_investition.get(inv.id, 0.0) + b.bkw_erzeugung
             )
@@ -457,6 +465,7 @@ class _RohMonat:
         ``Preis × kWh`` und Gewicht ``kWh`` — RF-62, Phase von ``falte``; je Speicher Entladung und Netzladung (N2)."""
         self.speicher_ladung += b.speicher_ladung
         self.speicher_entladung += b.speicher_entladung
+        self.mengen_mit_wert |= b.mengen_mit_wert
         self.speicher_netzladung += b.speicher_arbitrage
         if inv is not None:
             je = self.speicher_je.setdefault(str(inv.id), [0.0, 0.0])
@@ -492,6 +501,7 @@ class _RohMonat:
         ):
             self.wp_strom_mit_ersatz += b.wp_strom
             self.wp_waerme_mit_ersatz += b.wp_waerme
+            self.wp_geraete_mit_ersatz.add(inv.id)
         self.wp_heizung += b.wp_heizung
         self.wp_warmwasser += b.wp_warmwasser
         self.wp_strom_heizen += b.wp_strom_heizen
@@ -637,8 +647,10 @@ class _RohMonat:
                 # das entscheidet `bau._emob_km_der_hybride` mit dem Monat.
                 self.hybrid_km_zeilen[inv.id] = (inv, data)
                 km = 0.0
+                self.mengen_mit_wert |= b.mengen_mit_wert - {"eauto_km"}
             else:
                 km = b.eauto_km
+                self.mengen_mit_wert |= b.mengen_mit_wert
             self.eauto_km += km
             self.eauto_fahrverbrauch += b.eauto_verbrauch
             self.eauto_v2h += b.eauto_v2h
@@ -666,6 +678,7 @@ class _RohMonat:
         self.sonstiges_bezug_netz += b.sonstiges_bezug_netz
         self.sonstiges_einspeise_erloes_euro += b.sonstiges_einspeise_erloes_euro
         self.sonstiges_abgabe += b.sonstiges_abgabe
+        self.mengen_mit_wert |= b.mengen_mit_wert
         g = self.sonstiges_je_geraet.setdefault(
             inv.id,
             {"erzeugung": 0.0, "verbrauch": 0.0, "eigenverbrauch": 0.0,

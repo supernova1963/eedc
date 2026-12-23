@@ -161,28 +161,35 @@ async def test_tage_werte_wp_starts_und_betriebszeit_in_ganzen_minuten(db):
     zeilen = {z.datum: z for z in await baue_tage_werte(db, a, D1, D2)}
     assert zeilen[D1].wp_starts == 7, "die stillgelegte Wärmepumpe zählt nicht (Cockpit → Monat)"
     assert zeilen[D1].wp_betriebszeit_min == 196, "3,26 h = 195,6 min ⇒ ganze Minuten"
-    # Dieselbe Tagessumme wie Cockpit → Monat: ein Tag ohne Wert > 0 hat keinen Tageswert.
-    assert zeilen[D2].wp_starts is None and zeilen[D2].wp_betriebszeit_min is None
+    # Dieselbe Tagessumme wie Cockpit → Monat (Harte Regel «Zähler und HA-Parität» Nr. 2): ein Schlüssel mit 0 ist 0,
+    # ein Feld ohne Schlüssel der Wärmepumpe hat keinen Tageswert.
+    assert zeilen[D2].wp_starts == 0, "der Zähler führt 0 Starts ⇒ 0, nicht «—»"
+    assert zeilen[D2].wp_betriebszeit_min is None, "ohne Schlüssel kein Wert — keine 0"
 
 
 def test_wp_zaehler_tagessumme_nur_aktive_und_positive():
     from backend.services.energie_profil.tage_werte_zusatz import wp_zaehler_tagessumme
 
-    komp = {"wp_starts_anzahl": {"1": 4, "2": 3, "3": -1, "4": "x"}}
+    komp = {"wp_starts_anzahl": {"1": 4, "2": 3, "3": -1, "4": "x", "5": 0}}
     assert wp_zaehler_tagessumme(komp, "wp_starts_anzahl", {"1", "3", "4"}) == 4.0
-    assert wp_zaehler_tagessumme(None, "wp_starts_anzahl", {"1"}) == 0.0
+    # Harte Regel Nr. 2: ein Schlüssel mit 0 ist 0; ohne gültigen Schlüssel der aktiven Geräte kein Wert.
+    assert wp_zaehler_tagessumme(komp, "wp_starts_anzahl", {"5"}) == 0.0
+    assert wp_zaehler_tagessumme(komp, "wp_starts_anzahl", {"3", "4"}) is None, "negativ und keine Zahl ⇒ kein Wert"
+    assert wp_zaehler_tagessumme(komp, "wp_starts_anzahl", {"9"}) is None, "fremde Wärmepumpe ⇒ kein Wert"
+    assert wp_zaehler_tagessumme(None, "wp_starts_anzahl", {"1"}) is None
 
 
 # ═══ 3 · Monats-Tabelle ════════════════════════════════════════════════════════
 
-def _fakt(**emob):
-    """Ein Auto (Id 1) trägt die Mengen — N-873: kWh/100 km rechnet je Auto (`eauto_effizienz_des_fakts`)."""
+def _fakt(mit=(), **emob):
+    """Ein Auto (Id 1) trägt die Mengen — N-873: kWh/100 km rechnet je Auto (`eauto_effizienz_des_fakts`). ``mit``: die
+    Marken «hat Wert» des Monats (``MetaFakten.mengen_mit_wert``, N-881 Teil 3)."""
     basis = dict(fahrverbrauch_kwh=0.0, ladung_kwh=0.0, extern_kwh=0.0, extern_euro=0.0, km=0.0,
                  v2h_entladung_kwh=0.0, ladevorgaenge=0.0)
     e = {**basis, **emob}
     je_auto = dict(je_auto={1: SimpleNamespace(ladung_kwh=e["ladung_kwh"])}, fahrverbrauch_je_fahrzeug={1: e["fahrverbrauch_kwh"]},
                    extern_je_fahrzeug={1: e["extern_kwh"]}, km_je_fahrzeug={1: e["km"]}, extern_ohne_auto_kwh=0.0)
-    return SimpleNamespace(emob=SimpleNamespace(**e, **je_auto))
+    return SimpleNamespace(emob=SimpleNamespace(**e, **je_auto), meta=SimpleNamespace(mengen_mit_wert=frozenset(mit)))
 
 
 def test_monat_emob_nur_mit_wert_und_verbrauch_aus_dem_layer():
@@ -193,11 +200,18 @@ def test_monat_emob_nur_mit_wert_und_verbrauch_aus_dem_layer():
     assert z == dict(eauto_fahrverbrauch_kwh=180.0, eauto_verbrauch_kwh_100km=18.0, eauto_verbrauch_basis_km=1000.0,
                      eauto_v2h_entladung_kwh=12.0, emob_ladung_extern_kwh=20.0, emob_ladung_extern_euro=11.4,
                      emob_ladevorgaenge=9.0)
-    # Ohne gemessenen Fahrverbrauch die Näherung aus Heim + Extern (N-557), Mengen 0 ⇒ «—» wie Cockpit → Monat.
+    # Ohne gemessenen Fahrverbrauch die Näherung aus Heim + Extern (N-557); Mengen ohne Wert ⇒ «—» wie Cockpit → Monat.
     z = _zeile_emob_zusatz(_fakt(ladung_kwh=250.0, extern_kwh=20.0, km=1500.0), {"e-auto"})
     assert z["eauto_verbrauch_kwh_100km"] == pytest.approx(18.0)
     assert z["eauto_fahrverbrauch_kwh"] is None and z["eauto_v2h_entladung_kwh"] is None
     assert z["emob_ladevorgaenge"] is None
+    # N-881 Teil 3: eine gespeicherte 0 (Marke «hat Wert») ist 0; die Gegenprobe ohne Marke steht direkt darüber.
+    alle = ("eauto_verbrauch", "eauto_v2h", "emob_extern_kwh", "emob_extern_euro", "emob_ladevorgaenge")
+    z = _zeile_emob_zusatz(_fakt(alle, km=800.0), {"e-auto", "wallbox"})
+    assert [z[k] for k in ("eauto_fahrverbrauch_kwh", "eauto_v2h_entladung_kwh", "emob_ladung_extern_kwh",
+                           "emob_ladung_extern_euro", "emob_ladevorgaenge")] == [0.0, 0.0, 0.0, 0.0, 0.0]
+    teil = _zeile_emob_zusatz(_fakt(("eauto_v2h",)), {"e-auto"})
+    assert teil["eauto_v2h_entladung_kwh"] == 0.0 and teil["emob_ladung_extern_kwh"] is None
     # Ohne E-Auto/Wallbox im Monat: alles leer; ohne km keine Quote.
     assert set(_zeile_emob_zusatz(_fakt(fahrverbrauch_kwh=5.0), set()).values()) == {None}
     assert _zeile_emob_zusatz(_fakt(ladung_kwh=50.0), {"e-auto"})["eauto_verbrauch_kwh_100km"] is None
@@ -233,11 +247,22 @@ async def test_monatsroute_traegt_die_neuen_felder(db):
     await factories.monatsdaten(db, a.id, 2026, 5, einspeisung_kwh=100.0, netzbezug_kwh=50.0)
     await factories.imd(db, auto.id, 2026, 5, verbrauch_daten={
         "km_gefahren": 1000.0, "verbrauch_kwh": 170.0, "ladung_kwh": 200.0, "v2h_entladung_kwh": 8.0})
-    [z] = await list_monatsdaten_aggregiert(a.id, jahr=None, db=db)
+    # N-881 Teil 3: Juni mit gespeicherten Nullen (Monatsabschluss), Juli ohne diese Felder (Gegenprobe) — über die Route.
+    for m in (6, 7):
+        await factories.monatsdaten(db, a.id, 2026, m, einspeisung_kwh=100.0, netzbezug_kwh=50.0)
+    await factories.imd(db, auto.id, 2026, 6, verbrauch_daten={
+        "km_gefahren": 500.0, "verbrauch_kwh": 0.0, "v2h_entladung_kwh": 0.0, "ladung_extern_kwh": 0.0,
+        "ladung_extern_euro": 0.0, "ladevorgaenge": 0})
+    await factories.imd(db, auto.id, 2026, 7, verbrauch_daten={"km_gefahren": 500.0})
+    z, null, leer = sorted(await list_monatsdaten_aggregiert(a.id, jahr=None, db=db), key=lambda r: r.monat)
     assert z.eauto_fahrverbrauch_kwh == pytest.approx(170.0)
     assert z.eauto_verbrauch_kwh_100km == pytest.approx(17.0)
     assert z.eauto_v2h_entladung_kwh == pytest.approx(8.0)
     assert z.wp_jaz_heizen is None and z.wp_strom_kuehlen_kwh is None
+    felder = ("eauto_fahrverbrauch_kwh", "eauto_v2h_entladung_kwh", "emob_ladung_extern_kwh", "emob_ladung_extern_euro",
+              "emob_ladevorgaenge")
+    assert [getattr(null, k) for k in felder] == [0.0, 0.0, 0.0, 0.0, 0.0]
+    assert [getattr(leer, k) for k in felder] == [None] * 5
 
 
 # ── N-778 (7.11.2026): Monatsspalte «WP Wärme» nach Regel D1 (Gesamtwert vor Summanden, je Gerät) ──────────────────

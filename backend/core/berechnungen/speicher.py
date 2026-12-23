@@ -97,13 +97,17 @@ def vollzyklen(
     damit nicht additiv über Tage; sie heißt deshalb „SoC-Hübe" und ist
     bewusst KEIN Ersatz für diesen Wert.
 
-    Gibt `None` zurück, wenn keine Kapazität gepflegt ist oder keine Entladung
-    vorliegt — bewusst kein 0-Ersatz, sonst sähe „nicht gepflegt" wie „nie
-    zyklisiert" aus. Ungerundet; die Anzeige rundet.
+    Gibt `None` zurück, wenn keine Kapazität gepflegt ist oder die Entladung
+    keinen Wert hat (`None`) — bewusst kein 0-Ersatz, sonst sähe „nicht
+    gepflegt" wie „nie zyklisiert" aus. Eine Entladung **mit Wert 0** ergibt 0
+    Vollzyklen (Harte Regel «Zähler und HA-Parität» Nr. 2 c und Nr. 6: führt
+    die Quelle eine Zeile mit 0, wird mit der 0 gerechnet); der Aufrufer
+    übergibt `None`, wo die Entladung keinen Wert hat, nie `or 0`. Ungerundet;
+    die Anzeige rundet.
     """
     if not kapazitaet_kwh or kapazitaet_kwh <= 0:
         return None
-    if not entladung_kwh or entladung_kwh <= 0:
+    if entladung_kwh is None or entladung_kwh < 0:
         return None
     return entladung_kwh / kapazitaet_kwh
 
@@ -148,12 +152,13 @@ def auslastung_prozent(
     Kapazität durchsetzt (zwei Zyklen), ist real — die Zahl darf über 100
     gehen und sagt dann genau das.
 
-    Gibt `None`, wenn die Basis fehlt (keine Kapazität gepflegt) oder nichts
-    entladen wurde.
+    Gibt `None`, wenn die Basis fehlt (keine Kapazität gepflegt) oder die
+    Entladung keinen Wert hat; eine Entladung mit Wert 0 ergibt 0 % (Harte
+    Regel Nr. 2 c, Nr. 6 — wie `vollzyklen`).
     """
     if not basis_kwh or basis_kwh <= 0:
         return None
-    if entladung_kwh is None or entladung_kwh <= 0:
+    if entladung_kwh is None or entladung_kwh < 0:
         return None
     return entladung_kwh / basis_kwh * 100
 
@@ -236,15 +241,18 @@ def netz_ladung_stunde_kwh(
 
 
 def gleitende_effizienz(
-    monats_reihe: list[tuple[int, int, float, float]],
+    monats_reihe: list[tuple[int, int, Optional[float], Optional[float]]],
     fenster: int = EFFIZIENZ_FENSTER_MONATE,
 ) -> list[MonatsEffizienz]:
     """Gleitende Round-Trip-Effizienz über `fenster` Monate.
 
     Args:
         monats_reihe: chronologisch sortierte Tupel
-            ``(jahr, monat, ladung_kwh, entladung_kwh)``.
+            ``(jahr, monat, ladung_kwh, entladung_kwh)``; ``None`` heißt «die Zeile des Monats trägt den Wert nicht».
         fenster: Fensterbreite in Monaten (Default `EFFIZIENZ_FENSTER_MONATE`).
+
+    Ein Fenster mit einem Monat, dem Ladung oder Entladung fehlt, hat keinen Wert (``effizienz_prozent=None``):
+    die Quote aus ungleichen Teilsummen wäre kein Wirkungsgrad (Harte Regel «Zähler und HA-Parität» Nr. 6, Fall HP-2).
 
     Für jeden Monat: Σentladung / Σladung über die letzten `fenster` Monate
     (inklusive dem Monat selbst); bei kürzerer Historie kumulativ ab Start.
@@ -263,13 +271,14 @@ def gleitende_effizienz(
     for i, (jahr, monat, _, _) in enumerate(monats_reihe):
         start = max(0, i - fenster + 1)
         fenster_rows = monats_reihe[start : i + 1]
-        sum_ladung = sum(r[2] for r in fenster_rows)
-        sum_entladung = sum(r[3] for r in fenster_rows)
+        luecke = any(r[2] is None or r[3] is None for r in fenster_rows)
+        sum_ladung = sum(r[2] for r in fenster_rows if r[2] is not None)
+        sum_entladung = sum(r[3] for r in fenster_rows if r[3] is not None)
         ergebnis.append(
             MonatsEffizienz(
                 jahr=jahr,
                 monat=monat,
-                effizienz_prozent=speicher_wirkungsgrad(
+                effizienz_prozent=None if luecke else speicher_wirkungsgrad(
                     sum_ladung, sum_entladung, None,
                     langes_fenster_quelle="fenster_lang",
                 ).prozent,

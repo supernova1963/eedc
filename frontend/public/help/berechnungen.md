@@ -71,6 +71,18 @@ Monatssumme der Tagesebene — nur dieses Feld und nur, wenn die Tagesebene es e
 mit der Marke „nicht erfasst" und gilt den Sichten nicht als gemessene 0; `meta.netz_erfasst` verlangt Monatszeile **und** beide
 Felder erfasst.
 
+**Im PDF-Jahresbericht** (`services/pdf/builders/jahresbericht.py::_monats_tabelle`; N-650, N-736; Etappe 1, Lauf 12): ein Monat
+ohne Zählerzeile steht in der Monatstabelle mit „–" und hat im Autarkie-Diagramm keinen Punkt — Linie und Fläche brechen dort ab
+und setzen am nächsten Monat mit Wert wieder an (`charts.autarkie_chart`); eine gemessene 0 bleibt ein Punkt bei 0. Ein Monat mit
+Zählerzeile, dessen Netz nicht erfasst ist, zählt mit seiner PV in PV-Erzeugung und spezifischen Ertrag, aber nicht in
+Eigenverbrauch, Einspeisung, Netzbezug, Autarkie, Eigenverbrauchsquote und Netto-Ertrag; gibt es im Berichtszeitraum einen solchen
+Monat (`kpis.monate_netz_offen` ab 1), tragen diese sechs Kacheln das Wort „unvollständig" (Harte Regel Nr. 6).
+
+**In *Cockpit → Jahr*** (`v4/JahrVerlaufChart.tsx`, `v4/JahrCo2Chart.tsx`; Etappe 1, Lauf 12): die Linie „Autarkie" in „Verlauf"
+und in „CO₂-Bilanz" überbrückt einen Monat ohne Autarkie-Wert nicht (kein `connectNulls`) — sie bricht dort ab, wie das
+Liniendiagramm in Home Assistant bei einer fehlenden Statistik-Periode (HA-Frontend `statistics-chart-data.ts`, gelesen
+21.12.2026); ein Punkt je Monat hält einen einzelnen Monat zwischen zwei Lücken sichtbar, eine 0 bleibt ein Punkt bei 0.
+
 > **Grundsatz: ein Zeitraum ist die Differenz zweier Stände** (HA-Bauform S1/S2). Mit Home Assistant spiegelt eedc für jeden
 > zugeordneten Zähler dessen Langzeitstatistik Stunde für Stunde (`kanal_statistik`; ohne HA die eigene Summe aus den
 > MQTT-Rohständen nach HAs Reset-Regel). Die Menge eines Tages, Monats oder Jahres ist **Stand am Ende − Stand am Anfang** — wie
@@ -227,20 +239,48 @@ Felder erfasst.
 >    sind konservativ gesetzt, nicht gemessen; bei einem sehr kleinen Balkonkraftwerk neben großen Strings kann (v) auch mit echten
 >    Verlusten greifen — dann entfällt der Abzug. Die **Prognose** (Aussichten) nimmt ihre Eigenverbrauchsquote aus der Historie
 >    inklusive Verluste.
-> 4. **Entweder-oder:** je Zeitraum der erste Kanal einer Ersatzgruppe mit voller Deckung.
+> 4. **Entweder-oder:** je Zeitraum der erste Kanal einer Ersatzgruppe mit Deckung (voll, oder an einem abgeschlossenen
+>    Zeitraum mit einer Lücke, die bis heute andauert, mit seinem Teilwert — `quellenwahl.deckt`).
 > 5. **Untergrenze 0 einmal je Zeitraum:** die Klemme wirkt je Zeitraum, nicht je Tag — in der Aufteilung je Gerät und, wenn ein
 >    Gerät ohne eigenen Kanal den Rest des Anlagenzählers trägt, auch in der **PV-Summe und den Wandlungsverlusten**; an Tagen, an
 >    denen der Rest klemmt, ist deshalb Σ Tage ≠ Monat um genau die am Tag geklemmte Menge (benannte Grenze, N-760).
 >
 > **Kein Deckel, kein Rücksprung-Verwurf:** eedc nimmt je Sensor seine Messung wie das HA-Energie-Dashboard. Ein
 > Zählersprung aus HA steht deshalb in Tag und Monat; der Daten-Checker benennt ihn (Kategorie „Zählerstände – Sprung
-> in Home Assistant", Muster Reset und Rückkehr auf den alten Stand). **Lückentag wie HA:** fehlen einem Zähler mehr
-> als 24 Stunden, trägt der erste beendete Tag danach die ganze Lückenmenge; ein Tag ganz in der Lücke trägt 0 (er kommt trotzdem
-> aus den Kanälen, nicht aus dem Bestand). Dieselbe Regel an derselben Stelle (`kanal/bilanz_leser._gedeckt`) gilt seit
+> in Home Assistant", Muster Reset und Rückkehr auf den alten Stand). **Lückentag wie HA (HP-1, docs/HA-PARITAET.md):** führt die Quelle
+> für einen Tag keine Zeile, hat der Tag an dieser Achse keinen Wert («—», HP-1). Die Menge steht an der ersten Stunde mit Zeile
+> danach; der Monat bleibt vollständig. Der Tag kommt trotzdem aus den Kanälen, nicht aus dem Bestand, und kein anderer Pfad
+> (Leistung, Bestandszeile) füllt ihn; ein PV-Gerät mit Zähler ohne Zeile trägt an diesem Tag keinen Anteil des Anlagenzählers
+> (`kanal/bilanz_leser._traeger_mit_zeile`). Dieselbe Regel an derselben Stelle (`kanal/bilanz_leser._gedeckt`) gilt seit
 > Fund-Päckchen E (N-818) auch für die Tageswahl der Gerätegruppen E-Mobilität, Sonstiges und Wärmepumpe
 > (`geraete_leser.gedeckt_delta`, `waehle_gruppe`/`waehle_wp` mit `lueckentag=True`); Monate wählen ohne sie.
+> Seit Etappe 1, Lauf 2 füllt auch keine Lesestelle hinter der Tageswahl den Schlüssel eines Zählers ohne Zeile:
+> die Tageszeile des Bestands nicht für einen Sonstiges- oder Wärmepumpen-Schlüssel (`kanal_stunden.mische_sonstiges`
+> mit der Marke `stunden_leser.GeraeteTageswerte.ohne_wert`; Leser `komponenten_der_tage`, `waerme_verlauf`,
+> `modus_split_monat`, `tages_eingaenge` der Wärmepumpe), die eigenen Zählerstände des Tagesdetails nicht
+> (`kanal_tagesdetail.detail_aus_kanaelen`: der Schlüssel entfällt, Grund «keine Zählerstände»), am laufenden Tag die
+> Live-Ladung nicht in der Karte «Heute» der E-Mobilität (`EmobHeuteZeile.zaehler_ohne_zeile`).
+> **Andauernde Lücke wie HA (seit 19.12.2026, Etappe 1, Lauf 6):** liefert ein Zähler seit einem Zeitpunkt keine Zeile
+> mehr, zeigt ein abgeschlossener Tag (und Monat) dasselbe wie in einer Lücke mit Rückkehr — mit Zeile den Teilwert bis zur
+> letzten Zeile, ohne Zeile «—»; die Gruppe bleibt beim Kanal, ein anderer Zähler behält seinen Wert, nichts füllt
+> (`quellenwahl.endet_mit_teilwert`/`deckt`, `bilanz_leser._gedeckt`, Grund `GRUND_ENDET_VOR_BIS`). Bis dahin fiel der
+> ganze Tag auf die Tageszeile des Bestands zurück, bis der Zähler wieder lieferte. Der laufende Zeitraum bleibt, wie er
+> war; der Monatsabschluss geht vor. Leser, die einen Zeitraum nur voll gedeckt nehmen (Schreiber ohne Bestätigung des
+> Anwenders, Monatsabschluss-Vorschlag, Daten-Checker «Datenquelle Monatswert», Preis- und Netzanteil-Leser), bleiben
+> dabei (HA-PARITAET §5). Für die Prognose ist ein solcher Tag kein Vergleichstag (§4.1f «Welche Tage», HP-3).
+> **Zeile mit 0 ⇒ 0 (Harte Regel Nr. 2 c, Etappe 1, Lauf 2):** führt der Zähler am Tag eine Zeile, gilt ihr Wert, auch 0
+> — am Speicher (`TagesBilanz.speicher_ladung_erfasst`/`speicher_entladung_erfasst`, gesetzt in
+> `bilanz_zeitraum` aus den Kategorien der Komposition; `tage-werte` zeigt mit Marke den Wert, ohne Marke am Tag des
+> Bestands wie bisher Σ 0 ⇒ kein Wert), an PV-Modulen und Balkonkraftwerk (`energie.pv_anlage_gemessen_kwh`,
+> `bkw_gemessen_summe_kwh`: ohne Schlüssel kein Wert, mit Schlüssel 0 ⇒ 0) und je Erzeuger (`erzeuger_kwh_je_investition`
+> behält die 0; der Rückfall auf die Leistung greift dann nicht). Der Monat aus Tagen trägt die Marken weiter
+> (`TagesMonatsSumme.pv_erfasst`, `bkw_erfasst_ids`, `speicher_ladung_erfasst`/`speicher_entladung_erfasst`):
+> *Cockpit → Monat* zeigt einen Monat, dessen Tage nur 0 tragen, als 0 (`aktueller_monat._collect_tagesebene_data`), die
+> Monats-Fakten setzen `mengen_mit_wert` (`monats_fakten/bau._marken_aus_tagen`); trägt ein Modul im Monat einen
+> gespeicherten Wert (Teilsumme), geht er der 0 der Tage vor (Nr. 7, `bau._pv_aus_tagen`). Monatssummen ändern sich
+> dadurch nicht.
 > **Quellenwahl:** je Tag und je Monat EINE Wahl für alle Eingänge der Gruppe — die Kanäle nur, wenn jeder benötigte
-> Kanal den Zeitraum voll deckt; sonst rechnet der bisherige Leser den ganzen Zeitraum aus Tages- und Stundenzeilen
+> Kanal den Zeitraum deckt (voll, oder mit dem Teilwert einer andauernden Lücke, oben); sonst rechnet der bisherige Leser den ganzen Zeitraum aus Tages- und Stundenzeilen
 > mit den unten beschriebenen Regeln (**Bestandspfad**, Lesart 1 — für die Mengen nur Tage und Monate ohne volle Kanal-Deckung).
 > Nicht umgestellt sind die E-Mobilitäts-Aufteilung derselben Monatszeile und die stundengepaarten Spalten (Direktverbrauch,
 > Überschuss, Defizit) — sie bleiben aus den Stundenzeilen. Der Kalendermonat je Sensor („Aus HA laden", Import,
@@ -285,7 +325,7 @@ Felder erfasst.
 >   PV-Achse (Monat) = Σ gemessene Quellen + max(0, Anlagenzähler − Σ gemessene Quellen)   (Rest nach kWp auf die Quellen ohne Wert)
 >   ```
 >
-> - **Gemessene 0 (Cockpit → Monat, laufend und ohne Abschluss):** hat eine Quelle im Monat **gemessen**, gilt ihr Wert auch, wenn er 0 ist — für Einspeisung, Netzbezug und den Anlagen-PV-Zähler sowie die Gerätefelder von Speicher, Balkonkraftwerk, Wallbox und E-Auto. Gemessen heißt bei der HA-Statistik mindestens **ein Intervall** (`SensorMonatswert.intervalle ≥ 1`: Anker + eine Zeile oder zwei Zeilen — eine einzelne Zeile misst nichts), bei der Tagesebene mindestens eine Stunde mit Wert (`TagesMonatsSumme.einspeisung_erfasst`/`netzbezug_erfasst`, nur diese zwei Felder). Ein nicht zugeordneter Zähler und einer ohne Zeilen im Monat bleiben `None` mit Grund. Auch im abgeschlossenen Monat mit Abschluss wirkt sie, wenn die gespeicherte Zeile für das Feld 0 trägt (Balkonkraftwerk, Speicher, Anlagen-PV-Zähler): das Feld zeigt dann 0,0 mit Herkunft Home Assistant statt „kein Wert"; eine gespeicherte Zahl über 0 wird nie verdrängt. ⛔ **Nicht** für Wärmepumpe und einzelne Strings: eine WP-0 bräuchte eine Darstellungsregel für „kein Betrieb", eine String-0 neben dem Anlagenzähler nähme dem String seinen Rest — beide bleiben bei „über 0". Das gilt nur, wo die Tage den Monat **nicht** tragen (Tagesspur beginnt nach dem Monatsersten): trägt sie ihn, ist der Monat die Summe der Tage, und am Tag nimmt ein String mit gemessener 0 dem Anlagenzähler den Rest (Entscheid H-N5-3, Weg (B); Prüfwelt F02: 63 → 27, gleich *Energieprofil → Monat*); den Fall nennt der Daten-Checker (`messpunkt_zaehler_mehr_als_strings`, seit N6 auch im laufenden Monat — seit N7 dort nur über die abgeschlossenen Tage bis gestern, am Ersten des Monats nicht). Benannt: ein eingefrorener Sensor mit weiterlaufenden Zeilen ist 0 (wie HA ihn zeigt); im laufenden Monat schlägt eine HA-0 den gespeicherten Zwischenstand wie jeder HA-Wert. Proben: `test_n585_gemessene_null.py`.
+> - **Gemessene 0 (Cockpit → Monat):** hat eine Quelle im Monat **gemessen**, gilt ihr Wert auch, wenn er 0 ist — für Einspeisung, Netzbezug und den Anlagen-PV-Zähler und, bei HA-Statistik und MQTT, für **jedes Zählerfeld jedes Geräts** (`quellen_leser._null_ist_messwert`: `ist_zaehler_differenz_feld`, jeder Typ — PV-String, Wechselrichter, Balkonkraftwerk, Speicher, Wärmepumpe, Wallbox, E-Auto, Sonstiges; Grundregel Quellentreue, N-881, 17.12.2026). Ein Feld, das kein Zählerfeld ist (eine Preis-Spreizung), kommt nur mit einem Wert über 0. Gemessen heißt bei der HA-Statistik mindestens **ein Intervall** (`SensorMonatswert.intervalle ≥ 1`: Anker + eine Zeile oder zwei Zeilen — eine einzelne Zeile misst nichts), bei MQTT beide Ränder der Standreihe (`mqtt_monats_mengen`; beim Rückfall auf den ersten Stand des Monats trägt auch die 0 den Teilzeitraum), bei der Tagesebene mindestens eine Stunde mit Wert (`TagesMonatsSumme.einspeisung_erfasst`/`netzbezug_erfasst`, nur diese zwei Felder, dazu Strom und Wärme der Wärmepumpe). Ein nicht zugeordneter Zähler und einer ohne Zeilen im Monat bleiben `None` mit Grund — außer im **abgeschlossenen** Monat bei zugeordnetem Zähler (HP-1, seit 20.12.2026): dort steht kein Grund-Text, sondern das Symbol «siehe Daten-Checker», wenn `zaehler_ohne_monatswert` oder `md_feld_nicht_erfasst` den Monat nennt (`kontext.deckung` → `MonatsDeckung.verweis`, Feld `datenlage_verweise`; vor dem ersten Wert des Zählers kein Symbol); *Cockpit → Jahr* bündelt dieselben Verweise über dem Vergleich (`services/daten_checker/zaehler_ohne_monatswert.jahres_datenlage`, aufgerufen in `jahres_aggregat.baue_jahr`; Felder `datenlage_verweise`/`datenlage_beschriftung` «Summe unvollständig»), der Satz `hinweis_ohne_wert` bleibt nur für Monate, die kein Befund nennt. **Gespeicherte 0 im abgeschlossenen Monat (N-881 Teil 2, 17.12.2026; Gernot: «Wenn der Monatsabschluss (manuell oder Import) = 0 ist, dann zeigt Monat und Jahr 0»):** trägt der Monatsabschluss für ein Feld eine 0, zeigt *Cockpit → Monat* 0 mit Herkunft «gespeichert», und keine andere Quelle füllt sie — `quellen_leser._collect_saved_data(…, null_ist_wert=True)` setzt das Feld bei `wert > 0` **oder** Marke: `MetaFakten.mengen_mit_wert` (`pv` — Anlagenwert gespeichert, ein Balkonkraftwerk oder ein Modul mit eigenem Wert; `speicher_ladung`/`speicher_entladung`, `bkw_erzeugung`/`bkw_eigenverbrauch`, `eauto_km`/`eauto_verbrauch`, `sonstiges_erzeugung`/`sonstiges_abgabe`; gesetzt in `imd_monatsaggregat.imd_typ_beitrag` und `monats_fakten/bau._mengen_mit_wert`), an der Wärmepumpe `WpFakten.strom_gemessen`/`waerme_gemessen`. *Cockpit → Jahr* faltet dieselben Monate und zeigt dieselbe 0. Im **laufenden** Monat bleibt die gespeicherte Zeile ein Zwischenstand: eine 0 dort setzt kein Feld, die frischere Quelle gewinnt (wie jede gespeicherte Zahl). Drei Größen laufen nicht über die Marke, und auch dort bleibt die gespeicherte 0 im abgeschlossenen Monat 0: die **Heimladung** (Wallbox, «Heim: gesamt/PV/Netz» am E-Auto) entscheidet der Pool (`aggregation.emob_heimladung_pool`, die gespeicherte Zeile je Gerät füllt dort eine andere Quelle nur, wo ein Feld fehlt; «Ladung PV» über `EmobFakten.ladung_mit_pv_wert_kwh`, N-878) — gemessen: «Ladung gesamt» der Wallbox 0 im Abschluss bei 100 kWh aus Home Assistant zeigt in *Cockpit → Monat*, *Cockpit → Jahr* und der Monatsdaten-Tabelle 0 (leeres Feld: 100). Den **Kühlanteil** und die **Kosten externer Ladung** eines abgeschlossenen Monats liest eedc nur aus dem Abschluss, keine andere Quelle füllt sie — gemessen: Kühl-Zähler 0 bzw. «Extern Kosten» 0 im Abschluss bei 80 kWh bzw. 50 € aus Home Assistant; die Werte aus Home Assistant stehen in keiner Zahl von *Cockpit → Monat*, auch nicht bei leerem Feld, der Kühlanteil zeigt 0 (leeres Feld: «—»). Sichtbare Folge: Speicher 0/0 im Abschluss bei 100/90 aus Home Assistant zeigt 0/0 statt 100/90; Module und Balkonkraftwerk 0 bei 1 200 kWh aus HA zeigen PV 0 statt 1 200 (Messung an Arbeitskopien, 17.12.2026). Liegt der gespeicherte Anlagenwert über der Summe der eigenen Werte aller PV-Quellen, nennt es der Daten-Checker (`md_anlagenwert_ueber_geraeten`, Schwelle 2 % wie `messpunkt_zaehler_mehr_als_strings`; Layer `pv_verteilung.anlagenwert_ueber_geraeten_kwh`) — eedc rechnet mit der Summe der Geräte. **Teil 3 (18.12.2026; Gernot: «Es ist richtig, dass „—“ angezeigt werden soll, wenn HA oder MQTT keinen Wert liefert.»):** weitere Marken — `eauto_v2h` (V2H-Rückspeisung, `imd_monatsaggregat.imd_typ_beitrag`) und aus dem Topf der Heimladung `emob_extern_kwh`, `emob_extern_euro`, `emob_ladevorgaenge` (`eauto_wirtschaftlichkeit.EmobLadungPool.mengen_mit_wert`, gesetzt in `summiere_emob_quelle` über `POOL_MENGEN`, im Topf `emob_heimladung_phasen._marken_des_topfs` von der Seite, deren externes Paar zählt; Ladevorgänge von beiden Seiten) — lesen *Cockpit → Monat* im abgeschlossenen Monat (`komponenten._emob_mengen`: V2H und externe Ladung in kWh), *Cockpit → Jahr* über die Faltung und *Auswertungen → Tabelle* (`monatsdaten_aggregiert._zeile_emob_zusatz`: Fahrverbrauch, V2H, externe Ladung kWh und €, Ladevorgänge): eine gespeicherte 0 steht als 0, ohne Marke «—». Unverändert: der Kühlanteil der Tabelle, die Effizienz-Rechnung des E-Autos (`core/berechnungen/emob.py`), die Community-Sendung, die Hubs und der Untertitel «davon extern» (nur über 0). **Abschluss gegen Home Assistant (`md_weicht_von_ha_ab`, Hinweis):** der gespeicherte Monatsabschluss geht vor; weicht er an einem Zählerfeld mit zugeordnetem Sensor um mindestens 2 kWh **und** 5 % des größeren Betrags vom Monatswert ab, den Home Assistant heute führt (bei km, Ladevorgängen, Starts, Betriebsstunden: 2 in der Einheit des Felds und 5 %; Layer `monatswert_vergleich.monatswert_weicht_von_ha_ab`, Toleranz wie die Drift der Tage), nennt der Daten-Checker das Feld mit der Zahl der Monate und dem Monat der größten Abweichung. Beide Werte liest er wie die Vorschau des Statistik-Imports (`ha_statistics.monatswerte_gegen_ha`: nur abgeschlossene Monate mit Monatsdaten-Zeile, HA-Wert nur mit mindestens einem Intervall, der PV-Gesamtzähler gegen die lokale Summe ohne Wandlungsverluste nach N-658); einen Monat, den `monatswert_ueberholt` oder `md_anlagenwert_ueber_geraeten` nennt, lässt er aus. **Folge an der PV-Achse:** steht der Zähler eines Strings, während der Anlagenzähler läuft, trägt der String 0, und die PV-Erzeugung ist die Summe der Strings — der Anlagenzähler füllt nur Quellen **ohne** Wert (Prüfwelt F02: 27 kWh, gleich *Energieprofil → Monat* und dem Weg, auf dem die Tage den Monat tragen; bis 17.12.2026 63 kWh — die String-0 galt als „kein Wert", der Anlagenzähler gab dem String seinen Rest). Den Fall nennt der Daten-Checker (`messpunkt_zaehler_mehr_als_strings`, wo der Kanal den Monat trägt, seit N6 auch im laufenden Monat — seit N7 dort nur über die abgeschlossenen Tage bis gestern, am Ersten des Monats nicht; in Monaten aus dem Abschluss seit N-881 Teil 2 `md_anlagenwert_ueber_geraeten`). Bis 17.12.2026 galt die gemessene 0 nur für Speicher, Balkonkraftwerk, Wallbox, E-Auto und (seit HA-Bauform E4d) Wärmepumpe; über MQTT galt sie für kein Feld. Benannt: ein eingefrorener Sensor mit weiterlaufenden Zeilen ist 0 (wie HA ihn zeigt); im laufenden Monat schlägt eine HA-0 den gespeicherten Zwischenstand wie jeder HA-Wert. Steht die einzige PV-Quelle ohne Anlagenzähler und ohne Einspeisung (Nulleinspeisung), erkennt eedc einen eingefrorenen Sensor nicht — es fehlt eine Gegengröße. Ein gespeicherter Wert aus der Zeit vor der Spur in Home Assistant (etwa eine alte Formular-0 vor der Anschaffung) bleibt stehen; eedc schreibt ihn nicht um. Dieselbe Regel gilt im Monatsabschluss-Vorschlag und im Statistik-Import (Absatz «Eine 0 aus Home Assistant ist 0» im Abschnitt zum PV-Anteil der Heimladung). Proben: `test_n585_gemessene_null.py`, `test_mqtt_zaehlerstand_ist_keine_monatsmenge.py::test_n881_gemessene_null_eines_strings_ist_ein_wert`, `test_c1c_aktueller_monat_monats_fakten.py::test_n881_gespeicherte_null_im_abgeschlossenen_monat_ist_null`, `test_daten_checker_pv_teilabdeckung.py::test_n881_anlagenwert_ueber_den_geraeten_ist_ein_befund`, `test_tabellen_spalten.py`, `test_n651_n658_matrix_checker_vorschau.py::test_n881_abschluss_weicht_von_ha_ab`.
 > - **Balkonkraftwerk mit Modul-Kindern:** der Monat tritt ab, in jeder Form — laufend, ohne Abschluss, abgeschlossen und im Tageswert-Rückfall der Monats-Fakten (`pv_verteilung.bkw_kinder_luecken_kwh`, Stufe 2 von P7; N-627). Gezählt werden nur Kinder, die im Monat aktiv sind (ADR-002/P11); der BKW-Wert füllt ihre Lücken (`max(0, BKW − Σ gemessene Kinder)` nach kWp), gemessene Kinder gewinnen, und das BKW trägt danach weder die PV-Achse noch eine eigene Zeile. Code-Ort `aktueller_monat/aggregation.py::_bkw_abtretung`. Der Tag bleibt bei E4.
 > - **Modul ohne Wert, kein Gesamtwert:** die **Anzeige-Summe** nimmt die vorhandenen Werte (`pv_monatswerte.pv_teilsumme_je_monat`, `pv_vollstaendig=False`, Hinweis „Teilsumme"; der Daten-Checker nennt den Monat). Die **Prüf-Summe** `pv_summe_je_monat` bleibt `None` — Daten-Checker-PV-Map, Import-Vorschau und `gesamt_pv_kwh` prüfen nur vollständige Monate (N42 gilt nur für die Prüf-Leser).
 > - **Tageswert-Rückfall der Monats-Fakten** (`services/monats_fakten/bau.py`, Phasen von `_baue_fakt`; N-121/N-627/N-626/N-725): ergibt die P7-Auflösung für einen Monat **nichts** (`None` — kein Modulwert, kein Anlagenwert) und ist die Tagesebene geladen (mit `inkl_nur_tageswerte` oder für den Ladeanteil, `laden.py::_tagesebene`), trägt die **Modulsumme der Tage**: die Tages-Keys der Module plus die Tages-Keys der Balkonkraftwerke, die im Monat an aktive Modul-Kinder abgetreten haben (`abgetretene_bkw_ids` über die aktiven `pv-module`/`balkonkraftwerk`; N-627 — eine Umbuchung zwischen den beiden Gruppen, die Summe bleibt). Ein aufgelöster Wert, auch ein teilweise geschätzter, wird nie überschrieben; erst danach nimmt der Monat die Teilsumme der vorhandenen Modulwerte (N-626). Reihenfolge: **vollständige Summe → Tageswert → Teilsumme**. `pv_vollstaendig` folgt den Modulen auch im Rückfall (N-725): wahr nur, wenn die P7-Summe vollständig war oder der Monat gar keinen Modulwert trägt (der laufende Monat) — ein Monat mit Modul-Lücke bleibt „Teilsumme", auch wenn die Tagesebene die Zahl liefert. Code-Ort `_pv_aus_tagen`.
@@ -353,7 +393,7 @@ Die **Sicht** (Spalte „Wo in v4") folgt der Achsen-Navigation (Cockpit = Zeit-
 | [Cockpit → Monat/Jahr](HANDBUCH_BEDIENUNG.md#2-cockpit--die-zeit-achse) | `GET /api/cockpit/uebersicht/{id}?jahr=` | Autarkie, EV-Quote, Netto-Ertrag, Rendite, CO2 |
 | [Auswertungen → Prognose](HANDBUCH_BEDIENUNG.md#43-prognose-genauigkeit-gegen-ist) | `GET /api/cockpit/prognose-vs-ist/{id}?jahr=` | Performance Ratio pro Monat |
 | [Cockpit → Jahr/Gesamt](HANDBUCH_BEDIENUNG.md#24-jahrgesamt) · [Auswertungen → CO₂](HANDBUCH_BEDIENUNG.md#4-auswertungen--die-wie-achse) (§4.4) | `GET /api/cockpit/nachhaltigkeit/{id}` | CO2-Zeitreihe (Block „CO₂-Bilanz"), Äquivalente, Amortisation — **die eine CO₂-Quelle beider Sichten** ([§3.8](#38-co2-bilanz)) |
-| [Komponenten](HANDBUCH_BEDIENUNG.md#3-komponenten--die-was-achse) (je Typ) | `GET /api/cockpit/komponenten-zeitreihe/{id}` | Speicher-Effizienz, WP-JAZ, E-Auto PV-Anteil |
+| [Komponenten](HANDBUCH_BEDIENUNG.md#3-komponenten--die-was-achse) (je Typ) | `GET /api/cockpit/komponenten-zeitreihe/{id}` | Speicher-Effizienz, WP-Arbeitszahl, E-Auto PV-Anteil |
 | [Komponenten → PV-Anlage](HANDBUCH_BEDIENUNG.md#32-pv-anlage) | `GET /api/cockpit/pv-strings/{id}?jahr=` | SOLL vs IST pro String |
 | [Auswertungen → ROI](HANDBUCH_BEDIENUNG.md#42-roi) | `GET /api/investitionen/roi/{id}` | ROI%, Amortisation pro System |
 | [Auswertungen → Tabelle](HANDBUCH_BEDIENUNG.md#45-tabelle-werte-werkbank) | `GET /api/monatsdaten/aggregiert/{id}` | Spalten-Explorer, Vorjahres-Delta |
@@ -462,6 +502,7 @@ Felder, Einheiten und Quellen je Typ stehen in der [Übersicht der Größen §1]
   Modul-Kinder abgetretenes Balkonkraftwerk zählt über seine Kinder, N-266); `Anlage.leistung_kwp` nur, wenn diese Summe 0 ist
   (`core/berechnungen/anlagen_kwp.py::anlagen_kwp`, `mit_bkw=True`). Zähler und Nenner dieselbe Grundgesamtheit (F-58, N-386).
   Die Monats-Antwort führt diese Leistung als `spez_ertrag_nenner_kwp`; Monatstext und Monatskarte nennen sie im Kopf.
+  Dieselbe Leistung sendet eedc je Monat an die Community (`spez_ertrag_nenner_kwp`, §3.11, Fachregel C-8, N-877).
 - **Spezifischer Ertrag und SOLL-Erreichung des Tages** (*Cockpit → Tag*, Spalte «Spez. Ertrag» der Tageswerte; N-854): der
   Zähler ist die PV des Tages, nicht `Erzeugung_gesamt`. Die Erzeugung der Tageszeile (`tage-werte.erzeugung`) ist die
   Bilanzgröße mit den sonstigen Erzeugern hinter dem Zähler (Kategorie `erzeugung_sonstiges`, etwa ein BHKW); PV-SOLL und kWp
@@ -499,7 +540,7 @@ Netzbezug_direkt    = Netzbezug − Netzladung
                       Eigenverbrauch + Netzbezug_direkt + Netzstrom_über_den_Speicher = Gesamtverbrauch
 Autarkie (%)        = Eigenverbrauch / Gesamtverbrauch * 100
 
-Restverbrauch       = Gesamtverbrauch − Wärmepumpe − Wallbox/E-Auto − sonstige erfasste Verbraucher   (nur Stunde/Live, s. u.)
+Restverbrauch       = Gesamtverbrauch − Wärmepumpe − Wallbox/E-Auto − sonstige erfasste Verbraucher   (Stunde/Live; je Monat nur als Kategorie, s. u.)
 EV-Quote (%)        = Eigenverbrauch / Erzeugung_gesamt * 100   (wenn Erzeugung > 0)
 Spez. Ertrag        = PV_Erzeugung / Leistung_kWp              (kWh/kWp, NUR PV; zwei Varianten, s. u.)
 
@@ -611,7 +652,16 @@ CO2-Einsparung (kg)      = Eigenverbrauch_ohne_Wandlungsverluste * 0.38   (berec
 > kein einzeln erfasstes Gerät erklärt; er entsteht **je Stunde** im Client (`components/tag/TagWerteTabelle.tsx::berechneHausverbrauch`,
 > dieselbe Differenz im Stundenverlauf) und **live** als Residual der Leistungen (`services/live_komponenten_builder.py`, Tagesverlauf
 > `services/live_tagesverlauf_service.py`). **Je Monat oder Jahr gibt es ihn nicht als eigene Kennzahl** (nur als Kategorie
-> „Restverbrauch" in der Monatsauswertung „Verbrauch nach Kategorie"). Das Wort „Hausverbrauch" steht nur als Herstellerbegriff in
+> „Restverbrauch" in der Monatsauswertung „Verbrauch nach Kategorie"). Diese Kategorie rechnet seit Etappe 1, Lauf 10 aus den
+> Monats-Fakten des Monats (`core/berechnungen/kategorien.py::restverbrauch_kwh`, Leser `api/routes/energie_profil/monat_kategorien.py`):
+> Gesamtverbrauch − Wärmepumpe − Wallbox/E-Auto − sonstige Verbraucher; fehlt einer dieser Eingänge, gibt es keinen Rest, ein negativer
+> Rest steht nicht als Balken. Auch die übrigen Balken „Erzeugung & Verbrauch nach Kategorie" kommen aus den Monats-Fakten (PV-Module,
+> Balkonkraftwerk, sonstige Erzeuger; Wärmepumpe, sonstige Verbraucher, „Abgabe an Dritte"; „Wallbox / E-Auto" ist die Ladung
+> aller Wallboxen des Fakts (`EmobFakten.wallbox_ladung_alle_kwh`, im laufenden Monat auch aus den Tageswerten), ist weder eine
+> private noch eine dienstliche Wallbox in Betrieb, die Heimladung des E-Autos; `monat_kategorien._mengen_verbrauch`). Ein Balken steht nur, wenn seine Menge aus derselben Quelle kommt wie die
+> Kennzahl daneben: ein vergangener Monat ohne Abschluss hat Balken nur, wo seine Tage den Monat tragen (HA-PARITAET §5). Der Anteil
+> der Erzeugung bezieht sich auf die Summe der Erzeugungs-Balken, der Anteil des Verbrauchs auf den Gesamtverbrauch
+> (`kategorie_anteil_prozent`). Die Aufteilung je Gerät („komponenten") summiert weiter die Tageszeilen. Das Wort „Hausverbrauch" steht nur als Herstellerbegriff in
 > Anführungszeichen (s. u.); Wächter `npm run check:begriffe` und `backend/tests/test_begriffe_anwendertexte.py`.
 
 > **Hinweis „EV_Preis" (SOLL Flex-Tarife A-2).** Die Ersparnis bewertet **vermiedenen** Bezug, und der fällt zu anderen Zeiten an
@@ -874,7 +924,7 @@ Eigenverbrauch, Autarkie und EV-Quote dieselbe Gesamterzeugung hinter dem Zähle
 
 | Größe | Rechenweg | Wo |
 |---|---|---|
-| **Annualisiert** | saisonal gewichtet (PVGIS-Monatsverteilung) und mit der im jeweiligen Monat **tatsächlich installierten** Leistung — vergleichbar über verschieden lange Zeiträume | Cockpit, HA-Export, Community-Vergleich (SoT `core/berechnungen/spez_ertrag.py`) |
+| **Annualisiert** | saisonal gewichtet (PVGIS-Monatsverteilung) und mit der im jeweiligen Monat **tatsächlich installierten** Leistung — vergleichbar über verschieden lange Zeiträume | Cockpit, HA-Export, Community-Vergleich (SoT `core/berechnungen/spez_ertrag.py`; die Community teilt seit N-877 je Monat durch die Leistung, die eedc mit dem Monat sendet, §3.11) |
 | **Zeitraum** | Erzeugung des Berichtszeitraums ÷ Anlagen-Nennleistung, ohne Normierung — summiert sich über mehrere Jahre auf | PDF-Jahresbericht (beschriftet **„Spez. Ertrag (Zeitraum)"**), Monatsbericht |
 
 Beide Zahlen sind richtig, sie beantworten verschiedene Fragen; eine Angleichung steht aus, weil dieselbe Kennzahl im
@@ -976,8 +1026,9 @@ Stufe 3  Monats-/Jahresergebnis      = Stufe 2 − Betriebskosten (anteilig, nur
 `GET /api/cockpit/jahr/{anlage_id}?jahr=` lädt die Monatsantworten des Jahres (jeder Monat zwischen Inbetriebnahme und
 heute, der gemessene Mengen trägt — auch ohne Monatsabschluss) und faltet sie (`falte_zeitraum`):
 
-* **Summen** (kWh, €) über alle Monate; **Quoten paarweise** — Autarkie, EV-Quote, Speicher-Auslastung und der
-  Netzlade-Ø-Preis entstehen aus Summen über genau die Monate, die **beide** Größen tragen. Ein Monat mit
+* **Summen** (kWh, €) über alle Monate; **Quoten paarweise** — Autarkie, EV-Quote, Speicher-Auslastung, der
+  Netzlade-Ø-Preis und der Solar-Anteil der Speicher-Ladung (Σ Ladung und Σ Netzladung, `speicher_solaranteil_ladung_kwh`/
+  `…_netzladung_kwh`/`…_fenster`; Etappe 1, Lauf 11) entstehen aus Summen über genau die Monate, die **beide** Größen tragen. Ein Monat mit
   Eigenverbrauch, aber ohne Gesamtverbrauch, fällt aus Zähler und Nenner (#421). Zähler,
   Nenner und Fenster („aus 8 von 9 Monaten") stehen in der Antwort und im Tooltip.
 * **Ergebnisgrößen über die Leiter** auf den Jahressummen ihrer Posten, mit derselben None-Regel: fehlt einem Monat die
@@ -1051,7 +1102,8 @@ Netzbezug des Monats nicht erfasst, bleibt das Feld leer wie die Geldfelder der 
 und Netzbezug des Monats»). **Tag** (`services/energie_profil/tage_werte.py::_geld_spalten`, Feld `netto_bilanz`): Netto-Ertrag ohne USt-Anteil und ohne
 Dienstliche Ladekosten, Netzbezugskosten = Σ der Slot-Kosten des Tages (`strompreis_aggregator.slot_kosten_aus_zeilen` über
 `tage_werte.py::_slot_kosten_der_bestandstage`/`_slot_kosten_der_kanal_tage`, ohne Grundgebühr) — Σ Tage ≠ Monat. Fehlt eine Seite (Netzbezug nicht erfasst, keine Stundenzeilen, kein Eigenverbrauch), ist der Wert
-leer statt 0 (T89667 #162); gerundet wird erst in der Anzeige. Die Spalte summiert über die gezeigten Monate bzw. Tage.
+leer statt 0 (T89667 #162); gerundet wird erst in der Anzeige. Ohne erfasste Einspeisung hat auch der Einspeiseerlös des
+Tages keinen Wert (Feld `einspeise_erloes`, «—» statt 0,00 €; HP-1/A1), Netto-Ertrag und Netto-Bilanz folgen. Die Spalte summiert über die gezeigten Monate bzw. Tage.
 
 > **`BKW_Rest_Eigenverbrauch` entsteht in der Faltung der Monats-Fakten** (`monats_fakten/roh.py::_RohMonat._falte_bkw`,
 > ADR-002/P9): je BKW-Zeile entscheidet `bkw_finanz_beitrag`, welcher Wert die Finanz-Zeile trägt — mit erfasster
@@ -1213,6 +1265,25 @@ Jahres-Ersparnis des HA-Exports): ein Monat mit Strom ohne Wärme trägt dort we
 Zusatzkosten. Proben: `test_n605_wp_ersparnis_aus_geraetezeilen.py`, `test_n609_wp_ersparnis_je_geraet.py`,
 `test_n670_wp_standby_zeile.py`.
 
+**Monat ohne Zeile** (Etappe 1, Lauf 11, 20.12.2026; Harte Regel Nr. 2 b, Nr. 6): führt im Monat keine Wärmepumpe in
+Betrieb eine Zeile (`WpFakten.je_geraet` ohne Eintrag), hat der Monat in *Cockpit → Übersicht* und in der
+Komponenten-Zeitreihe keinen Wert (`wp_ersparnis_monat_mit_luecke` → `None`; `KomponentenMonat.wp_ersparnis_euro` `null`).
+Die Übersicht summiert die Monate mit Wert (jeder Monat, in dem mindestens eine Wärmepumpe einen Wert trägt) und nennt die Monate ohne Wert (`wp_ersparnis_monate_ohne_wert`); ohne einen
+Monat mit Wert kein Wert. Standby und 0/0 bleiben die 0-€-Zeile oben; ein Monat ohne Wärmepumpe in Betrieb trägt 0.
+Die Jahresrendite (`jahres_rendite_prozent`) hat keinen Wert («—»), sobald ein Monat ohne Wert dabei ist (`cockpit/uebersicht.py`, `wp_ersparnis_monate_ohne_wert`; Harte Regel Nr. 6, 21.12.2026 — bis dahin ging die fehlende Ersparnis als 0 ein).
+
+**Monat mit fehlendem Gerät** (Etappe 1, Lauf 13; Harte Regel Nr. 6): trägt im Monat mindestens eine Wärmepumpe eine Zeile,
+eine andere in Betrieb aber weder Strom noch Wärme (keine Zeile; eine gemessene 0 ist ein Wert), ist die Summe der Zeilen
+unvollständig. Der Vorbehalt der Ersparnis beginnt dann mit «unvollständig»
+(`core/berechnungen/waermepumpe_kennzahl.py::vorbehalt_mit_luecke`): Kachel und Untertitel in *Cockpit → Monat*
+(`aktueller_monat/waerme.py::_wp_ersparnis_des_monats`), *Cockpit → Übersicht* und *Cockpit → Jahr*, sobald ein Monat des
+Jahres so ist (`cockpit/uebersicht.py`), PDF-Monatsbericht am Posten «Ersparnis», PDF-Jahresbericht an der Zeile «+ WP-Ersparnis» der Rendite
+(`jahresbericht._RenditeFortschritt.wp_ersparnis_luecke`, Kontext `kpis.rendite_wp_ersparnis_luecke`). Ein Monat ganz ohne
+Wert ist nicht so markiert (er hat keinen Wert, siehe oben). Mit einer Wärmepumpe ändert sich nichts. Im T-Konto
+(`components/finanzen/TKonto.tsx`) trägt jede Zeile der Wärmepumpen-Ersparnis denselben Vorbehalt
+(`wp_ersparnis_vorbehalt`): die Zeile je Wärmepumpe und die Rückfall-Zeile ohne Zeilen je Gerät (seit 21.12.2026; bis dahin
+nur die Rückfall-Zeile).
+
 #### E-Mob-Ersparnis im Cockpit
 
 ```
@@ -1310,7 +1381,10 @@ hat. Die Entscheidung fällt **je Monat**; ein Jahr, eine Übersicht, ein Hub-Ze
 Schritt 1  Jedes Auto mit ZAHL JE AUTO trägt sie — privat und Dienstwagen, auch neben
            einer Wallbox, unabhängig von den km. Zahl je Auto = „Heim: PV", „Heim: Netz"
            oder „Heim: gesamt" (`ladung_kwh`) mit Wert (auch 0) oder — laufend — Quelle.
-             · „Heim: PV/Netz" gehen vor; ist nur eines erfasst, zählt das andere als 0.
+             · „Heim: PV/Netz" gehen vor. Ist nur „Heim: PV" erfasst, ist Netz
+               = „Heim: gesamt" − PV (nicht unter 0; ohne zählenden Gesamtwert 0);
+               ist nur „Heim: Netz" erfasst, zählt PV als 0
+               (`eauto_wirtschaftlichkeit.eigene_messung_des_autos`).
              · „Heim: gesamt" wird mit dem PV-Anteil der Wallbox im Monat geteilt
                (ohne Wallbox wie jede Heimladung abgeleitet).
              · `ladung_kwh` mit Herkunft „legacy:unknown" oder ohne Herkunft ist der ALTE
@@ -1588,6 +1662,28 @@ Gewächtert von `backend/tests/test_speicher_zyklen_kapazitaets_basis.py` (inkl.
 > ⚠ **Eine Liste von Aufrufern ist eine Behauptung über den Code** — sie ist am baumweiten Grep (`vollzyklen(`)
 > belegt, sonst dokumentiert sie den Soll- statt den Ist-Zustand.
 
+**0 und «kein Wert» (Harte Regel «Zähler und HA-Parität» Nr. 2 c und Nr. 6, seit 18.12.2026):** eine Entladung von 0 mit
+Wert ergibt 0 Vollzyklen, eine Entladung ohne Wert (`None`) keine Zahl; eine negative Entladung keine Zahl. Bis dahin gab
+der Layer für 0 `None` zurück, und mehrere Aufrufer gaben ihm `entladung or 0`. Jetzt reicht jeder Aufrufer «kein Wert»
+als `None` durch: Cockpit → Monat die Entladung, die die Antwort zeigt (`speicher_entladung_kwh`); Cockpit → Tag die
+Entladung mit Marke der Kanal-Komposition (`_mit_marke`, Bestandstag ohne Marke wie bisher Σ 0 ⇒ kein Wert); die
+Cockpit-Übersicht, der PDF-Jahresbericht, der HA-Sensor und die Speicher-Potential-Monate die Entladung der Monate mit Wert
+(`services/monats_fakten/ableitungen.py::speicher_entladung_mit_wert` bzw. `speicher_entladung_der_fakten`: Marke
+`MetaFakten.mengen_mit_wert` «speicher_entladung» oder Entladung über 0 — der Monatsabschluss geht vor, Nr. 7, weil die
+Marke mit dem gespeicherten Wert entsteht); ohne einen Monat mit Wert keine Zahl. Der HA-Sensor rechnet mit der Summe über
+die Laufzeit (`anlage_energie`) und zeigt 0, sobald ein Monat eine Entladung mit Wert trägt. Der Komponenten-Hub gibt dem
+Layer seine Monatsreihe unverändert (ohne `or 0`); ohne gepflegte Kapazität bleibt es «—» (N127). Die Monatsreihe des Hubs
+trägt für einen Monat ohne Entladungswert keinen Wert, eine gespeicherte 0 bleibt 0 (`dashboard_speicher::_speicher_summen`, ein
+Schlüssel mit Wert gilt wie in `imd_monatsaggregat`); die Kopfzahlen (Entladung, Vollzyklen, Verlust) und die Jahresbilanz sind die
+Summe über die Monate mit Wert, ohne einen solchen Monat «—» (seit 19.12.2026). Die Ladung folgt derselben Regel (Kopf «Ladung
+gesamt», Monatsreihe). Trägt eine Zeile des Zeitraums keine Ladung oder keine Entladung, rechnet der Kopf Wirkungsgrad und
+Verlust über genau die Monate mit Ladung UND Entladung (R-Q, Entscheid 22.12.2026: `core/berechnungen/speicher_bilanz.py::
+speicher_paar_summen`, «—» nur ohne einen solchen Monat), die Zyklen je Monat als Vollzyklen ÷ Monate mit Entladungswert
+(`zusammenfassung.zyklen_monate`); die PV-Ladung hat ohne Wert, wenn eine Ladung fehlt, und die Jahresbilanz für das Jahr
+keinen Verlust (HA-PARITAET HP-2; `_SpeicherSummen.zeile_ohne_ladung`/`zeile_ohne_entladung`, `_hub_kacheln`). Ein Fenster des Effizienz-Verlaufs mit einem Monat ohne Wert hat keinen Wert
+(`core/berechnungen/speicher.py::gleitende_effizienz`). Die Ersparnis in Euro rechnet unverändert mit den Teilsummen (offen,
+HA-PARITAET §5).
+
 **Warum die Entladung:** Ein Vollzyklus meint die einmal *entnommene* Kapazität — die Größe, auf die
 sich Hersteller-Garantien beziehen, und unabhängig von den Wandlungsverlusten des Ladepfads. Sie ist
 außerdem ein Energiedurchsatz und damit über Tag → Monat → Jahr additiv.
@@ -1621,7 +1717,10 @@ Nenner gegen einen angefangenen Zähler, genau der Fall aus
 [KONZEPT-UNVOLLSTAENDIGE-WERTE](KONZEPT-UNVOLLSTAENDIGE-WERTE.md) §3.
 
 **Kein Deckel bei 100 %:** zwei Zyklen an einem Tag sind real, und die Zahl soll das sagen dürfen.
-Ohne gepflegte Kapazität liefern beide Funktionen `None` — „unbekannt", nicht 0.
+Ohne gepflegte Kapazität liefern beide Funktionen `None` — „unbekannt", nicht 0. Eine Entladung von 0 mit Wert ergibt
+0 %, eine Entladung ohne Wert `None` (Harte Regel «Zähler und HA-Parität» Nr. 2 c, Nr. 6; bis 18.12.2026 0 ⇒ `None`).
+Die Speicher-Tabelle von *Cockpit → Jahr* (`v4/JahrSpeicherTabelle.tsx::auslastungAus`) folgt derselben Regel für Zeile,
+Gesamtzeile und Saison-Fenster; ihre Summen über Ladung, Entladung und Netzladung sind ohne einen Monat mit Wert leer.
 
 #### Der Nutzen in Euro — Spread, nicht Voll-Strompreis
 
@@ -1737,8 +1836,8 @@ Attribut `defizit_heute_kwh`) ist die Zahl von *Cockpit → Tag* — `services/e
 ueberschuss_defizit_der_tage_werte` bildet dieselbe Tagesbilanz wie `baue_tage_werte` (ohne Tarife, Geld- und
 Zusatzspalten, die Überschuss und Defizit nicht berühren) und wendet dieselbe Spalten-Regel an
 (`ueberschuss_defizit_der_bilanz`: nur mit PV **und** Verbrauch und rechenbarer Stundenpaarung). Bis 11.12.2026 las der
-Sensor vor dem Kanal-Tag die Tageszeile (`kanal_stunden.ueberschuss_defizit_der_tage`), und die speichert einen
-Tagesüberschuss von 0 als leer (`aggregator.nur_positiv`): nachts fehlte der Sensor bis 02:10 (70 Minuten Schreibverzug),
+Sensor vor dem Kanal-Tag die Tageszeile (`kanal_stunden.ueberschuss_defizit_der_tage`), und die speicherte bis 18.12.2026 einen
+Tagesüberschuss von 0 als leer (`aggregator.nur_positiv`; seitdem 0, Abschnitt «Eine gerechnete 0 ist 0» bei den Tageswerten): nachts fehlte der Sensor bis 02:10 (70 Minuten Schreibverzug),
 an einem Tag, der den ganzen Tag nach der älteren Tagesart gelesen wird, den ganzen Tag (Kopie r28: fehlte bei 58,2 kWh in
 der Sicht). Die Regel der HA-Bauform S5 «an einem Bestandstag die Tageszeile» gilt für den Sensor nicht mehr; wo eine
 Tageszeile einen anderen Überschuss trägt als die Summe der Stunden, zeigt der Sensor die Summe wie die Sicht.
@@ -1764,7 +1863,8 @@ eine Behauptung). **Benannte Grenze:** liefert die Leistungsmessung an einem Tag
 stehen (wie «Überschuss heute» bei stillstehenden Zählern). Eine Anlage ohne Messung am Vortag bekommt keine 0 und kein
 «jetzt». Fehlen am Vorabend Stunden (Ausfall), zeigt «jetzt» über Mitternacht die letzte gemessene Stunde, auch wenn sie
 mehrere Stunden alt ist (Attribute `stunde_von`/`stunde_bis` nennen sie). **Bleiben leer bis zum ersten Wert (R-T3, am Code
-begründet):** Prognose-Abweichung heute (bis zur ersten gemessenen Stunde mit Sonnenprognose ist das Soll 0), PV-Prognose
+begründet):** Prognose-Abweichung heute (bis zur ersten gemessenen Stunde mit Sonnenprognose ist das Soll 0; ohne PV-Wert
+von heute gibt es kein IST und keine Abweichung, Etappe 1, Lauf 9), PV-Prognose
 in 3 Tagen (bis die Prognose den Tag enthält). **Prognose-Abweichung auffällig** steht in der Zeit mit Soll 0 auf AUS mit
 `grund` und `sonnenstunden_bisher` 0 — dieselbe Regel wie bis zur dritten Sonnenstunde (Entscheid Gernot 11.12.2026;
 `anlage_steuerung._abweichungs_ampel` → `_auffaellig_anhaengen`); nur mit Schwelle (aus den Day-Ahead-Profilen, Stand «Vortag») und nur, wenn
@@ -1978,6 +2078,32 @@ Zwei Pfade, in dieser Reihenfolge:
 > gibt es **keinen** rohen Rückfall, sondern den Grund `nicht-ermittelbar`. `speicher_soc_drift_flag` heißt
 > „kein belastbarer η" (F-22, Probe `test_rf47_aktueller_monat_phasen.py`).
 
+> **IST-Aggregat über Monate mit Wert (21.12.2026, Harte Regel «Zähler und HA-Parität» Nr. 6).** Die Faltung
+> `core/berechnungen/speicher_wirtschaftlichkeit.py::_aggregiere` (hinter `aggregiere_speicher_ist` und
+> `speicher_ist_mit_grund`) rechnet Entladung und Netzladung über die Monate hoch, deren Zeile eine Entladung trägt
+> (auch 0: `jahres_faktor = 12 ÷ Monate mit Entladung`), die Ladung über die Monate mit Ladung (eigener Faktor). Unter
+> `SPEICHER_IST_MIN_MONATE` Monaten mit Entladung gilt `keine-entladung`. Trägt eine Zeile keine Ladung oder keine
+> Entladung, ist `SpeicherIstAggregat.unvollstaendig` gesetzt, und `wirkungsgrad_ist_fuer_speicher_mit_grund` gibt
+> `(None, "monat-ohne-wert")` — eine Quote aus Summen über verschiedene Monate hat keinen Wert. Trägt jede Zeile beide,
+> ist das Ergebnis bitgleich zur Faltung davor (bis dahin zählte ein Monat ohne Wert mit `or 0` als 0). Im
+> **Speicher-Hub** (`investitionen/dashboard_speicher.py::_speicher_dashboard`) rechnen bei einer solchen Zeile
+> `ersparnis_euro`, `pv_anteil_euro` und `arbitrage_gewinn_euro` mit Entladung, Netzladung und Wirkungsgrad der Monate
+> mit Ladung UND Entladung (`speicher_paar_summen`, seit 22.12.2026; vorher ohne Wert), `ist_wirkungsgrad_prozent` wie
+> der HA-Sensor über `wirkungsgrad_ist_fuer_speicher`; ohne einen Paar-Monat haben die Euro keinen Wert; die Mengen
+> bleiben Summen der vorhandenen Werte, `zusammenfassung.unvollstaendig` und `jahresbilanz[].unvollstaendig` sagen es,
+> `datenlage_verweise` bzw. `jahresbilanz[].verweise` tragen das Symbol «siehe Daten-Checker», wo
+> `geraet_feld_fehlt_monate` (Ladung) oder `md_geraet_entladung_fehlt` (Entladung bei Ladung > 0) den Monat nennt.
+> Ein Monat, für den der Checker eine Zeile des Speichers erwartet (`daten_checker/_helpers.py::erwartete_monate`: jede
+> Monatszeile der Anlage ab der Anschaffung, nur für heute aktive Geräte) und keine findet, zählt im Hub als Monat ohne
+> Ladung und ohne Entladung (`_monate_ohne_zeile`): `unvollstaendig`, er zählt in Euro und Wirkungsgrad nicht, der gleitende
+> Wirkungsgrad hat für jedes Fenster mit ihm keinen Wert; `monatsreihe` trägt ihn nicht (keine Zeile mit 0),
+> `jahresbilanz[]` markiert sein Jahr. Die Monate des Symbols zur Ladung sind dieselbe Menge wie die des Befunds.
+> `_aggregiere` bekommt weiter nur die vorhandenen Zeilen: für den HA-Sensor (`wirkungsgrad_messung`) setzt ein solcher
+> Monat `unvollstaendig` nicht (siehe docs/HA-PARITAET.md, Zeile «Speicher-Hub, Ersparnis in Euro»). Der
+> **PDF-Jahresbericht** rechnet den Wirkungsgrad seines Abschnitts Batteriespeicher über dieselben Paar-Monate der
+> Monats-Fakten (`monats_fakten/ableitungen.py::speicher_paar_der_fakten`, Marken «speicher_ladung»/«speicher_entladung»)
+> und trägt `speicher.unvollstaendig`, wenn ein Monat eines aktiven Speichers nicht zählt.
+
 > **Der Layer-SoT `speicher_effizienz_prozent` klemmt bewusst NICHT**
 > („Diagnose statt stillem Cap"). Die Diagnose ist der Daten-Checker: meldet ein
 > Speicher **kumulativ** mehr Entladung als Ladung, ist das kein Carry-over mehr,
@@ -1991,11 +2117,12 @@ an acht Stellen. Die Antworten tragen das Ergebnis als Feld, der Client zeigt:
 | --- | --- | --- |
 | Bilanz | Entladung − Ladung (negativ ist der Normalfall) | `speicher_bilanz_kwh` — *Cockpit → Monat/Jahr* (`computed_field` an `AktuellerMonatResponse`: Monat, Jahr-Kopf, Jahr-Monate), *Cockpit → Tag* (`tag-detail`) |
 | Wirkungsverluste € | Verlust × PV-Anteil × Einspeisepreis ÷ 100 + Verlust × Netz-Anteil × Bezugspreis ÷ 100; nur bei Ladung > Entladung und mit Einspeise- oder Tarif-Bezugspreis; Bezugspreis = Ø-Bezugspreis des Monats, sonst Tarif (am Tag: Preis des Tages); Netz-Anteil = Netzladung ÷ Ladung, auf 1 gekappt (`speicher_netzladung_anteil_gekappt`, N-444/K2) | `speicher_wirkungsverluste_euro` mit den Teilen `speicher_verlust_pv_kwh` / `speicher_verlust_netz_kwh`, `speicher_netzladung_anteil_prozent` — dieselben Antworten |
-| Verlust | Ladung − Entladung, nie < 0 | `speicher_verlust_kwh` (Monat/Jahr), `jahresbilanz[].verlust_kwh` (Speicher-Hub, Σ der `monatsreihe` je Jahr) |
+| Verlust | Ladung − Entladung, nie < 0 | `speicher_verlust_kwh` (Monat/Jahr), `jahresbilanz[].verlust_kwh` (Speicher-Hub, Σ der `monatsreihe` je Jahr; trägt ein Monat des Jahres keine Ladung oder keine Entladung, kein Wert — Differenz mit fehlendem Eingang, HA-PARITAET HP-2) |
 | Verlust (Hub-Kachel) | Ladung − Entladung **ungeklemmt** aus den gerundeten Summen (bei vertauschten Zählern negativ, daneben der Hinweis «Durchsatz inkonsistent») | `dashboard/speicher.zusammenfassung.verlust_kwh` |
 | PV-Ladung (Hub) | Ladung − Netzladung | `zusammenfassung.pv_ladung_kwh` (die Monatsreihe klemmt je Monat auf 0) |
 | Netzladung-Kosten (Hub) | Netzladung × Ø-Ladepreis ÷ 100 (`effektiver_ladepreis_cent`, sonst `arbitrage_avg_preis_cent`; ohne Preis kein Wert) | `zusammenfassung.netzladung_kosten_euro` (Layer `speicher_wirtschaftlichkeit.netzladung_kosten_euro`) |
-| Solar-Anteil der Ladung | max(0, Ladung − Netzladung) ÷ Ladung × 100; ohne erfasste Netzladung kein Wert (P4) | `speicher_solaranteil_prozent` — Speicher-Tabelle in *Cockpit → Jahr*; die Fußzeile liest den Jahr-Kopf und zeigt «—», solange im Jahr keine Netzladung über 0 erfasst ist |
+| Solar-Anteil der Ladung | max(0, Ladung − Netzladung) ÷ Ladung × 100; ohne erfasste Netzladung kein Wert (P4) | `speicher_solaranteil_prozent` — Speicher-Tabelle in *Cockpit → Jahr*; die Fußzeile liest den Jahr-Kopf und zeigt «—», solange im Jahr keine Netzladung erfasst ist; im Jahr paarweise über die Monate, die Ladung **und** Netzladung tragen (`speicher_solaranteil_ladung_kwh`/`…_netzladung_kwh`/`…_fenster` aus `ergebnis._falte_speicher`, Etappe 1, Lauf 11), kein Monat mit beiden ⇒ «—» |
+| Monate ohne Wert (Jahr) | Monate des Jahres mit Speicher in Betrieb, die weder Ladung noch Entladung tragen | `speicher_monate_ohne_wert` (Jahr-Kopf, `jahres_aggregat.baue_jahr`); über 0 heißen Ladung, Entladung, Vollzyklen und Ersparnis der Fußzeile «unvollständig» (Etappe 1, Lauf 11) |
 
 Am Tag kommen Ladung und Entladung aus der Tag-Zeile von `tage-werte` (`baue_tage_werte` für genau diesen Tag, Phase
 `tag.py::_speicher_und_soll`) — dieselbe Zeile, die die Sicht anzeigt. Proben: `test_bb_speicher_tag_felder.py` (Layer bitgleich
@@ -2018,7 +2145,7 @@ Prognose liest die Investitions-Parameter (`core/investition_parameter.py`, `PAR
 |------|--------|
 | `jahresfahrleistung_km` | `Investition.parameter` (Default: 15000) |
 | `verbrauch_kwh_100km` | `Investition.parameter` (Default: 18) |
-| `pv_ladeanteil_prozent` | `Investition.parameter` (Default: 60) — im Formular **nicht vorbelegt** (N-572): ein geleertes Feld bleibt leer, dann gilt der gemessene IST-Anteil, ohne Messung 60 (s. N-188 unten) |
+| `pv_ladeanteil_prozent` | `Investition.parameter` (Default: 60) — im Formular **nicht vorbelegt** (N-572): ein geleertes Feld bleibt leer, dann gilt der gemessene IST-Anteil (nur Monate mit PV-Wert, N-878), ohne einen solchen Monat 60 (s. N-188 unten) |
 | `benzinpreis_euro` | `Investition.parameter` (Default: 1,65) — im Formular **nicht vorbelegt** (N-572): ein geleertes Feld bleibt leer, dann gilt der Kraftstoffpreis der Monatsdaten, ohne ihn 1,65 |
 | `vergleich_verbrauch_l_100km` | `Investition.parameter` (Default: 7,5) — der **fiktive** Vergleichs-Benziner |
 | `v2h_faehig` | `Investition.parameter` (Default: false) |
@@ -2213,8 +2340,8 @@ holen dieselbe Anreicherung über `reichere_monatszeilen_an`.
 
 **Die Prognose-Achse rechnet mit derselben Zahl** (N-188): fehlt am Fahrzeug der
 gepflegte `pv_ladeanteil_prozent`, nimmt die ROI-Prognose den IST-Anteil über
-`monats_fakten.ist_pv_ladeanteil_prozent` (Σ PV ÷ Σ Ladung, ladungsgewichtet); der Vorgabewert 60 % greift nur,
-wenn auch das IST keine Heimladung kennt. **Das Formular belegt das Feld nicht mit 60 vor** (N-572): ein geleertes Feld
+`monats_fakten.ist_pv_ladeanteil_prozent` (Σ PV ÷ Σ Ladung mit PV-Wert, ladungsgewichtet; seit N-878 nur Monate mit
+Wert, Absatz «Mehrere Monate» unten); der Vorgabewert 60 % greift nur, wenn das IST keine Heimladung mit PV-Wert kennt. **Das Formular belegt das Feld nicht mit 60 vor** (N-572): ein geleertes Feld
 bleibt beim nächsten Speichern leer, und es gilt der IST-Anteil. Eine gespeicherte 60 bleibt stehen — eedc kann sie
 nicht von einer Eingabe unterscheiden; wer den gemessenen Anteil will, leert das Feld. Die
 zweite Prognose-Quelle (`aussichten/finanz_prognose.py`, leitet ihre Quote aus der Historie ab) zieht über dieselbe
@@ -2236,6 +2363,56 @@ damit überholt.
 
 ⚠ **Keine rückwirkende Berechnung.** Der Wert entsteht beim Aggregieren eines Tages; Tage, die ohne diese Ableitung
 aggregiert wurden, tragen `NULL`, und `NULL` heißt „keine Aussage", nicht „keine Sonne".
+
+**Mehrere Monate: nur Monate mit Wert (N-878, Fachregel E-11b, 17.12.2026).** Eine erfasste 0 an «Ladung PV» ist ein Wert
+(Punkt 1) und zeigt 0 %; ein Monat ohne Wert (weder erfasst noch abgeleitet) ist «keine Aussage» und zählt im Anteil weder im
+Zähler noch im Nenner:
+
+```
+PV-Anteil (Zeitraum) = Σ PV ÷ Σ Ladung mit PV-Wert          über die Monate (Geräte, Autos) mit Wert
+Ladung mit PV-Wert   = Σ Ladung der Zeilen mit Aufteilung   (EmobLadungPool.ladung_mit_pv_wert_kwh; = Ladung, wenn jede Zeile eine trägt)
+kein Monat mit Wert  ⇒ «—», HA-Sensor e_auto_pv_anteil_prozent nicht verfügbar
+```
+
+«Mit Aufteilung» heißt: die Zeile trägt `ladung_pv_kwh` oder `ladung_netz_kwh` (auch 0) oder einen Netzbezug-Zähler zum
+Wallbox-Tarif, roh oder nach der Anreicherung (`core/field_definitions/reader.py::hat_pv_aufteilung`). Die Monats-Fakten
+führen die Menge als `EmobFakten.ladung_mit_pv_wert_kwh` (Pool: `eauto_wirtschaftlichkeit.summiere_emob_quelle`; Topf der
+Heimladung: `emob_heimladung_phasen._ladung_mit_pv_wert`; je Auto `AutoHeimladung.pv_hat_wert`). Leser: *Cockpit → Monat*
+und *Jahr* (`emob_ladung_mit_pv_wert_kwh`, Faltung `ergebnis.falte_zeitraum`), Übersicht und Komponenten-Kachel des
+Cockpits, Wallbox- und E-Auto-Hub (`pv_anteil_prozent`, `pv_anteil_heim_prozent`/`_gesamt_prozent` jetzt `null` statt 0),
+HA-Sensor «PV-Anteil» je Gerät, PDF-Jahresbericht, die Spalte «Wallbox PV-Anteil» der Monatsdaten-Tabelle
+(`monatsdaten_aggregiert.py`, Feld `wallbox_ladung_mit_pv_wert_kwh`) und der IST-Anteil der ROI-Prognose
+(`monats_fakten.ist_pv_ladeanteil_prozent`; ohne Monat mit Wert gilt der Vorgabewert 60 %); Formel `pv_anteil_ladung.pv_anteil_prozent`. Ein Dienstwagen zählt im
+E-Auto-Hub und im HA-Sensor weiter jeden Monat. Die Community-Sendung trägt «Ladung PV» der Wallbox und «Heim: PV» des Autos
+nur mit Wert — eine erfasste 0 geht als 0 mit, «kein Wert» fehlt (E-12). Bis 4.4.2 zählte ein Monat ohne Wert mit 0 im Zähler
+und seiner Ladung im Nenner (Beispiel: August 40 von 100, September 100 ohne Wert ⇒ 20 % statt 40 %).
+
+**Eine 0 aus Home Assistant ist 0 — an «Ladung PV» und an jedem anderen Zählerfeld (Grundregel Quellentreue, 17.12.2026).**
+Liefert die HA-Statistik, die MQTT-Standreihe oder der Geräte-Connector im Monat 0, ist das ein erfasster Wert (Punkt 1):
+der Monatsabschluss schlägt ihn als «0 — kein Zuwachs» vor (`monatsabschluss/views.py`, Kasten an
+`NULL_VORSCHLAG_BESCHREIBUNG`; ein auf mehrere Geräte zerlegter Connector-Gesamtwert 0 trägt wie jeder zerlegte Wert den
+Hinweis «Vom Wechselrichter — Gesamtwert, …», die Konfidenz «verteilt» und die Marke — gemessen ist der Gesamtwert, nicht
+das Gerät), Statistik-Import, Import-Vorschau und «Aus HA laden» übernehmen ihn, und eine gespeicherte 0
+ersetzt der Import nur mit «überschreiben» (`ha_statistics_import.py::_schreibe_geraetewerte`; Einspeisung und Netzbezug
+zählen als Vorbestand, wenn sie erfasst sind — `netzfeld_ist_erfasst`, N-734; der Anlagenwert, wenn er nicht `None` ist).
+Die Import-Vorschau meldet dasselbe: eine gespeicherte 0 gegen einen HA-Wert ist eine Abweichung («Konflikt», der Import
+ersetzt sie nur mit «überschreiben»), ein leeres Feld gegen einen HA-Wert, auch 0, ist «fehlt lokal» (der Import schreibt
+ihn). Ohne Daten im Monat (keine Statistik-Zeile, kein Rand der Standreihe, nur ein Snapshot des Connectors) gibt es keinen
+Vorschlag. Ein Monatsabschluss, importiert oder von Hand erfasst, hat Vorrang. **Folge:** steht der PV-Zähler der Wallbox
+im Monat, obwohl mit PV geladen wurde, zeigt eedc 0 % statt des abgeleiteten Anteils (Punkt 2) — so, wie Home Assistant den
+Zähler führt; abgeleitet wird erst, wenn der Anwender das Feld leert. Steht der Zähler eines PV-Strings, schlägt der
+Monatsabschluss 0 vor; steht die 0 im Abschluss, ist die PV-Erzeugung die Summe der Strings, und der Anlagenwert füllt nur
+Quellen ohne Wert. Entscheid Gernot 17.12.2026: «HA - Kompatibel soll es sein. […] Ein Monatsabschluss, ob importiert oder
+sogar manuell erfaßt gilt als vorrangig. Wenn HA als Ergebnis der Abfrage 0 für den Vorschlag ausgibt ist es 0.» Bis
+17.12.2026 schlug der Monatsabschluss die 0 an «Ladung PV» und an der PV-Erzeugung (PV-Modul, Wechselrichter,
+Balkonkraftwerk) nicht vor (Ausnahme N-721, «eine eingefrorene Integration ergäbe dort ebenfalls 0»), der Connector keine
+0 überhaupt; der Statistik-Import zählte eine gespeicherte 0 außerhalb der Heimlade-Mengenfelder (N-555 Regel 4, Liste
+`HEIMLADE_MENGEN_FELDER`, entfallen) als leer, Einspeisung, Netzbezug und Anlagenwert bis 0,1 kWh ebenso; die Vorschau
+zählte ein leeres Gerätefeld als 0 (N-881). Proben: `test_n555_fahrverbrauch_bleibt_fahrverbrauch.py`
+(`::test_ha_null_an_ladung_pv_ist_ein_wert`, `::test_statistik_import_laesst_eine_0_an_jedem_feld_stehen`),
+`test_n721_abschluss_vorschlag_null.py` (HA und MQTT, Gegenprobe ohne Statistik-Zeile bzw. ohne Rand),
+`test_monatsabschluss_connector_verteilt_label.py::test_delta_null_ist_der_vorschlag_je_geraet_und_am_basisfeld`,
+`test_n740_stempel_nur_bei_lieferung.py`, `test_n533_ha_import_anlagen_pv_zaehler.py::test_n881_vorschau_meldet_was_der_import_tut`.
 
 > **E-Mobilität und Sonstiges aus Zeitraum-Differenzen (HA-Bauform E4c).** Mit Home Assistant (bzw.
 > der eigenen Summe aus MQTT) führt eedc die Aufteilung der Heimladung als **abgeleiteten Kanal** je Gerät:
@@ -2587,12 +2764,14 @@ CO2-Einsparung        = CO2_alt - CO2_WP
 
 > **Diese Rechnung braucht zwei gepflegte Angaben — sonst läuft sie nicht.** Die Bauart entscheidet das nicht: auch eine Luft-Luft-Wärmepumpe kann eine Gasheizung ersetzen; ausgeschlossen wird allein eine **erfundene Eingabe**. (1) Ist beim **Energieträger der Vergleichsheizung** „Kein Vergleich" gewählt, wird **weder Ersparnis noch CO₂-Ersparnis** konstruiert — für **jede** Wärmepumpenart (N-88). (2) Ist **kein Wärmebedarf gepflegt**, gibt es keinen Default; die ROI-Zeile trägt „—" und `nicht_bewertet` samt Begründung. Eine halb gepflegte Angabe zählt entsprechend halb (nur Warmwasser gepflegt ⇒ Heizwärme 0). (3) **Bestandsschutz ohne Migration:** Steht an einer Luft-Luft-WP noch **exakt** die alte Vorbelegung 12.000/3.000, zählt sie als offene Frage statt als Antwort — sie war im Formular unsichtbar und damit nicht korrigierbar. Bei klassischen Wärmepumpen bleibt sie eine Schätzung und wird gerechnet. Die **gemessenen** Pfade (`services/wp_wirtschaftlichkeit.py`, `co2_wp_ersparnis_kg`, Aussichten, JAZ/COP) haben zusätzlich ihren `wp_waerme_kwh <= 0`-Wächter. (4) **Eine Achse, die es am Gerät nicht gibt, geht mit 0 ein** (WK-15c): Eine **Brauchwasser**-Wärmepumpe gibt keine Heizwärme ab, eine **Split-Klimaanlage** hat keinen Warmwasserkreis (N-304) — der jeweils andere Bedarf wird vor der Formel auf 0 gesetzt, auch wenn eine Zahl im Feld steht. Steht auf den geltenden Achsen **nur** die Vorbelegung, greift (3); steht dort gar nichts, greift (2). SoT der Unterscheidung: `core/berechnungen/alternativkosten.py::ersetzt_keine_heizung` für (1) und `field_definitions/bedingungen.py::feld_urteil` für (3) und (4) — **die Registry entscheidet je Achse, nicht die Bauart** (ADR-002/P13). Die Layer-Formel `berechne_waermepumpe_einsparung` bleibt davon unberührt: Sie rechnet, was der Aufrufer ihr gibt.
 
-> **Punkt (1) gilt auch in den anlagenweiten Sichten** — CO₂-Ersparnis im Jahresbericht und Alternativkosten-Ersparnis der Jahresprognose unter *Auswertungen → Aussichten*: Der fossile Vergleich rechnet auf beiden Seiten mit **den Geräten, die etwas ersetzt haben** — dieselbe Grundmenge im Zähler wie im Abzug. Eine Split-Klimaanlage mit „Kein Vergleich" neben einer Wärmepumpe, die eine Gasheizung ersetzt hat, bekommt keine vermiedene Gas-Wärme gutgeschrieben, und ihr Strom mindert die Ersparnis der anderen nicht. Die Mengen der Anlage (Stromverbrauch, gelieferte Wärme) bleiben davon unberührt; kleiner wird allein die **Grundmenge des Vergleichs**. SoT sind die Teilmengen `WpFakten.waerme_mit_ersatz_kwh` / `strom_mit_ersatz_kwh` aus der Monats-Fakten-Schicht (ADR-002/P10).
+> **Punkt (1) gilt auch in den anlagenweiten Sichten — eine Regel für alle (N-885):** Die CO₂-Ersparnis der Wärmepumpe in *Auswertungen → CO₂* und *Cockpit → Jahr*, in der Antwort der Cockpit-Übersicht (`/cockpit/uebersicht`), im PDF-Jahres- und -Monatsbericht, im HA-Sensor „CO₂ Einsparung" und im Community-Monatswert sowie die Alternativkosten-Ersparnis der Jahresprognose unter *Auswertungen → Aussichten* rechnen auf beiden Seiten mit **den Geräten, die etwas ersetzt haben** — dieselbe Grundmenge im Zähler wie im Abzug: deren Wärme gegen deren Strom, abzüglich des **Kühlstroms derselben Geräte** (#263 K-2, E-B). Eine Split-Klimaanlage mit „Kein Vergleich" neben einer Wärmepumpe, die eine Gasheizung ersetzt hat, bekommt keine vermiedene Gas-Wärme gutgeschrieben, ihr Strom mindert die Ersparnis der anderen nicht, und ihr Kühlstrom wird dort nicht abgezogen; ihr Strom zählt über den Eigenverbrauch in der PV-Zeile. Ersetzt kein Gerät eine Heizung, ist der WP-Anteil 0. Die Mengen der Anlage (Stromverbrauch, gelieferte Wärme, Kühlstrom) bleiben davon unberührt; kleiner wird allein die **Grundmenge des Vergleichs**. SoT sind die drei Teilmengen `WpFakten.waerme_mit_ersatz_kwh` / `strom_mit_ersatz_kwh` / `strom_kuehlen_mit_ersatz_kwh` aus der Monats-Fakten-Schicht (ADR-002/P10); der HA-Export faltet seine Monatszeilen je Gerät und nimmt dieselben Geräte (`ersetzt_keine_heizung`). Bis 4.4.2 rechneten Übersicht, HA-Sensor, Auswertungen → CO₂ und Community mit den Mengen der Anlage, der PDF-Jahresbericht mit den Teilmengen ohne Kühlstrom.
 >
 > **Faltung der Teilmengen** (`monats_fakten/roh.py::_RohMonat._falte_wp`, N-256): je WP-Zeile gehen Strom und Wärme
 > zusätzlich in die `*_mit_ersatz`-Summen, wenn das Gerät eine Heizung ersetzt hat (`not ersetzt_keine_heizung(ersetzter
-> Energieträger)`; ein ungesetztes Feld zählt wie bisher als ersetzt) — keine Aufteilung je Gerät, zwei Summen neben den
-> Anlagenmengen: `strom_mit_ersatz = Σ_{Geräte mit Ersatz} Strom`, `waerme_mit_ersatz = Σ_{Geräte mit Ersatz} Wärme`.
+> Energieträger)`; ein ungesetztes Feld zählt wie bisher als ersetzt) — keine Aufteilung je Gerät, Summen neben den
+> Anlagenmengen: `strom_mit_ersatz = Σ_{Geräte mit Ersatz} Strom`, `waerme_mit_ersatz = Σ_{Geräte mit Ersatz} Wärme`,
+> `strom_kuehlen_mit_ersatz = Σ_{Geräte mit Ersatz} Kühlstrom` (N-885, `bau._wp_fakten` aus den Mengen je Gerät, damit der
+> Nachtrag des Modus-Splits für Monate ohne Abschluss mitzählt).
 >
 > ⭐ **Warum Teilsummen und keine Sperre.** Die *Arbeitszahl* wird bei gemischten Bauarten gesperrt, weil ein Quotient über zwei Maßstäbe keine Aussage hat. Eine *CO₂-Menge* dagegen ist additiv — für sie genügt die Teilsumme. **Kennzahlen trennen wir je Bauart, Mengen summieren wir.**
 
@@ -2817,6 +2996,16 @@ behalten den Anteil im Rest — eedc rechnet die Historie nicht nach.
 >   Betriebsart geteilt: ein Wärmezähler ohne Funktionstrennung bleibt Gesamtwärme. Wie beim Abschluss entsteht aus dem
 >   abgeleiteten Heizstrom eine **geschätzte** Heizwärme (`Heizstrom × gepflegte JAZ`, gekennzeichnet, nie
 >   Kennzahl-Basis, §3.5c), wenn kein Heizwärme-Zähler da ist.
+> * **Was die Wahl bedingt (docs/HA-PARITAET.md §5, Etappe 1, Lauf 14, 21.12.2026):** Bedingung sind nur die Felder mit
+>   Zähler. Der abgeleitete Strom je Betriebsart ist es für kein Gerät (bis dahin nur für Geräte mit Betriebsart-Zähler
+>   nicht, N-845): führt er im Zeitraum keine Zeile oder beginnt er erst darin, bleibt die Gruppe beim Kanal, die
+>   Gerätezeile trägt nur die gemessenen Werte, und die Aufteilung je Betriebsart kommt für dieses Gerät, wo der Bestand
+>   sie holt — die Tagesebene (`energie_profil/modus_split_monat.py`); was die Stunden nicht tragen, ist «nicht
+>   aufgeteilt», nie 0. Das gilt auch am Tag, an dem ein Betriebsart-Zähler beginnt (Tagesregel, Nachtrag N10): der
+>   bisherige Wert zählt den ganzen Tag, die Aufteilung kommt aus der Tagesebene, der Zähler zählt ab dem Folgetag.
+>   Bis dahin fiel die ganze Gruppe auf den Bestand zurück, auch die Zähler mit Zeile. Ein Zeitraum
+>   ganz ohne Feld mit Zähler und ohne deckenden abgeleiteten Kanal bleibt beim Bestand (`wp_leser.waehle_wp`). Der Tag
+>   folgt derselben Wahl (`stunden_leser._wp`, Lückentag-Regel).
 > * **Abgeschlossene Monate bleiben**, wie sie sind (gespeichert schlägt gerechnet). Trägt eine Monatszeile keine
 >   gespeicherte Aufteilung, kommt die Ergänzung im gedeckten Monat aus dem Kanal (dieselben Regeln wie oben), sonst aus
 >   der Tagesebene — und die Tagesebene lädt gedeckte Monate gar nicht mehr.
@@ -2915,8 +3104,8 @@ Wer den Heizstab-Strom als kumulativen Zähler erfasst (*Strom Zusatzheizung*, `
 Heizstab hinter dem WP-Zähler), bekommt neben der Arbeitszahl eine zweite, gerechnete Zahl:
 
 ```text
-AZ ohne Zusatzheizung = (Zähler der Hauptzahl − Heizstab-Strom)
-                      ÷ (Nenner der Hauptzahl − Heizstab-Strom)      Heizstab mit Wirkungsgrad 1
+Arbeitszahl ohne Zusatzheizung = (Zähler der Hauptzahl − Heizstab-Strom)
+                               ÷ (Nenner der Hauptzahl − Heizstab-Strom)      Heizstab mit Wirkungsgrad 1
 ```
 
 SoT: `core/berechnungen/waermepumpe_kennzahl.py::arbeitszahl_ohne_zusatzheizung(system, heizstab_kwh)`. Eingang ist
@@ -3557,7 +3746,13 @@ abgezogen. Die Annahme-Zeile `amortisation_annahme` („inkl. N €/Jahr Betrieb
 > HA-Sensoren `jahres_ersparnis_euro`, `roi_prozent` und `amortisation_jahre`
 > teilen nicht alles durch die Monatszahl der *Anlage*: jeder Posten (auch Wärmepumpen- und E-Auto-Ersparnis)
 > bringt seine eigene Monatszahl mit — eine nachgerüstete Komponente wird nicht verdünnt, während ihre Kosten voll im
-> Nenner stehen —, und der Sensor-Rechenweg schreibt sie aus.
+> Nenner stehen —, und der Sensor-Rechenweg schreibt sie aus. Der Posten der Anlage (Netto-Ertrag aus Einspeisung
+> und Eigenverbrauch) zählt als Monatszahl die Monate der Anlagenbilanz — Zählerzeile, Netz erfasst, Erzeuger in
+> Betrieb (N-659) —, also genau die Monate, deren Ertrag in seiner Summe steht; ein Monat mit Monatsabschluss
+> außerhalb der Bilanz verdünnt ihn nicht (Harte Regel Nr. 6; seit 22.12.2026, Code
+> `ha_export/anlage_energie.py::monatsfakten_und_energie` → `_bilanz_monate`,
+> `anlage_komponenten.py::ertrag_und_amortisation`). Der Sensor `anzahl_monate_erfasst` zählt weiter alle Monate
+> mit Abschluss.
 
 **Und zwei verschiedene Amortisations-Angaben — Modell neben Messung:**
 
@@ -3566,7 +3761,7 @@ abgezogen. Die Annahme-Zeile `amortisation_annahme` („inkl. N €/Jahr Betrieb
 | **Amortisationsdauer** — Jahre **und Break-Even-Jahr** | Auswertungen → ROI | **MODELL:** `Relevante Kosten ÷ prognostizierte Jahres-Einsparung`, konstant hochgerechnet. Anker des Kalenderjahres ist das **früheste Anschaffungsjahr** der Investitionen; ohne gepflegtes Anschaffungsdatum bleibt es beim Jahres-Index ohne Jahreszahl. |
 | **Amortisations-Fortschritt** | Auswertungen → ROI (Kachel daneben), Jahresbericht-PDF | **MESSUNG:** die tatsächlich erzielten Netto-Erträge seit Inbetriebnahme, geteilt durch dieselben relevanten Kosten. Formel-SoT `core/berechnungen/amortisation.py`; der Jahresbericht-PDF übernimmt die Zahl der Kachel (`get_finanz_prognose`, N-699): im Gesamtzeitraum bis heute, im **Einzeljahr kumuliert bis zum 31.12. des Berichtsjahres** (`stichtag`: Investitionen mit Anschaffung bis zum Stichtag, Monatswerte und Monats-Fakten bis zu seinem Monat — ein Stand 31.12.2024 kennt kein 2025 gekauftes Auto). |
 | **Amortisation (Prognose)** | PDF-Finanzbericht | **Dieselbe Zahl wie *Auswertungen → ROI*** — sie kommt aus dem ROI-Dashboard, damit alle vier Sichten dieselbe Zahl nennen (auch neben dem pflegbaren **„Ertrag/Jahr"** an Wallbox/Sonstiges). |
-| **Amortisation (HA-Sensor)** | `sensor.*_amortisation_jahre` | `Kapitaleinsatz ÷ Jahres-Ersparnis`, wobei die Jahres-Ersparnis aus der **gemessenen Historie** annualisiert wird — je Posten mit seiner eigenen Laufzeit. Trägt denselben Nenner wie die drei anderen, aber einen Ist- statt Modell-Zähler; die Zahl liegt deshalb je nach Anlage über oder unter der Modell-Sicht. |
+| **Amortisation (HA-Sensor)** | `sensor.*_amortisation_jahre` | `Kapitaleinsatz ÷ Jahres-Ersparnis`, wobei die Jahres-Ersparnis aus der **gemessenen Historie** annualisiert wird — je Posten mit seiner eigenen Laufzeit. Trägt denselben Nenner wie die drei anderen, aber einen Ist- statt Modell-Zähler; die Zahl liegt deshalb je nach Anlage über oder unter der Modell-Sicht. Beide rechnen die gemessenen Monate auf zwölf Monate hoch; *Auswertungen → ROI* bewertet sie mit dem heute gültigen Tarif, der Sensor mit den Preisen der jeweiligen Monate — sein Wert ist der bisherige Schnitt, der Abstand zeigt die Wirkung der Preisänderungen. |
 
 > Die beiden ersten beantworten dieselbe Frage verschieden — „laut Rechnung in 9,2 Jahren" gegen
 > „4.800 € von 12.000 € sind drin". Das ist gewollt und in beiden Tooltips ausgeschrieben; Bedingung
@@ -3715,7 +3910,9 @@ addiert, wäre über die Granularitäten nicht summierbar.
 
 ```
 CO2_PV    = Eigenverbrauch * 0.38                    (vermiedener Netzstrom)
-CO2_WP    = (WP_Wärme / 0.9 * 0.201) - ((WP_Strom - Kühlstrom) * 0.38)  (vs. Gasheizung; Kühlstrom ersetzt keine Heizung, #263 K-2)
+CO2_WP    = (WP_Wärme / 0.9 * 0.201) - ((WP_Strom - Kühlstrom) * 0.38)  (vs. Gasheizung; Kühlstrom ersetzt keine Heizung, #263 K-2;
+                                                                     Wärme, Strom und Kühlstrom nur der Geräte, die eine
+                                                                     Heizung ersetzen — *_mit_ersatz, N-885)
 CO2_E-Mob = (Benzin_L * 2.37) - ((Netz_Ladung + PV_Ladung) * 0.38)  (vs. Benziner — die ganze Heimladung, N-672;
                                                                      Benzin_L nur über erfasste km, E-16;
                                                                      CO₂ wie Geld: ohne die Heimladung eines Autos im
@@ -3730,9 +3927,11 @@ CO2_gesamt = CO2_PV + max(0, CO2_WP) + max(0, CO2_E-Mob)
 > **Kanonische CO₂-Helfer (SoT `core/calculations.py`, DI-1/DI-2):** Diese Bilanz läuft über **genau eine**
 > Helfer-Familie — `berechne_co2_bilanz` (setzt PV + WP + E-Mob zusammen), intern `co2_wp_ersparnis_kg`
 > (WP: vermiedenes Gas MINUS WP-Strom-CO₂; der **Gas-Wirkungsgrad η_gas = 0,90** kommt aus
-> `WP_WIRKUNGSGRAD_GAS_DEFAULT`) und `co2_emob_ersparnis_kg`. **Cockpit-CO₂-Kachel, HA-Export-Sensor
-> „CO₂ Einsparung", WP-Dashboard und der PDF-Jahresbericht** rufen dieselben Helfer auf und zeigen daher
-> **denselben Wert**. Die WP- und E-Mob-Komponente werden für die Summe bei 0 geklammert (negative Einzelwerte
+> `WP_WIRKUNGSGRAD_GAS_DEFAULT`) und `co2_emob_ersparnis_kg`. **Cockpit-CO₂-Kachel, Auswertungen → CO₂, HA-Export-Sensor
+> „CO₂ Einsparung", WP-Dashboard, Community-Monatswert und der PDF-Jahresbericht** rufen dieselben Helfer mit denselben
+> WP-Eingaben (Teilmengen der ersetzenden Geräte, s. o. N-885) auf und zeigen daher **denselben Wert** — bis auf die
+> Klammer: *Auswertungen → CO₂* klammert den WP-Anteil je Monat bei 0 und summiert, die Übersicht rechnet einmal über den
+> Zeitraum; das WP-Dashboard rechnet je Gerät über dessen ganzen Zeitraum. Die WP- und E-Mob-Komponente werden für die Summe bei 0 geklammert (negative Einzelwerte
 > kürzen die Gesamtbilanz nicht). Erzeuger unter **„Sonstiges"** (BHKW, Windrad, Wasserkraft) speisen hinter
 > denselben Zähler: ihr selbst verbrauchter Strom steckt im Eigenverbrauch und zählt deshalb — wie im Geldwert
 > (§3.2) — auch im CO₂-PV-Anteil als **vermiedener Netzstrom** (0,38 kg/kWh); CO₂ folgt der Geldregel (P15).
@@ -3760,7 +3959,8 @@ Veranschaulichen, keine Bilanzgrößen.
 `GET /api/cockpit/nachhaltigkeit` liefert je Monat `co2_aequivalente` (`baeume`, `auto_km`, `fluege`, `fluege_km`, ungerundet,
 aus dem angezeigten Monatswert `co2_gesamt_kg`), gesamt `aequivalent_baeume`, `aequivalent_auto_km`, `aequivalent_fluege_km`
 (ganzzahlig abgeschnitten) und `aequivalent_fluege` (eine Stelle) sowie einmal `co2_faktoren` (die fünf Faktoren für
-Methodik-Texte). *Auswertungen → CO₂* summiert die Monats-Äquivalente des gewählten Zeitraums — alle vier Größen sind
+Methodik-Texte). Das Feld `autarkie_durchschnitt_prozent` (Ø der Monats-Autarkie) ist ohne einen Monat mit Autarkie-Wert
+`None`, nicht 0 (Harte Regel «Zähler und HA-Parität» Nr. 6, seit 18.12.2026); keine Sicht zeigt es heute. *Auswertungen → CO₂* summiert die Monats-Äquivalente des gewählten Zeitraums — alle vier Größen sind
 linear, die Summe der Monate ist das Äquivalent der Summe — und nimmt die Zahlen der Methodik-Texte aus `co2_faktoren`.
 Bis Päckchen Y rechnete die Sicht mit eigenen Konstanten im Client und die Route mit ÷ 20 (Bäume) und ÷ 0,25 (Flug-km) —
 zwei Faktorensätze; `aequivalent_baeume` und `aequivalent_fluege_km` rechnen seitdem mit den Faktoren der Auswertung. Gewächtert: `npm run check:co2-roh` Regel 2 (keine
@@ -3884,9 +4084,18 @@ Anlagen-Zeile ist je Jahr die Σ der in diesem Monat aktiven Strings, über die 
 kein SOLL (0 wie sein IST-Mittel). Der Hinweis über der Sicht, die gespeicherte PVGIS-Prognose passe nicht zur Anlage, vergleicht die
 Prognose-kWp mit den **heute aktiven** Strings (N-684). Der PDF-Jahresbericht nutzt denselben Weg (Pro-Modul-Werte vor kWp-Verteilung).
 
-**Faire Vergleichsbasis:** SOLL wird NUR für Monate gezählt, die auch IST-Daten haben (kein aufgeblähtes SOLL bei Teil-Jahren). In
-*Komponenten → PV-Strings* (Jahressicht) trägt ein Monat ohne IST-Wert die Zeile mit SOLL **0** (keine Abweichung, keine Performance
-Ratio) und geht nicht in das Jahres-SOLL des Strings ein (`api/routes/cockpit/pv_strings.py::_string_im_jahr`). Dasselbe gilt im
+**Faire Vergleichsbasis:** SOLL wird NUR für Monate gezählt, die auch IST-Daten haben (kein aufgeblähtes SOLL bei Teil-Jahren). Im
+Block „SOLL/IST pro PV-String“ unter *Auswertungen → Prognose* (Jahressicht) trägt ein Monat ohne IST-Wert die Zeile mit SOLL **0**, IST, Abweichung, Prozent und
+Performance Ratio ohne Wert («—», `None`), und geht nicht in das Jahres-SOLL des Strings ein
+(`api/routes/cockpit/pv_strings.py::_string_im_jahr`, Quote im Layer `core/berechnungen/monatsfenster.py::soll_ist_monat`). Ein Monat
+mit IST 0 bleibt 0 mit voller Abweichung (Harte Regel «Zähler und HA-Parität» Nr. 2 c und Nr. 6, seit 18.12.2026; vorher trug der
+Monat ohne Wert IST 0 und Abweichung 0). Den Monatsverlauf der Anlage (Σ SOLL, Σ IST über die Strings mit Wert, Abweichung) liefert die
+Route als Feld `monatsverlauf` (`_monatsverlauf`, Jahr und «alle Jahre»); der Client rechnet ihn nicht. Im saisonalen Mittel ist das
+IST-Mittel und die IST-Summe eines Monats ohne einen Jahrgang mit Wert `None`, nicht 0 (`_string_saisonalwerte`,
+`_saisonal_aggregiert`). Das Jahres-IST eines Strings ist die Summe über seine Monate mit Wert; ohne einen solchen Monat hat es
+keinen Wert, ebenso Jahres-Abweichung, Prozent, Performance Ratio und spezifischer Ertrag (`_string_im_jahr`, seit 19.12.2026).
+Die Summe der Anlage über alle Strings (`ist_gesamt_kwh`) zählt die Strings mit Jahreswert; trägt kein String einen, hat sie
+keinen Wert, ebenso Abweichung und Prozent (`get_pv_strings`, Layer `soll_ist_monat`, seit 19.12.2026; vorher 0). Dasselbe gilt im
 Abschnitt „String-Vergleich" des Jahresbericht-PDF (N-616): beide Sichten nehmen „Monat mit Wert" aus derselben Auflösung
 (`lade_pv_je_monat`, Quelle gemessen oder verteilt) und kürzen den Anschaffungs-/Stilllegungsmonat mit derselben Funktion
 (`core/berechnungen/monatsfenster.py::soll_im_laufmonat`). Das PDF nennt an der Zeile „n von N Monaten", wenn es weniger als der
@@ -3910,8 +4119,25 @@ Gekürzt wird der **Nenner**, nicht das Zeitfenster des IST — sonst verlöre d
 zum Monatsabschluss. Der laufende Tag zählt voll mit (ihn wegzulassen machte den Nenner kleiner und die Quote höher); innerhalb des
 Monats gilt Gleichverteilung. Ein Monat in der **Zukunft** hat null Tage und damit kein SOLL — die Sichten lassen die Quote weg, statt
 0 % zu melden. Abgeschlossene Monate bleiben unberührt. SoT der Formel: `core/berechnungen/monatsfenster.py` (auch die
-Grundlast-Hochrechnung und die Speicher-Auslastung zählen ihre Tage dort). Die Jahres-Sicht summiert die Monatswerte und erbt die
-Kürzung ohne eigene Rechnung; die Oberfläche weist das Fenster aus („anteilig · 4 von 31 Tagen").
+Speicher-Auslastung zählt ihre Tage dort; die Grundlast-Hochrechnung zählt dort mit eigener Regel, siehe unten). Die Jahres-Sicht
+summiert die Monatswerte und erbt die Kürzung ohne eigene Rechnung; die Oberfläche weist das Fenster aus („anteilig · 4 von 31 Tagen").
+
+**Die Grundlast des laufenden Monats zählt bis zur letzten vollen Stunde (N-886):** in *Cockpit → Monat* stehen die Tage der
+Grundlast-Energie im **Zähler** des Grundlast-Anteils, der Gesamtverbrauch daneben reicht bis zur letzten vollen Stunde
+(Kanal- und HA-Stundenzeilen). Der volle laufende Tag stellte am 1. um 12 Uhr die Grundlast von 24 Stunden gegen den Verbrauch von
+12 Stunden — der Anteil doppelt so hoch.
+
+```
+Tage_Grundlast  = (heutiger Tag − 1) + volle Stunden des heutigen Tages ÷ 24   im laufenden Monat, sonst alle Tage (Zukunft 0)
+Grundlast_kWh   = Grundlast_kW × 24 × Tage_Grundlast
+Grundlast-Anteil = Grundlast_kWh ÷ Gesamtverbrauch × 100
+```
+
+SoT: `core/berechnungen/monatsfenster.py::tage_bis_volle_stunde`, Formel `core/berechnungen/grundlast.py::berechne_grundlast`,
+Aufrufer `api/routes/aktueller_monat/__init__.py::_berechne_monat` mit der Uhr der Route. Das PVGIS-SOLL (Tage im Nenner) zählt
+weiter den vollen laufenden Tag. *Cockpit → Jahr* summiert die Monatswerte (`Grundlast-Anteil` in der Faltungstabelle oben) und erbt
+die Regel. Benannte Grenze, unter einer Stunde: in den ersten Minuten einer Stunde, bevor die Stundenzeile geschrieben ist, zählt die
+Grundlast eine Stunde mehr als der Verbrauch; reicht der Verbrauch aus MQTT-Rohwerten bis jetzt, zählt sie bis zu eine Stunde weniger.
 
 **Der Anschaffungsmonat zählt ebenso anteilig (F-34):** dieselbe Schieflage am anderen Ende — die Kante kommt aus den Stammdaten,
 nicht aus dem Kalender.
@@ -4060,6 +4286,7 @@ Die Präzedenz gilt auch auf der Tagesebene (#406, Abschnitt *Der Anlagen-Zähle
 ```
 erzeuger_kwh[inv_id] = Σ komponenten_kwh[pv_<id> | bkw_<id>]      (Boundary-Rollup)
                      ∨ Σ TagesEnergieProfil.komponenten je Stunde  (Fallback, kein Rollup)
+eigener Zähler, Zeile mit 0                   ⇒ 0 (Harte Regel Nr. 2 c; kein Rückfall auf die Leistung)
 kein eigener Sensor, kein Anlagen-Zählerstand ⇒ kein Eintrag (kein 0, kein kWp-Anteil)
 kein eigener Sensor, Anlagen-Zählerstand da    ⇒ kWp-Anteil am Rest, als abgeleitet markiert
 ```
@@ -4158,7 +4385,11 @@ ist_summe_kwh(Monat)      = Σ über die Jahre des Monats-IST
 Das ist **die Summe**, nicht das Saisonal-Mittel (`saisonalwerte`, ohne F-34 und über die Monate, in denen der String aktiv war).
 Die Platzierung entscheidet `_ranking` über die Laufzeit-Quelle je String (ein verteiltes Jahr macht ihn «verteilt»); ein Jahr,
 in dem ein String noch keinen Wert hatte (`fehlt`), sperrt sie nicht — anders als die Jahressicht jenes Jahres. Der Mehrjahres-Chart
-(Performance je Jahr) liest weiter die Jahres-Antworten selbst.
+(Performance je Jahr) liest weiter die Jahres-Antworten selbst; ein String ohne Performance Ratio ist dort eine Lücke, kein Punkt.
+**Ohne Wert (Harte Regel Nr. 6, seit 19.12.2026):** das IST eines Strings ist die Σ seiner Jahre mit Wert; trägt kein Jahr
+einen Wert, hat er kein IST, keine Abweichung, keine Performance Ratio und keinen spezifischen Ertrag (Layer
+`monatsfenster.soll_ist_monat`, wie die Jahressicht); die Anlagen-Summe zählt die Strings mit Wert, ohne einen davon kein
+Wert (`ist_gesamt_kwh`, `abweichung_gesamt_kwh` optional). Ein IST von 0 ist ein Wert.
 
 **Bester und schwächster String** (`api/routes/cockpit/pv_strings.py::_ranking`, beide Sichten):
 
@@ -4280,6 +4511,7 @@ eedc sie bildet. Schlüssel, Namen und Rundungen sind der Vertrag mit `eedc-comm
 ```
 Region          = Land (AT/CH/IT) | Bundesland aus der PLZ (DE) | "XX"
 kwp             = round(Anlagen-kWp, 1)
+                  (Größenklasse und Kennung der Anlage; Ertrag je kWp teilt durch den Nenner je Monat, s. u.)
 Jetzt-Menge     = Investitionen mit ist_aktiv_an(heute)                               (F-24, N-617)
 speicher_kwh    = round(Σ Brutto-Kapazität der heute aktiven Speicher, 1)  | None bei 0  (F-24)
 wallbox_kw      = max Ladeleistung der heute aktiven Wallboxen             | None bei 0  (N-617)
@@ -4302,7 +4534,24 @@ soll_jahr_kwh   = round(Jahresertrag der aktiven PVGIS-Prognose, 1)  | None ohne
 
 Die Monatswerte kommen aus den **Monats-Fakten** (ADR-002/P10, `_monatswert` je Fakt mit seinen Filtern — u. a. ohne
 Zählerzeile bzw. erfasste Netzfelder und ohne PV kein Monatswert); `monate_vollstaendig` sagt dem Server, dass der Datensatz alle teilbaren
-Monate trägt (N18-2). Die Ausstattungs-Merkmale `hat_*` und `wp_art` laufen bewusst ohne Zeitfilter — sie öffnen auf
+Monate trägt (N18-2).
+
+**Leistung je Monat für «Ertrag je kWp» (N-877, Fachregel C-8, 17.12.2026):** jeder Monatswert trägt
+
+```
+spez_ertrag_nenner_kwp = round(anlagen_kwp(Investitionen, Monatsende, mit_bkw=True, referenzwert=Anlage.leistung_kwp), 3)
+                         — nur über 0; sonst fehlt das Feld
+```
+
+dieselbe Leistung wie *Cockpit → Monat* (Kasten «Leistung (kWp) für den spezifischen Ertrag» oben: Module und
+Balkonkraftwerke am Monatsende, Anlagenleistung nur, wenn diese Summe 0 ist). Der Server teilt den Ertrag des Monats
+durch diesen Wert, ohne ihn durch `kwp`; Größenklassen, Σ Leistung, Speicher je kWp und die Kennung bleiben auf `kwp`
+(`eedc-community/backend/core/spez_ertrag.py::nenner_kwp`). Grenzen: Anlagen auf alter Version und nie neu gesendete Monate
+rechnen weiter mit `kwp`; ein falsch gepflegtes Anschaffungs- oder Stilllegungsdatum verschiebt die Leistung des Monats —
+Quelle ist die Investition. Bis 4.4.2 teilte der Server durch `kwp`, die Anlagenleistung aus den Stammdaten (der
+Daten-Checker nennt den Abstand zur Modulsumme, `anlagenleistung_passt_nicht_zu_modulen`).
+
+Die Ausstattungs-Merkmale `hat_*` und `wp_art` laufen bewusst ohne Zeitfilter — sie öffnen auf
 dem Server den Vergleich der historischen Monatswerte (N-617, Abgrenzung im Test `test_n617_community_stammdaten_heute.py`).
 
 Code-Orte: `_stammdaten` (Region, Investitionen, `hat_*`, Sonstiges, Stichtag und Jetzt-Menge) ·
@@ -4333,7 +4582,10 @@ Monatsabschluss, Nachsende-Lauf).
 > Erzeugung zu niedrig (gemessen an einer Produktiv-Kopie 24.11. 13:00: 27,1 statt 43,6 kWh). Ohne Messung (noch keine
 > Stunde, `ist_bisher_bis_slot = None`) zählen alle Slots. Bereits erzeugt ist gemessen: Σ der PV-Stunden von heute über `kanal_stunden.stunden_der_tage` (an einem
 > Kanal-Tag die Mischzeilen, wie «Verbleibend» in *Auswertungen → Prognose*) — es hängt an keiner Prognose und bleibt auch stehen, wenn der
-> Wetterabruf ausfällt.
+> Wetterabruf ausfällt. **Ohne Messung kein Wert (Harte Regel Nr. 2 b, Etappe 1, Lauf 9):** hat der PV-Zähler heute noch
+> keinen Stundenwert geliefert (keine Messgrenze, keine Zeile mit PV-Wert), ist `ist_bisher_kwh` leer statt 0,0 — die
+> Abweichungs-Ampel hat dann keinen Wert (Export-Sensor «unbekannt»), «heute (nachgeführt)» zählt wie bisher alle Slots;
+> eine gemessene 0 bleibt 0.
 > **Was «bereits erzeugt» zählt (N-852, Entscheid Gernot 9.12.2026):** die Erzeugung der PV-Module und Balkonkraftwerke —
 > **ohne sonstige Erzeuger** (Kategorie `erzeugung_sonstiges`: BHKW, Windrad … als «Sonstiges» mit Erzeugungszähler), denn
 > die Prognose kennt nur PV-Module und Balkonkraftwerk. `pv_kw` der Stundenzeile trägt sie für die Bilanz mit («PV gesamt =
@@ -4733,7 +4985,8 @@ zeigt weiter die Karte «Wetter-Stratifizierung» (`api/routes/korrekturprofil.p
 **Welcher Prognosewert.** Für eedc, OpenMeteo und Solcast liest der Stand «Vortag» den Zeitpunkt `day_ahead`, «Mittag»
 `mittag`, «Abend» `abend` der Tageszeile (`STAND_ZU_ZEITPUNKT`, Auswahl in
 `services/prognose_genauigkeit_service.prognosen_zum_zeitpunkt`); «Morgen» und alle Stände von SFML und NoxCast kommen aus
-der Mitschrift (§4.1d, `NUR_MITSCHRIFT`). Query `stand` der Güte-Routen; die alte Query `zeitpunkt` der Route `/genauigkeit`
+der Mitschrift (§4.1d, `NUR_MITSCHRIFT`) — NoxCast am Stand «Abend» mit «Prognose heute» (`modell_tag_kwh` der Mitschrift,
+N-880, §4.1f «Stände»). Query `stand` der Güte-Routen; die alte Query `zeitpunkt` der Route `/genauigkeit`
 wirkt nur noch als Rückfall für `stand` (`day_ahead` → `vortag`):
 
 | Quelle | Vortag = Day-Ahead (Σ des first-write-Stundenprofils) | Mittag (first-write 12:00–13:59) | Abend (eingefrorener Tageswert) |
@@ -4778,7 +5031,7 @@ Tageshälften (Vormittag/Nachmittag) werden nicht hart bei 12:00 Uhr Clockzeit g
 - **Backward-Slot-Konvention** (siehe §6b): Slot N enthält Energie aus dem Intervall `[N-1, N)`.
 - **Gerade abgeschlossene Stunde (v3.23.0):** wird nicht als Lücke geflaggt — HA Long-Term Statistics schreibt die Stunden-Row erst am Ende der Stunde, das Zeitfenster zwischen Stundenwechsel und HA-Stats-Write (typisch ~5–60 Min) wird mit `<` (statt `<=`) toleriert.
 - **Echte Lücken (>1 h alt)** werden mit ⚠ markiert. Klick auf das Symbol öffnet einen Reparatur-Popover mit „Tag neu berechnen" (`POST /api/energie-profil/{anlage_id}/reaggregate-tag`) und einem Fallback-Link zur [Datenquellen-Zuordnung](HANDBUCH_EINSTELLUNGEN.md#7-datenquellen--feld-zentrische-zuordnung).
-- **Gebündelte Stunde (ab v4.0.51, Zählerlücken wie HA):** trägt eine IST-Stunde die Energie mehrerer realer Stunden (HA hatte davor keine Zeile), steht sie im Stundenvergleich **nicht** als Stichprobe (Slot leer, Stunde in `buendel_stunden`); ihre Energie zählt in der Tagessumme. Als unvollständig gilt der Tag nur bei einem **Mitternachtsbündel** der PV (Energie aus dem Vortag) oder bei verworfener PV, nicht bei jeder fehlenden Stunde.
+- **Gebündelte Stunde (ab v4.0.51, Zählerlücken wie HA):** trägt eine IST-Stunde die Energie mehrerer realer Stunden (HA hatte davor keine Zeile), steht sie im Stundenvergleich **nicht** als Stichprobe (Slot leer, Stunde in `buendel_stunden`); ihre Energie zählt in der Tagessumme. Als unvollständig gilt der Tag nur bei einem **Mitternachtsbündel** der PV (Energie aus dem Vortag) oder bei verworfener PV, nicht bei jeder fehlenden Stunde. Eine Lücke, in der keine Stunde mit Sonne des Vortags liegt (PV-Zähler ohne Nachtzeilen), ist kein Mitternachtsbündel (Fachregel PR-2, N-884).
 
 ### 4.1d Mitschrift der Prognose-Stände
 
@@ -4822,14 +5075,14 @@ Schlüssel `(Anlage, Quelle, stand_tag, stunde, zieltag)` wird verworfen — der
 
 **Die Integrationen** (`staende_der_integrationen`). Mitgeschrieben wird jede Integration, die eedc erkennt — nicht nur die
 als Prognosequelle gewählte. Was sie nennt, wird unverändert übernommen (kein Wert ⇒ keine Zeile, eine gelieferte 0,0 ⇒
-Zeile); Zusatzfelder tragen diese Zeilen nicht.
+Zeile); Zusatzfelder tragen diese Zeilen nicht — außer `modell_tag_kwh` an der NoxCast-Zeile für heute (Spalte rechts).
 
 | Quelle | erkannt, wenn | `kwh` heute | `kwh` morgen | `stundenprofil` |
 | --- | --- | --- | --- | --- |
 | `solcast` über Home Assistant | `get_solcast_forecast(anlage)` liefert ein Ergebnis (Modus `ha_auto`/`ha_sensor` oder keine Konfiguration und Home Assistant erreichbar) — derselbe Weg wie der Prefetch | Eintrag von `tage_voraus` mit `datum = stand_tag`, Feld `kwh` | Eintrag mit `datum = stand_tag + 1` | `profil_fuer(stand_tag)` |
 | `solcast` mit API-Schlüssel (Modus `api`) | der Zwischenspeicher des Abrufs trägt ein Ergebnis (`solcast_api_zwischenspeicher`) | **keine Zeile** | Eintrag mit `datum = stand_tag + 1` | — |
 | `sfml` | `discover_prognose_sensoren("sfml")` findet Sensoren | Rolle `heute_kwh` | Rolle `morgen_kwh` | `prognose_adapter.sfml_profil_heute` mit `stand_tag` |
-| `noxcast` | `discover_prognose_sensoren("noxcast")` findet Sensoren (Erkennung unten) | «Erwartung heute» (`energy_expected_today`) | «Prognose morgen» (`energy_tomorrow`) | Attribut `hourly` von «Prognose heute» (`energy_today`), `prognose_adapter.noxcast_stundenprofil_aus_hourly` |
+| `noxcast` | `discover_prognose_sensoren("noxcast")` findet Sensoren (Erkennung unten) | «Erwartung heute» (`energy_expected_today`); dazu `modell_tag_kwh` ← «Prognose heute» (`energy_today`, Rolle `heute_kwh`; ohne Wert `NULL`, N-880) | «Prognose morgen» (`energy_tomorrow`) | Attribut `hourly` von «Prognose heute» (`energy_today`), `prognose_adapter.noxcast_stundenprofil_aus_hourly` |
 
 - **Solcast über das Datum, nicht über `daily_kwh`/`tomorrow_kwh`.** Die zwei Felder meinen den Tag des Abrufs, und der
   Zwischenspeicher reicht über Mitternacht (im freien Zugang 2 Stunden): um 00:05 trüge `daily_kwh` den Wert von gestern.
@@ -4842,6 +5095,13 @@ Zeile); Zusatzfelder tragen diese Zeilen nicht.
 - **SFML-Profil:** dieselbe Folge wie die Live-Sicht — Attribut `forecast` der Rolle `stundenprofil` für den Tag; trägt es
   dort keinen Wert, das Attribut `hours` der Rolle `heute_kwh`. `hours` trägt kein Datum: es ist, was SFML gerade als heute
   führt.
+- **NoxCast «Prognose heute» in `modell_tag_kwh`** (N-880): NoxCast führt für heute zwei Tageswerte — «Erwartung heute»
+  (bisher Erzeugtes plus Rest; am Abend ist das der Ertrag, den NoxCast selbst gezählt hat) und «Prognose heute», die NoxCast
+  um 6 Uhr festschreibt (Attribut `fixed_at`) und bis Mitternacht nicht mehr ändert. `kwh` bleibt «Erwartung heute» (Stände
+  «Morgen», «Mittag», Route «staende»); «Prognose heute» steht in der vorhandenen Spalte `modell_tag_kwh`, die an der Zeile
+  `eedc` die Σ der Modell-Slots trägt — beide Male der nicht nachgeführte Tageswert. Gelesen wird sie nur vom Stand «Abend»
+  der Güte (`prognose_staende.stand_abend_fest`). Stände von vor dem Update tragen den Wert nicht und werden nicht
+  nachgefüllt (auch nicht aus dem gespeicherten Stundenprofil).
 - **NoxCast-Profil:** die 24 Schlüssel von `hourly` nennen den **Stundenbeginn** (ISO-Zeit mit Zonenversatz; gezählt wird
   die Wanduhr des Schlüssels) ⇒ Backward-Slot = Stunde + 1 (`backward_slot_aus_period_start`); die Stunde 23:00 fällt auf
   Slot 0 des Folgetags und wird verworfen (wie bei SFML `hours`). Eine andere Schlüsselzahl als 24 ⇒ kein Profil, die
@@ -4954,11 +5214,20 @@ Tage             = gemeinsame Tage der Tabelle;  unter 20: belastbar = false (di
 **Welche Tage.** Ein Tag zählt mit Tagesvergleich (nicht in `tage_ohne_tagesvergleich`) und Ist.
 Eine Zeile entsteht, wenn sie an mindestens einem solchen Tag einen Wert hat; **gemeinsame Tage** = die Tage, an denen
 jede Zeile der Tabelle einen Wert hat. Ohne jede Quellen-Zeile bleibt die Tabelle leer. Ein Tag mit Ist 0,0 zählt (der
-Lernfaktor und der Korrektur-Wächter lassen Tage mit Ist ≤ 0,5 kWh aus).
+Lernfaktor und der Korrektur-Wächter lassen Tage mit Ist ≤ 0,5 kWh aus). **Kein Vergleichstag ist ein Tag, an dem ein
+PV-Zähler der Anlage nicht den ganzen Tag gedeckt ist** (HP-3 in [HA-PARITAET](HA-PARITAET.md) §3, seit 19.12.2026): eine
+Lücke am Rand des Tages — sie dauert bis heute an (Teilwert bis zur letzten Zeile), oder der Tag ist der erste eines
+Ausfalls oder der Tag der Rückkehr, der die Menge der Lücke trägt. Er hat für Güte, Spanne und Lernfaktor kein Ist, und
+das Korrekturprofil nimmt ihn nicht (eine Marke aus der Lese-Schicht: `bilanz_leser.randluecke` →
+`KanalTag.randluecke_kategorien` → `kanal_stunden.pv_ist_je_tag`, `pv_ist_heute.PvStunden.randluecke_tage`). Die Anzeige
+zeigt den Tag wie Home Assistant; ein Tag mit einer kurzen Lücke im Inneren, an dem der Zähler Anfang und Ende deckt,
+bleibt Vergleichstag.
 
 **Vergleichsmenge je Tabelle** (Regelblatt: «Vergleichsmenge einer Tabelle = die Tage, an denen jede Zeile der Tabelle
-einen Wert hat»). Die Antwort trägt zwei Tabellen mit **eigenen** gemeinsamen Tagen, jede mit eigenem `tage` und eigenem
-`belastbar`:
+einen Wert hat»). Die Antwort trägt zwei Tabellen mit **eigenen** gemeinsamen Tagen, jede mit eigenem `tage`, eigenem
+`belastbar` und dem ersten und letzten ihrer gemeinsamen Tage (`erster_tag`, `letzter_tag`, ISO; `null` ohne gemeinsamen
+Tag — Auswahl aus den gemeinsamen Tagen, keine Rechnung; dazwischen können Tage fehlen). Die Kopfzeile beider Blöcke nennt
+diese Tage und den Stand der Antwort (`stand`), nicht das Abfrage-Fenster; ohne gemeinsamen Tag nennt sie das Fenster:
 
 ```
 guete              «Prognosegüte»: eedc, openmeteo («Wetterdienst ohne Korrektur»), wie_gestern, monatsmittel
@@ -4982,13 +5251,16 @@ keinen PV-Schlüssel (`pv_…`, `bkw_…`) mit Zahl tragen (etwa nur `waermepump
 ein Tag ohne Komponenten (`core/berechnungen/energie.py::pv_ist_gemessen_kwh`). Ein Tag mit PV-Schlüssel und Wert 0 bleibt
 ein gemessenes Ist von 0 — an einem Kanal-Tag trägt die Bilanz jeden PV-Träger mit gedecktem Δ, an einem Tag der älteren
 Tagesart schreibt der Tagesabschluss den Schlüssel. **Zählerlücken wie Home Assistant:** gezählt wird der Ertrag, den
-Home Assistant führt — an den Tagen einer Lücke des PV-Zählers sind das 0 kWh; kein Baustein lässt solche Tage aus,
-markiert sie oder ersetzt die 0. Den Ausfall nennt der Daten-Checker: «PV-Zähler liefert keine Stundenwerte»
+Home Assistant führt — führt die Quelle für einen Tag keine Zeile, hat der Tag an dieser Achse keinen Wert («—», HP-1),
+die Menge steht an der ersten Stunde mit Zeile danach; der Monat bleibt vollständig. Ein solcher Tag hat kein Ist und
+zählt nicht; kein Baustein ersetzt ihn durch 0. Das gilt auch, wenn nur der PV-Zähler keine Zeile führt und andere Zähler
+der Bilanz Zeilen führen: das Gerät trägt dann keinen PV-Schlüssel (`bilanz_leser._traeger_mit_zeile`). Den Ausfall nennt der Daten-Checker: «PV-Zähler liefert keine Stundenwerte»
 (`pv_zaehler_ohne_stundenwerte`, `services/daten_checker/pv_zaehler_luecke.py`) für jeden ganzen Tag der letzten 90 Tage,
 an dem der Zähler für keine Stunde mit Sonne einen Wert hatte. «Kein Ist» gilt nur für den Tag ohne PV-Schlüssel.
 Dasselbe gilt für das Ist des Vortags («wie gestern»), den Nutzen der
 Korrektur und die Spanne (§4.1g). Der Lernfaktor, der Daten-Checker und die Reparatur lesen weiter
-`pv_ist_je_tag` (dort ist ein solcher Tag 0,0 und fällt an der Mindestmenge 0,5 kWh heraus).
+`pv_ist_je_tag` (dort hat ein Tag ohne PV-Schlüssel an einem Kanal-Tag keinen Wert, auch wenn andere Zähler der Bilanz
+Zeilen führen — `_MitZielen.pv_mit_wert`, Etappe 1, Lauf 2; bis dahin 0,0 — und fällt an der Mindestmenge 0,5 kWh heraus).
 
 **Vergleichsgrößen ohne Prognosequelle** (Zeilen mit `art = "vergleich"`): «wie gestern» `P_d = I_{d−1}` (nur mit
 gültigem Ist des Vortags — vorhanden und mit Tagesvergleich; für den ersten Tag des Zeitraums liest eedc den Tag davor) ·
@@ -5002,7 +5274,16 @@ Zeile `openmeteo`.
 | Quelle | Vortag | Morgen | Mittag | Abend |
 | --- | --- | --- | --- | --- |
 | eedc, OpenMeteo, Solcast | Day-Ahead-Spalte (§4.1c) | Mitschrift: letzter Stand 6–8 Uhr (§4.1d) | Mittags-Spalte | Abend-Spalte |
-| SFML, NoxCast | Mitschrift: letzter Stand des Vortags | wie links | Mitschrift: erster Stand 12 oder 13 Uhr | Mitschrift: letzter Stand des Tages |
+| SFML | Mitschrift: letzter Stand des Vortags | wie links | Mitschrift: erster Stand 12 oder 13 Uhr | Mitschrift: letzter Stand des Tages |
+| NoxCast | Mitschrift: letzter Stand des Vortags | wie links | Mitschrift: erster Stand 12 oder 13 Uhr | Mitschrift: «Prognose heute» (`modell_tag_kwh`) des letzten Stands des Tages, der sie trägt (`stand_abend_fest`, N-880) |
+
+**NoxCast am Stand «Abend»** (N-880, `ABEND_AUS_FESTEM_TAGESWERT`): «Erwartung heute» (`kwh`) ist am Abend der Ertrag, den
+NoxCast selbst gezählt hat («Erwartung Rest heute» 0,0) — keine Vorhersage; gezählt wird deshalb «Prognose heute», der
+Tageswert, den NoxCast um 6 Uhr festschreibt. Ein Tag ohne diesen Wert in der Mitschrift (vor dem Update, «Prognose heute»
+den ganzen Tag nicht verfügbar) hat für NoxCast am Stand «Abend» keinen Wert; der Quellen-Vergleich zählt am Stand «Abend»
+dann nur die Tage ab dem Update (Vergleichsmenge je Tabelle, oben). NoxCast zählt den Ertrag an den Sensoren, die in NoxCast
+eingetragen sind; zählen sie etwas anderes als der Zähler, den eedc liest (zum Beispiel DC statt AC), steht der Unterschied
+in jeder Zahl — eedc rechnet nicht um.
 
 **Regel F-21 — an welcher Anlage eine Quelle des Home Assistant zählt** (`quellen_der_anlage`, eine Stelle; gesetzt
 nach Empfehlung). SFML, NoxCast und Solcast über Home Assistant gehören zum Home Assistant, nicht zu einer
@@ -5064,7 +5345,7 @@ Breite auf die Prognose von heute bzw. morgen. Eine Aussage, dass der Ertrag des
 liegt, macht sie nicht. **Benannte Grenze:** am Tag selbst trifft die Spanne seltener — an der Mess-Anlage (Produktiv-Kopie
 vom 6.12.2026, eedc heute, Spanne je Tag aus den 90 Tagen davor) lag der Ertrag an 85 von 118 Tagen in der Spanne
 (72,0 %), im Herbstfenster 11.9.–5.12.2026 an 54 von 82 (65,9 %). Gezählt wird der Ertrag, den Home Assistant führt:
-Tage in einer Lücke des PV-Zählers gehen mit 0 kWh ein (§4.1f).
+ein Tag, für den die Quelle keine Zeile führt, hat keinen Wert und zählt nicht (HP-1, §4.1f).
 
 Eine fremde Spanne mit unten über oben zeigt eedc nicht. **Kappung je Stunde** (gesetzt nach Empfehlung, Stufen-Blatt
 C3): wo das Profil der Prognose an der Wechselrichter-Grenze gekappt ist (Slot mit Abregelung > 0), steht das Band dieser
@@ -5152,13 +5433,13 @@ rechnen nichts Neues, sie lesen die Größen der Abschnitte §4.1c–§4.1h und 
 nennt ihre Grundmenge (Feld `grundmenge`).
 
 **Eine Lesart für Ist und Tage.** Die Güte-Routen und «staende» lesen das Tages-Ist nur über
-`pv_ist_heute.pv_ist_gemessen_je_tag` und die Tage über `tage_ohne_tagesvergleich` (§4.1f). Ein Tag in einer Lücke des PV-Zählers bleibt Ertrag 0 wie in Home Assistant; «kein Ist» heißt nur: der Tag trägt
+`pv_ist_heute.pv_ist_gemessen_je_tag` und die Tage über `tage_ohne_tagesvergleich` (§4.1f). Ein Tag, für den die Quelle keine Zeile führt, hat kein Ist (HP-1); sonst heißt «kein Ist»: der Tag trägt
 keinen PV-Schlüssel. Jede Quelle des Home Assistant folgt der Regel F-21 (§4.1f): eine nicht gezählte Quelle steht mit
 Grund in `quellen_nicht_gezaehlt`, nie als Zeile, Kachel, Stand oder Linie.
 
 | Route (`api/routes/…`) | liest | Tage |
 | --- | --- | --- |
-| `GET /prognosen/{id}/guete` (`prognose_guete.py`; `tage` 7–90, Standard 30; `stand`) | die Tabellen «Prognosegüte» (`guete`) und «Quellen-Vergleich» (`quellen_vergleich`), die Tage-Liste, den Nutzen der Korrektur (§4.1f) und `lernfaktor_lerntage` über das Fenster heute−`tage` … gestern | je Tabelle eigene gemeinsame Tage (`guete.tage`, `quellen_vergleich.tage`); belastbar ab 20 |
+| `GET /prognosen/{id}/guete` (`prognose_guete.py`; `tage` 7–90, Standard 30; `stand`) | die Tabellen «Prognosegüte» (`guete`) und «Quellen-Vergleich» (`quellen_vergleich`), die Tage-Liste, den Nutzen der Korrektur (§4.1f) und `lernfaktor_lerntage` über das Fenster heute−`tage` … gestern | je Tabelle eigene gemeinsame Tage (`guete.tage`, `quellen_vergleich.tage`) mit erstem und letztem Tag (`…erster_tag`, `…letzter_tag`); belastbar ab 20 |
 | `GET /prognosen/{id}/guete/kalender` (`quelle`; ohne Angabe die gewünschte Quelle, wenn sie zählt, sonst eedc) | je Kalendertag Abweichung und Stufe der Quelle | Tage mit Abweichung = gemeinsame Tage der Prognosegüte desselben Stands und Fensters, an denen auch die Quelle einen Wert hat (`quelle_in_prognoseguete`) |
 | `GET /prognosen/{id}/guete/lagen` (`tage` Standard 90) | die Tabelle «Prognosegüte» je Wetterlage und je Monat, dazu der Quellen-Vergleich je Wetterlage und je Monat | Σ der Lagen = Σ der Monate = `guete.tage` bzw. `quellen_vergleich.tage` |
 | `GET /prognosen/{id}/staende` (`tag`, Standard heute) | die Mitschrift der gezählten Quellen für den Tag (Stände des Vortags und des Tages, §4.1d) und das Ist | — |
@@ -5175,7 +5456,7 @@ Stufe      = treffer,     wenn |P − I| ≤ max(0,25 × I; 1,0 kWh)   (dieselbe
 ```
 
 Ein Tag ohne Abweichung trägt einen Grund: `kein_ist` (keine Tageszeile oder kein PV-Schlüssel), `ohne_tagesvergleich`
-(Mitternachtsbündel oder verworfene PV), `keine_prognose` (die Quelle nennt zum Stand keinen Wert), `nicht_in_allen_zeilen`
+(Mitternachtsbündel mit einer Stunde mit Sonne des Vortags in der Lücke — Fachregel PR-2 — oder verworfene PV), `keine_prognose` (die Quelle nennt zum Stand keinen Wert), `nicht_in_allen_zeilen`
 (eine Zeile der Prognosegüte hat an dem Tag keinen Wert — der Tag ist kein gemeinsamer Tag).
 
 **Wetterlage eines Tages** (`services/wetter/utils.py::klassifiziere_tag`; Einteilung wie die Stratifizierung): die Klasse
@@ -5609,6 +5890,17 @@ Wenn weniger als 12 Monate Daten:
        Faktor = 12 / Anzahl_Monate
 ```
 
+**Nur Monate mit erfasstem Netz (Etappe 1, Lauf 13, Harte Regel Nr. 6).** Mengen, Monatszahl und PVGIS-Gewicht der
+PV-Zeilen lesen dieselben Monate: die, in denen der Monat eine Monatsdaten-Zeile hat und Einspeisung wie Netzbezug erfasst
+sind (`MonatsFakt.meta.netz_erfasst`; eine 0 ohne Herkunft gilt als nicht erfasst, N-734). Ein Monat ohne erfasstes Netz
+geht weder mit 0 in die Mengen noch in die Monatszahl; der Hinweis «… aus N Monaten» nennt diese Zahl, ohne einen solchen
+Monat steht «Keine Monatsdaten» wie bisher. Vorher zählte die Monatszahl die Monatsdaten-Zeilen, die Mengen aber jeden
+Monats-Fakt — ein Monat mit Fakten ohne Monatsdaten-Zeile oder mit nicht erfasstem Netz trug seine Erzeugung bei, ohne
+gezählt zu werden. Code: `api/routes/investitionen/roi_pv.py` (`_netz_erfasste_monate`, `_jahreswerte_einzeljahr`,
+`_jahreswerte_durchschnitt`). Leser: *Auswertungen → ROI* (PV-Zeilen) und der PDF-Finanzbericht (`get_roi_dashboard`);
+die USt-Hochrechnung folgt den PV-Zeilen. Eigene Hochrechnungen mit eigener Regel haben die Aussichten
+(`finanz_eingaenge.py`) und der HA-Export.
+
 ---
 
 ## 6b. Energieprofil-Berechnungen (Tages-Aggregation)
@@ -5936,8 +6228,9 @@ nach denselben Regeln wie die Tagessummen:
   Stunden aus den Kanälen, ein Bestandstag aus den Stundenzeilen; kein Tag halb und halb. ⚑ Die Bilanz-Gruppe hält einen
   Tag mit einer Lücke über die Tagesgrenze als Kanal-Tag (Lückentag wie HA); seit Fund-Päckchen E (N-818, Entscheid Master
   22.11.2026 zu H-D1) mit derselben Regel an derselben Stelle auch die Geräte- und die WP-Gruppe (`bilanz_leser._gedeckt`
-  über `geraete_leser.gedeckt_delta`). Der Tag in der Lücke trägt 0 — auch als Σ seiner Stunden ohne Zeile
-  (`kanal_stunden._tages_delta`), nicht «—» —, die Menge der Lücke die erste Stunde danach. Bis dahin («so belassen») las eine
+  über `geraete_leser.gedeckt_delta`). Führt die Quelle für einen Tag keine Zeile, hat der Tag an dieser Achse keinen
+  Wert («—», HP-1; auch als Σ seiner Stunden ohne Zeile, `kanal_stunden._tages_delta`). Die Menge steht an der ersten Stunde
+  mit Zeile danach; der Monat bleibt vollständig. Bis dahin («so belassen») las eine
   Gerätegruppe solche Tage aus dem Bestand; seit R-D1 (Päckchen D) grenzten sie damit an Kanal-Tage der Gruppe und die
   Stunde 23–24 Uhr fehlte oder zählte doppelt (Produktiv-Kopie: Wallbox März 2025 184,65 statt 188,12 kWh = HA).
 * **Kalendertag, Stunde = Beginn (seit HA-Bauform S4, R-3):** ein Kanal-Tag ist der Kalendertag `[D 00:00, D+1 00:00)`
@@ -5955,8 +6248,8 @@ nach denselben Regeln wie die Tagessummen:
   zählt jede Stunde genau einmal — vor einem Kanal-Tag nimmt der Bestandstag die Stunde D 23–24 aus dem Kanal dazu (25 Zeilen in
   seiner Stundentabelle), nach einem Kanal-Tag zählt sein Slot 0 nicht; beim Lesen, ohne den Tag neu zu bilden. Nicht erfasst: eine
   Geräte-Gruppe, die nur am Folgetag aus dem Kanal liest (ihre Randstunde fehlt dort weiter). Ein Tag in
-  einer Zählerlücke ist seit Fund-Päckchen E in jeder Gruppe ein Kanal-Tag (Lückentag wie HA) — dort entsteht die Naht nicht
-  mehr; bis 4.3.2 blieb sie an den Grenzen echter Bestandstage einer Gruppe: vor ihrem ersten Kanal-Stand, nach dem letzten Stand einer
+  einer Zählerlücke ist seit Fund-Päckchen E in jeder Gruppe ein Kanal-Tag (Lückentag wie HA, ohne Wert nach HP-1) — dort
+  entsteht die Naht nicht mehr; bis 4.3.2 blieb sie an den Grenzen echter Bestandstage einer Gruppe: vor ihrem ersten Kanal-Stand, nach dem letzten Stand einer
   Quelle (`endet_vor_bis`); am ersten Tag eines abgeleiteten Kanals ohne Anfangsstand (Weltrand, Grenze 4 des Sensorwechsels) bis
   4.3.2 — seit 4.3.3 beginnt der abgeleitete Anteil mit dem Ladezähler (Nachtrag N10, A1). Fehlt eine Stunde, trägt die nächste belegte ihren Zuwachs und ihre Spanne (`spannen`, „enthält n Stunden"); eine
   Stunde ohne Zeile ist **keine 0**. HA-Kanäle wörtlich: kein Deckel, keine Reset-Regel, keine Lückenfüllung.
@@ -6270,6 +6563,26 @@ der Stunde vor `ab_ts` den Schlüssel trägt (`verwerfen_vor_quellbeginn.tz_keys
 zweite Lage von G2 «Tag neu aufbauen» braucht eine neue Rechnung (was der Tag neu gebildet ergäbe) und ist nicht gebaut.
 Proben: `test_sensorwechsel_u3a_proben.py`.
 
+**MQTT-Zählerstände — welcher Stand geschrieben wird** (Harte Regel «Zähler und HA-Parität» Nr. 1–3, Etappe 1 Lauf 4;
+`services/mqtt_inbound_service.py::MqttInboundCache._energie_nachricht`, `energie_staende_fuer_snapshot`;
+`services/mqtt_energy_history_service.py::snapshot_energy_cache`). Ein Energie-Topic trägt einen Zählerstand nur als
+endliche Zahl. Kommt etwas anderes (leer, «unavailable», «unknown», `nan`, `inf`), wird der Eintrag als ungültig markiert:
+Schlüssel und letzter gültiger Stand bleiben für Live, Monatsabschluss und Daten-Checker, der Snapshot schreibt für ihn
+keinen Stand, bis wieder eine Zahl kommt — wie eine Stunde ohne gültigen Zustand in Home Assistant keine Statistik-Zeile
+hat (HA-PARITAET §1). Ein gültiger Stand, der seit dem letzten Snapshot einging und dem eine Nicht-Zahl folgte, wird einmal
+geschrieben, zum Zeitpunkt seines Eingangs. Ist der Broker getrennt (`cache.verbunden` falsch), schreibt der Snapshot
+nichts. Ein Sender, der verbunden ist und nichts Neues meldet, bleibt gültig: sein letzter Stand wird weiter geschrieben
+(Stunde mit Änderung 0, keine Altersgrenze). Eine Stunde ohne Rohstand hat keine Kanal-Zeile; ein Tag ganz ohne Zeile hat
+für den Zähler keinen Wert («—», auch solange die Lücke andauert — seit 19.12.2026; vorher erst, sobald der Zähler wieder lieferte) und steht im Daten-Checker (`zaehler_ohne_tageswerte`, PV: `pv_zaehler_ohne_stundenwerte`);
+die Menge der Lücke steht in der ersten Stunde mit Stand, der Monat bleibt unverändert. Bis 19.12.2026 verwarf der Empfang eine
+Nicht-Zahl, der Snapshot schrieb den alten Stand weiter (Stunden mit Menge 0 statt ohne Zeile), `nan`/`inf` gingen als Stand
+durch, und ein getrennter Broker schrieb weiter. Proben: `test_p433_2b_k3_mitschrift.py`
+(`test_energie_snapshot_nur_gueltige_staende_wie_ha`), `test_funde_e.py::test_e1_mqtt_wallbox_mit_luecke_zaehlt_wie_die_quelle`.
+
+**MQTT-Live «Heute», PV mit Summe 0:** trägt die Karte einen PV- oder Balkonkraftwerks-Einzelwert, steht die PV des Tages
+auch mit 0 (`mqtt_energy_history_service._compute_deltas`, wie der Home-Assistant-Zwilling `live_history_service._pv_zaehler_kwh`);
+ohne Einzelwert bleibt es beim Anlagen-Topic bzw. bei keinem Wert. Bis 19.12.2026 fehlte die PV bei Summe 0.
+
 **Sensorwechsel bei MQTT — Rohstand ist die Quelle** (Sensorwechsel U3 b, Rechenweg G4/G5/G7, Bauplan Nr. 150, Entscheide E1–E6).
 Bei MQTT ist der Rohstand (`mqtt_energy_snapshots`, alle fünf Minuten der zuletzt gemeldete Stand, 31 Tage) die Quelle; eedc führt
 daraus je Stunde die Summe nach Home Assistants Regel (Kanal «Eigene Summe»). Eine Periode endet an einem Eintrag mit dem letzten
@@ -6414,6 +6727,7 @@ Proben: `test_sensorwechsel_u3b_proben.py`, `test_sensorwechsel_u3k_proben.py`, 
 - **Monatswert aus der HA-Statistik** (R10, `get_sensor_monatswert`): Σ der Stundenänderungen ab dem letzten Stand **vor** dem Monat, mit Verwerfung des Rücksprungs; ohne Deckel — der Monat nennt HAs Zahl wie Tag und Kanal-Monat (Tabelle „Wo der Plausibilitätsdeckel gilt" oben). Trägt der Kalendermonat keine `sum`-Zeile, hat er keinen Monatswert (`None`, wie HA; kein Rückfall auf `state`) — der Sensor fehlt dann bei „Aus HA laden", Import und Monatsabschluss-Vorschlag (Anzeige «–»). Damit zählt die erste Stunde des Monats (N-563), und eine Lücke über die Monatsgrenze landet im Folgemonat. `intervalle` nennt die Zahl der Stützstellen-Paare hinter dem Wert; 0 heißt „eine einzige Zeile, nichts gemessen“.
 - **Stundenzeilen:** jeder Slot mit Zählerwert bekommt eine Zeile, auch ohne Leistungspunkt (dort keine `komponenten`, keine Spitze).
 - **Leser:** Stunde-gegen-Stunde-Auswertungen lassen Zeilen mit `spannen > 1` als Stichprobe aus; Tag-gegen-Tag-Auswertungen (Lernfaktor, Prognose-Genauigkeit, PR-Check) lassen beide Tage um ein Mitternachtsbündel mit Energie aus. Die Energie zählt in jeder Summe. Helfer: `core/berechnungen/spannen.py`.
+  - **Lücke nur aus Nachtstunden (Fachregel PR-2, Fund N-884, Gernot 21.12.2026):** auf der PV-Achse ist eine Zeile nur dann ein Mitternachtsbündel, wenn in ihrer Lücke vor dem Beginn des Tages eine **Stunde mit Sonne** des Vortags liegt — eine volle Stunde, deren Mitte zwischen Sonnenaufgang und Sonnenuntergang am Standort liegt (`spannen.stunde_mit_sonne`, dieselbe Frage wie der Befund `pv_zaehler_ohne_stundenwerte`; Sonnenfenster `solar_forecast_service.sonnenfenster_der_anlage`). Ohne Koordinaten der Anlage zählt jede Stunde als Stunde mit Sonne (Regel wie bisher). Ein PV-Zähler, der nachts keinen Stand meldet, hebt am Morgen mit dem ersten Sonnenschein; die Menge gehört zum Tag der Rückkehr, beide Tage bleiben Vergleichstage. Layer `spannen.zeile_traegt_vortagsenergie(…, sonnenfenster=…)`, durchgereicht von `tag_traegt_vortagsenergie` und `tage_um_mitternachtsbuendel`; Leser `vergleichstage.tage_ohne_tagesvergleich` (alle Tag-gegen-Tag-Leser oben) und `prognose_adapter.ist_profil` (Marke «IST-Daten unvollständig» der Zeile «Heute»). Die übrigen Achsen, der Stundenvergleich (`zeile_gebuendelt`) und die Mengen bleiben unverändert. Beispiel mit Sonnenuntergang 20:40: eine Morgenzeile, deren Lücke um 21:00 des Vortags beginnt, deckt ab 21:00 nur Stunden nach Sonnenuntergang — kein Bündel; beginnt sie um 20:00, liegt die Stunde 20:00–21:00 (Mitte 20:30) mit Sonne darin — Bündel, beide Tage fallen aus. Probe: `test_zaehlerluecken_leser.py::test_pr2_luecke_nur_aus_nachtstunden_traegt_keine_vortagsenergie`.
   - **PV-Achse ohne sonstige Erzeuger (Fund N-861, Gernot 10.12.2026):** auf der Achse «pv» bestimmt `vergleichstage.tage_ohne_tagesvergleich` die Tage ohne die Zähler der Kategorie `erzeugung_sonstiges` (BHKW, Windrad) — die Lücke über Mitternacht (`kanal_stunden.tage_mit_kanal_luecke_ueber_mitternacht(…, ohne_kategorien=…)`), den Erfassungs-Stillstand über Mitternacht (`stillstand.erster_tag_der_fenster_ueber_mitternacht(…, ohne_kategorien=…)`) und an den Kandidaten-Kanal-Tagen das Bündel aus den PV-Stunden ohne sonstige Erzeuger (`pv_ist_heute.pv_stunden_der_tage`: Wert, Spanne und Stillstands-Marke der PV-Zähler). Dieselbe Abgrenzung wie das Ist dieser Leser (`pv_ist_je_tag`) und wie Lernen und Nachführung (N-853). Leser derselben Menge: Güte-Route (`prognose_guete.py`, *Auswertungen → Prognose*), Abweichungs-Ampel (`prognose_genauigkeit_service.eedc_mae_prozent`), Korrektur-Wächter (`prognose_korrektur_nutzen`), Lernfaktor (`services/lernfaktor.py::_get_lernfaktor_detail`), Daten-Checker PV-Über-Erfassung. Die übrigen Achsen und die übrigen Aufrufer der drei Funktionen bleiben wie bisher (Vorgabe leer). Gemessen an der Produktiv-Kopie 6.12.2026 mit gestelltem BHKW 1,5 kW (Lücke nur am BHKW-Zähler 20./21.11.: kein Tag fällt mehr aus, MAPE eedc 49,6 → 49,0 %; Stillstand der übrigen Zähler 23.11. 14:00 – 24.11. 10:00 bei lieferndem BHKW: beide Tage fallen aus, 49,0 → 50,9 %); ohne sonstigen Erzeuger dieselben Tage.
   - **Je gelesener Achse, auch für die Geräte-Achsen** (Wärmepumpe, Wallbox): ein Leser prüft die Spanne der Achse, die er als Stunde liest (`zeile_gebuendelt(row, achse)`), nicht nur die der Bilanz. Hat allein der WP-Zähler eine Lücke, fällt die Zeile danach im Verbrauchsprofil (`live_verbrauchsprofil_service._profil_from_db`) nur aus der WP-Reihe (`wp_werktag`/`wp_wochenende` samt den Teilmengen Warmwasser/Kühlen) — der Hausverbrauch derselben Zeile bleibt Stichprobe, solange seine Achsen ungebündelt sind. Gemessen (`golden-master/funde-f-2026-11-23/test_mess_n2b_wp_buendel.py`, WP 0,8 kWh/h, Lücke nur am WP-Zähler 28.10. 08–13 Uhr): WP-Profil Slot 13 bis 23.11.2026 **1,867** (Bestandstag, Kanal-Tag mit HA-Lücke) bzw. **1,8** (Kanal-Tag über MQTT) statt **0,8**. Die übrigen Leser einer Geräte-Achse prüfen sie schon: PV-/Netz-Anteil der Heimladung je Stunde (Tag und Ladeblöcke; `wallbox`, `pv`, `netzbezug`) und der Tag-gegen-Tag-Vergleich (`vergleichstage`, je Achse). Stundenreihen der Anzeige (Cockpit → Tag, Wärme-Verlauf) zeigen das Bündel in der Stunde nach der Lücke wie HA — sie bilden keine Stichprobe. Probe: `test_funde_f.py::test_n2b_…`.
 - **Grundlast des Tages** (Spalte der Tage-Ansicht, `tage_werte.py`; Formel `core/berechnungen/grundlast.py::berechne_grundlast`): Median der Stunden-Verbrauchsleistung `verbrauch_kw` der Stunden 0–4 mit Wert > 0, auf 0,01 kW; eine Zeile, deren Verbrauchs-Achsen mehr als eine reale Stunde tragen, ist keine Stichprobe (`verbrauch_gebuendelt`). An einem Kanal-Tag aus den Mischzeilen `[00:00, 05:00)` des Kalendertags, sonst aus den Slots 0–4. Ohne eine Nachtstunde kein Wert (`None`, Anzeige «—»), eine Teilabdeckung bleibt stehen. Derselbe Filter wie die Monats-Kachel (`aktueller_monat/vergleich.py::_load_grundlast_nacht_kw`).
@@ -7556,13 +7870,56 @@ TagesZusammenfassung.komponenten_starts  = {"wp_starts_anzahl":   {"<inv_id>": <
 Invariante                          = Σ_h wp_starts_anzahl[h] gegen die Menge im Fenster der Stunden [Vortag 23:00, 23:00)
                                       (CounterStunden.fenster; pruefe_counter_konsistent, Warnung im Protokoll)
 
-Kennwert wp_starts (Tag)            = Σ komponenten_starts.wp_starts_anzahl   der am Tag aktiven WPs, nur Werte > 0
+Kennwert wp_starts (Tag)            = Σ komponenten_starts.wp_starts_anzahl   der am Tag aktiven WPs, Werte ≥ 0
 Kennwert wp_betriebszeit_min (Tag)  = Σ komponenten_starts.wp_betriebsstunden der am Tag aktiven WPs × 60, ganze Minuten
-                                      (tage_werte_zusatz.py::_wp_zaehler; beide None ohne Wert > 0)
-Sensor wp_kompressor_starts (je WP) = Σ der Tageswerte > 0 dieser WP über alle Tage in Monaten, in denen sie aktiv ist
+                                      (tage_werte_zusatz.py::wp_zaehler_tagessumme, _wp_zaehler; beide None ohne Schlüssel)
+Sensor wp_kompressor_starts (je WP) = Σ der Tageswerte ≥ 0 dieser WP über alle Tage in Monaten, in denen sie aktiv ist
 Sensor wp_betriebsstunden (je WP)   = dasselbe für die Betriebsstunden; ohne einen Wert kein Sensor (#238,
                                       ha_export/investition_sensoren.py::_wp_zaehler)
 ```
+
+**Eine 0 des Zählers ist 0 (Harte Regel «Zähler und HA-Parität» Nr. 2 c, seit 18.12.2026; vorher nur Werte > 0).** Trägt
+der Tag den Schlüssel der Wärmepumpe mit 0 Starts bzw. 0 h, ist der Tageswert 0, und die Kachel steht mit 0; ohne Schlüssel
+bleibt er `None`. Dieselbe Regel lesen *Cockpit → Monat* (`aktueller_monat/waerme.py`: Summe der Tage, Max/Tag), der
+Komponenten-Hub der Wärmepumpe (`dashboard_waermepumpe._starts_des_tages`/`_stunden_des_tages`), der PDF-Jahresbericht
+(`jahresbericht_waermepumpe._wp_zaehler_summen`) und die Sensoren.
+
+**Mehrere Wärmepumpen: Starts und Betriebsstunden gehören dem Gerät (Fachregel WK-13, gemeinsam entschieden 21.12.2026).**
+Angezeigt werden sie je Gerät; die Summe über die Geräte steht nur als Zusammenfassung daneben, Kennzahlen daraus (Max/Tag,
+Laufzeit je Start, Starts je Betriebsstunde) gibt es nur je Gerät.
+
+```
+WpGeraetZeile.wp_starts / wp_betriebsstunden (Tag)    = Tageswert des Geräts aus komponenten_starts (Schlüssel mit 0 ⇒ 0,
+                                                          ohne Schlüssel None; energie_profil/tag.py::_mit_wp_zaehlern)
+WpGeraetZeile.wp_starts / wp_betriebsstunden (Monat)  = Σ der Tageswerte des Geräts im Monat, *_max_tag = größter Tageswert
+                                                          (tage_werte_zusatz.py::wp_zaehler_je_geraet_zeitraum)
+WpGeraetZeile.wp_starts / wp_betriebsstunden (Jahr)   = Σ der Monatswerte des Geräts, *_max_tag = größtes Max/Tag der Monate
+                                                          (core/berechnungen/ergebnis.py::_wp_geraete_mit_zaehlern)
+```
+
+*Cockpit → Tag, Monat, Jahr*, Block Wärmepumpe: tragen mindestens zwei Geräte einen Zählerwert, zeigt die Tabelle «Zahlen
+je Gerät» die Spalten «Starts» und «Betriebsstunden (h)» (am Tag «Betriebszeit»), Max/Tag des Geräts als Hinweis an der
+Zelle (`KomponentenSektionen.tsx::GeraeteKennzahlen`, `wpZaehlerJeGeraet`); die Kacheln «Kompressor-Starts» und
+«Betriebsstunden» bleiben die Summe über die Geräte, ohne Untertitel «Max/Tag». Mit einem Gerät bleibt alles wie vorher.
+Grenze: ein Gerät mit Zählerwert, aber ohne Strom und Wärme im Zeitraum, hat keine Zeile in «Zahlen je Gerät». **Summe über
+die Geräte bleiben** (Zusammenfassung im Sinne von WK-13): die Stundentabelle (`/stunden`, `TagesEnergieProfil.wp_starts_anzahl`
+/`wp_betriebsstunden` je Stunde) und *Auswertungen → Tabelle*.
+
+*PDF-Jahresbericht*, Abschnitt Wärmepumpe (`services/pdf/builders/jahresbericht_waermepumpe.py::_wp_zaehler`): Starts und
+Betriebsstunden je Gerät sind die Summe seiner Tageswerte im Jahr aus `komponenten_starts` (nur Wärmepumpen in Betrieb,
+Werte ≥ 0). Trägt ein Gerät einen Wert, bleibt der Abschnitt wie vorher (Summe, «Ø Laufzeit pro Start»). Tragen mindestens
+zwei Geräte einen Wert, steht je Gerät eine Zeile «Name · Starts · Betriebsstunden · Ø Laufzeit pro Start» des Geräts, die
+beiden Summen-Zeilen tragen «(Summe der Geräte)», eine gemeinsame «Ø Laufzeit pro Start» gibt es nicht (WK-13).
+
+```
+laufzeit_je_start(starts, stunden) = (round(stunden / starts, 2), round(starts / stunden, 3)),
+                                     None, None wenn ein Eingang fehlt oder ≤ 0 ist
+                                     (core/berechnungen/waermepumpe_kennzahl.py)
+```
+
+Leser: PDF-Jahresbericht (Ø Laufzeit pro Start je Gerät bzw. des einen Geräts) und der Komponenten-Hub der Wärmepumpe
+(`dashboard_waermepumpe._betriebszaehler`: «Ø Laufzeit pro Start» und Starts je Betriebsstunde aus den seit Anschaffung erfassten
+Tageswerten des Geräts) — eine Formel, ein Ort.
 
 **Fund-Päckchen F (F6, Entscheid Master 23.11.2026):** bis dahin reskalierte `verteile_counter_auf_stunden` die Stunden auf
 den Tageswert — an Lückentagen verteilt (gemessen, Welt `golden-master/funde-f-2026-11-23/test_mess_f6_counter_welt.py`: 5
@@ -7683,10 +8040,12 @@ gelieferten Wert nicht an. Die Herleitung „9,8 kWh PV ÷ 14,7 kWh" steht aus d
 
 **Abgrenzung.** `leite_pv_anteil_ab` (§3.4) **schätzt** den PV-Teil einer Ladung aus Netzbezug und Einspeisung je Stunde
 (Einspeise-Deckung) und bleibt der Weg für Wallboxen ohne PV-Ladezähler; die Kopfzahl zeigt ihn nicht. Dieselbe Quote
-gemessener Mengen steht für den Zeitraum in `monats_fakten/ableitungen.ist_pv_ladeanteil_prozent` (Σ PV ÷ Σ Ladung) und im
-Wallbox-Dashboard (`wb_pv_anteil`). Die Gleichheit zur Layer-Funktion ist nur für `ist_pv_ladeanteil_prozent` belegt (Probe
-`test_p433_2b_k4_fahrt_pvanteil.py`, gerundet); `wb_pv_anteil` liefert bei einer Ladung von 0 kWh eine 0, die Layer-Funktion
-«keine Aussage» — die Zusammenführung beider Stellen in den Layer ist ein eigenes Päckchen.
+gemessener Mengen steht für den Zeitraum in `monats_fakten/ableitungen.ist_pv_ladeanteil_prozent` (Σ PV ÷ Σ Ladung mit
+PV-Wert) und im
+Wallbox-Dashboard (`wb_pv_anteil`). Das Wallbox-Dashboard ruft seit N-878 die Layer-Funktion selbst (ohne Ladung mit PV-Wert
+«keine Aussage»; bis 4.4.2 stand dort eine eigene Division, die bei einer Ladung von 0 kWh eine 0 lieferte). Für
+`ist_pv_ladeanteil_prozent` ist die Gleichheit zur Layer-Funktion belegt (Probe `test_p433_2b_k4_fahrt_pvanteil.py`,
+gerundet); die Zusammenführung dieser Stelle in den Layer ist ein eigenes Päckchen.
 
 ### Fahrt heute
 
@@ -7717,17 +8076,22 @@ Anzeige, keine Menge der Monats-Fakten: die Monatskilometer kommen weiter aus de
 ```
 Zählerpfad  = Σ |wallbox_<id>| der privaten, am Tag aktiven Wallboxen aus komponenten_der_tage
               + Σ |eauto_<id>| der privaten E-Autos, nur ohne deckende Wallbox (N-555)
-Leistungspfad (nur, wenn der Zählerpfad keinen Schlüssel trägt)
-            = Σ über die Serien wallbox/eauto derselben Geräte | Σ Stunden komponenten[key] |
-              (Zeilen wie /stunden; N-555 beim Lesen: steht eine Wallbox-Serie, fällt die E-Auto-Serie)
+Leistungspfad (nur, wenn der Zählerpfad keinen Schlüssel trägt; nur Geräte ohne zugeordneten Zähler — HP-1)
+            = Σ über die Serien wallbox/eauto dieser Geräte | Σ Stunden komponenten[key] |
+              (Zeilen wie /stunden; N-555 beim Lesen: steht eine Wallbox-Serie, fällt die E-Auto-Serie;
+               die Serie einer Wallbox mit Zähler zählt nicht, verdrängt aber die E-Auto-Serie wie bisher;
+               deckt eine Wallbox mit Zähler die Ladung ab, fällt jede E-Auto-Serie)
 emob_ladung_kwh        = der gewählte Pfad, nur > 0 (sonst kein Wert — der Tag ohne Ladung zeigt keinen Block)
 emob_ladung_quelle     = zaehler | leistung
 emob_pv_anteil_prozent = min(emob_ladung_pv_kwh, emob_ladung_kwh) ÷ emob_ladung_kwh × 100   (pv_anteil_prozent, ungerundet, gedeckelt)
 emob_km                = Σ km_heute der privaten E-Autos (Fahrt heute)
 ```
 
-**Zählerpfad hat Vorrang, der Leistungspfad ist der Rückfall** — «Zählerlücken wie HA», dieselbe Regel wie Balkonkraftwerk und
-Sonstiges am Tag. Bis dahin summierte der Client nur die Stunden-Serien (`TagKomponenten.tsx::baueTagAlsMonat`): an einem Tag mit
+**Zählerpfad hat Vorrang, der Leistungspfad ist der Rückfall nur für Geräte ohne zugeordneten Zähler** (HP-1,
+[HA-PARITAET](HA-PARITAET.md), Harte Regel Nr. 4; seit Etappe 1 Lauf 1, 18.12.2026): führt die Quelle eines zugeordneten
+Ladezählers am Tag keine Zeile, hat der Tag keine Ladung («—»), auch wenn eine Leistungs-Serie vorliegt — die Menge steht am
+ersten Tag mit Zeile danach. Quelle der Heimladung ist die Ladeseite (Wallbox); die Serie eines E-Autos steht nicht für die
+Wallbox ein (`tag.py::_emob_ohne_rueckfall`). Ein Gerät ohne Zähler und ein Tag des Bestands behalten den Rückfall. Bis dahin summierte der Client nur die Stunden-Serien (`TagKomponenten.tsx::baueTagAlsMonat`): an einem Tag mit
 Wallbox-Zähler, aber ohne Leistungspfad-Komponente, fehlte der Block (Produktiv-Box 108 von 130 Ladetagen). **Gerätemenge privat**
 (`ist_dienstlich` nein) wie *Cockpit → Monat* (Heimladung) und `tage-werte.wallbox_ladung`; die Karten «Heute» (`emob_heute`,
 *PV-Anteil heute*, *Fahrt heute*) bleiben **je Gerät** und zeigen auch Dienstgeräte. Phase `tag.py::_emob_ladung_tag`, Zeilen über
@@ -7756,7 +8120,20 @@ Aggregiert alle `TagesZusammenfassung` eines Monats in `Monatsdaten`-Felder:
 
 **Überschuss und Defizit an Kanal-Tagen (S5b, E-S5-3):** die Tageszeile trägt sie dort nicht; `rollup_month` liest
 sie je Tag über `kanal_stunden.ueberschuss_defizit_der_tage` (Kanal-Tag: Σ der Mischzeilen in der Form der Tageszeile —
-zwei Stellen, 0 ⇒ leer; sonst die Tageszeile).
+zwei Stellen; sonst die Tageszeile).
+
+**Eine gerechnete 0 ist 0 (Harte Regel «Zähler und HA-Parität» Nr. 2 c, seit 18.12.2026).** Überschuss und Defizit des
+Tages entstehen stundenweise aus PV **und** Verbrauch; trägt mindestens eine Stunde beide, ist die Summe ein Wert, auch 0.
+Der Schreiber (`aggregator.TagesAkkumulator.tages_ueberschuss`/`tages_defizit`, `None` bis zur ersten solchen Stunde)
+schreibt die 0 in die Tageszeile (`rund`, vorher `nur_positiv` ⇒ leer), die Lesestelle für Kanal-Tage
+(`kanal_stunden._ueberschuss_defizit`) liefert sie in der Form der Tageszeile ebenso. **Alte Tageszeilen:** ein Tag des
+Bestands zeigt seine Tageszeile, wie sie gespeichert ist — eine Zeile aus der Zeit davor trägt eine gerechnete 0 als leer
+und bleibt leer, bis der Tag neu gebildet wird — außer die Stundenzeilen des Tages führen die Größe mit Wert und ihre Summe
+ist 0: dann gilt 0 (`kanal_stunden._leere_tageszeile_mit_null_der_stunden`, je Richtung, seit 19.12.2026). Eine Ableitung
+«leer und Stunden mit PV und Verbrauch ⇒ 0» trägt nicht: leer heißt in Bestandszeilen auch «nicht gerechnet», obwohl die
+Stunden einen Überschuss führen (HA-PARITAET §5). Die Spitzen (`peak_*`) und Strahlungssummen bleiben bei `nur_positiv`
+(eine 0 entsteht dort nur ohne Messung). Der zweite Schreiber der Tageszeile, `services/kanal/umgelegte_tage_bilden.py::_summe`,
+schreibt eine gerechnete 0 als 0; ohne Wert oder mit negativer Summe bleibt das Feld leer.
 
 > **Was der Monatsabschluss nachrechnet (HA-Bauform E4f).** Der Nachlauf nach dem Speichern eines Monats
 > (`services/monatsabschluss_aggregator.py`) rechnet nur **Tage ohne Tageszeile**, und nur, solange Home Assistant

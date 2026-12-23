@@ -8,6 +8,9 @@ export interface SerieInfo {
   typ: string       // z.B. "sonstiges", "pv-module", "virtual"
   kategorie: string // z.B. "sonstige", "pv", "netz"
   seite: string     // "quelle" | "senke" | "bidirektional"
+  /** HP-1: an einem Kanal-Tag ist dem Gerät ein Zähler zugeordnet (HA oder MQTT) — fehlt sein Tageswert, bleibt er «—»
+   *  (kein Rückfall auf die Stunden-Σ der Leistung). Nur `/stunden`. */
+  zaehler?: boolean
 }
 
 export interface StundenWert {
@@ -83,6 +86,14 @@ export interface TagesZusammenfassung {
   einspeisung_neg_preis_kwh: number | null
 }
 
+/** Befund des Daten-Checkers, der einen fehlenden Wert erklärt (Symbol «siehe Daten-Checker»): Code für den Sprung,
+ *  Schwere für die Farbe, eine Zeile Text — alles aus dem Backend, der Client bildet nichts davon. */
+export interface BefundVerweis {
+  code: string
+  schwere: 'error' | 'warning' | 'info' | 'ok'
+  zeile: string
+}
+
 /**
  * Tageszeile für die Werte/Tabelle-Embed-Sicht in Tagesgranularität
  * (IA v4 E3, Cockpit/Monat). Feldnamen sind deckungsgleich mit den
@@ -103,6 +114,10 @@ export interface TagWerte {
    *  (Nachtrag nach Nullstunden). In den Summen enthalten — eedc folgt HA; keine Anzeigeregel,
    *  der Daten-Checker nennt die Tage. `null` = kein Nachtrag. */
   nachtrag?: Record<string, number> | null
+  /** Symbol «siehe Daten-Checker» am «—» eines Werts: `{feld: Befund}` für die Werte `erzeugung`, `einspeisung`,
+   *  `netzbezug`, deren Zähler am Tag keine Zeile führt und deren Tag ein Befund des Daten-Checkers nennt.
+   *  Das Backend entscheidet mit der Regel des Befunds; `null` = kein Symbol. */
+  verweise?: Record<string, BefundVerweis> | null
   // Energie (kWh).
   // `erzeugung`/`eigenverbrauch` sind `null`, wenn für den Tag keine Stunde
   // einen PV-Wert trug — etwa wenn die PV nur als Anlagen-Aggregat gepflegt
@@ -110,9 +125,10 @@ export interface TagWerte {
   // „nichts erzeugt" statt „nicht gemessen", und beim Eigenverbrauch entstand
   // aus der Differenz zur gemessenen Einspeisung sogar ein negativer Wert.
   erzeugung: number | null
-  // R17/Verlauf-Vergleich: PV-Anlage vs. BKW getrennt (Σ == PV+BKW-Anteil).
-  pv_anlage: number
-  bkw: number
+  // R17/Verlauf-Vergleich: PV-Anlage vs. BKW getrennt (Σ == PV+BKW-Anteil). `null` ohne Schlüssel am Tag (kein
+  // Zähler oder keine Zeile der Quelle); eine 0 mit Zeile bleibt 0.
+  pv_anlage: number | null
+  bkw: number | null
   eigenverbrauch: number | null
   // Ebenso `null`, wenn die Achse an keiner Stunde des Tages einen Wert trug.
   // Vorher standen hier `0`-Werte neben einem korrekten „—" der PV-Spalte
@@ -163,7 +179,8 @@ export interface TagWerte {
   sonstiges_erzeugung: number | null
   sonstiges_verbrauch: number | null
   // Finanzen (€)
-  einspeise_erloes: number
+  /** `null` ohne erfasste Einspeisung (HP-1, Regel Nr. 6 — kein «0,00 €» neben «— kWh»). */
+  einspeise_erloes: number | null
   // `null`, wenn die zugrunde liegende Menge nicht erfasst ist — ein Betrag auf
   // einer Menge, die es nicht gibt, ist keine 0. Die beiden Summen erben die
   // Lücke ihres Summanden.
@@ -308,6 +325,8 @@ export interface EmobHeuteZeile {
   km?: number | null
   /** E-Auto: Fahrverbrauch heute (kWh). */
   fahrverbrauch_kwh?: number | null
+  /** Der Ladezähler ist zugeordnet, führt für den Tag aber keine Zeile: «Ladung heute» zeigt «—», keinen Live-Wert. */
+  zaehler_ohne_zeile?: boolean | null
 }
 
 export interface TagDetail {

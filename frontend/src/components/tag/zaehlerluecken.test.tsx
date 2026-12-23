@@ -22,7 +22,7 @@ import {
   TagWerteTabelle, spanneDerZeile, summeVerbrauchTag, verworfenHerkunft,
   zeileOhneEigeneMenge, TEXT_ZEILE_ENTHAELT, TEXT_ZEILE_SPAETER,
 } from './TagWerteTabelle'
-import { baueChartDaten, stundenTooltipLabel } from './TagVerlaufChart'
+import { baueChartDaten, stundenTooltipLabel, tagTooltipWert } from './TagVerlaufChart'
 import { baueTagesMeldung } from '../../pages/datenCheckerMeldungen'
 import { baueTagAlsMonat } from '../../v4/TagKomponenten'
 import { tagWerte } from '../../test/factories'
@@ -200,6 +200,57 @@ describe('Tagesverlauf-Chart — Stunde als Bereich je Raster (HA-Bauform S4, S4
   })
 })
 
+/**
+ * Harte Regel «Zähler und HA-Parität» Nr. 2 b, Nr. 4, Nr. 6 (21.12.2026): die Linie «Verfügbare Energie» trägt die
+ * Regel der Stundentabelle (`verfuegbareEnergie`) — ohne Summanden mit Wert kein Punkt (und keine überbrückte Lücke),
+ * sonst die Summe der vorhandenen; eine gemessene 0 bleibt 0. Die Flächen bleiben für die Zeichnung auf der Nulllinie;
+ * der Tooltip zeigt für eine Reihe ohne Wert keine Zahl.
+ */
+describe('Tagesverlauf-Chart — Verfügbare Energie ohne Wert ist keine 0', () => {
+  const BKW: SerieInfo[] = [{ key: 'bkw_7', label: 'Balkon', typ: 'balkonkraftwerk', kategorie: 'pv', seite: 'quelle' }]
+  it('Lücke ohne Wert und ohne Zeile, echte 0 bleibt 0, Summe der vorhandenen; Tooltip ohne erfundene 0', () => {
+    const p = baueChartDaten({
+      daten: [
+        stunde(2, { netzbezug_kw: 0.3 }),                       // Zeile, aber kein Summand mit Wert
+        stunde(3, { pv_kw: 0, batterie_kw: null }),             // gemessene PV-0
+        stunde(4, { batterie_kw: -0.8 }),                       // Ladung: Wert mit Entladung 0
+        stunde(5, { batterie_kw: 0.4 }),                        // nur Entladung
+        stunde(6, { pv_kw: 1.0, batterie_kw: 0.5, komponenten: { bkw_7: 0.2 } }),
+        stunde(7, { pv_kw: 1.0, netzbezug_kw: 0.15, einspeisung_kw: 0.12, verbrauch_kw: 1.03 }), // beide Richtungen
+      ],
+      extraErzeuger: BKW, extraVerbraucher: [], erzeugerSerien: [], pvAufgeschluesselt: false, zeigePvRest: false,
+    })
+    expect(p[0].gesamterzeugung).toBeNull()                    // Stunde ohne Zeile
+    expect(p[2].gesamterzeugung).toBeNull()                    // Zeile ohne Summanden mit Wert (vorher 0)
+    expect(p[3].gesamterzeugung).toBe(0)                       // Gegenprobe: echte 0 bleibt 0
+    expect(p[4].gesamterzeugung).toBe(0)
+    expect(p[5].gesamterzeugung).toBe(0.4)
+    expect(p[6].gesamterzeugung).toBe(1.7)
+    // Flächen bleiben für die Zeichnung auf der Nulllinie.
+    expect([p[2].pv, p[2].bat_pos, p[2].bkw_7]).toEqual([0, 0, 0])
+
+    // Tooltip: «kein Wert» und Nulllinie stehen nicht da, ein Wert schon — nie «0,00» für eine Reihe ohne Wert.
+    expect(tagTooltipWert(null)).toBeNull()
+    expect(tagTooltipWert(undefined)).toBeNull()
+    expect(tagTooltipWert(p[2].pv as number)).toBeNull()
+    expect(tagTooltipWert(1.7)).toBe('▲ 1,70 kW')
+    expect(tagTooltipWert(-0.4)).toBe('▼ 0,40 kW')
+
+    // Netz (Harte Regel Nr. 1, 21.12.2026): beide Richtungen einer Stunde stehen getrennt mit dem Wert ihres Zählers
+    // wie in der Tabelle — nicht verrechnet (vorher eine Fläche ▲ 0,03). Der Stapel bleibt im Gleichgewicht.
+    expect(p[7].netz_pos).toBe(0.15)
+    expect(p[7].netz_neg).toBe(-0.12)
+    expect(tagTooltipWert(p[7].netz_pos as number)).toBe('▲ 0,15 kW')
+    expect(tagTooltipWert(p[7].netz_neg as number)).toBe('▼ 0,12 kW')
+    const quellen = (p[7].pv as number) + (p[7].bat_pos as number) + (p[7].netz_pos as number)
+    const senken = (p[7].hausverbrauch as number) + (p[7].bat_neg as number) + (p[7].netz_neg as number)
+    expect(quellen + senken).toBeCloseTo(0, 10)
+    // Gegenprobe: eine Stunde ohne Netzwert liegt auf der Nulllinie und zeigt keine Zahl.
+    expect([p[3].netz_pos, Math.abs(p[3].netz_neg as number)]).toEqual([0, 0])
+    expect(tagTooltipWert(p[3].netz_neg as number)).toBeNull()
+  })
+})
+
 describe('Reparatur-Rückmeldung — Δ „aus einer Lücke"', () => {
   it('nennt den Anteil aus einer Lücke', () => {
     const m = baueTagesMeldung({ pv_kwh_alt: 10, pv_kwh_neu: 28, pv_kwh_aus_luecke: 18 }, '2025-11-05')
@@ -220,9 +271,16 @@ describe('Tages-Komponenten — Zählerpfad vor Leistungspfad (§2)', () => {
     const d = baueTagAlsMonat(tagWerte('2025-11-06', { bkw: 3.4 }), stundenBkw, BKW)
     expect(d.bkw_erzeugung_kwh).toBe(3.4)
   })
-  it('Rückfall auf die Stunden, wenn der Tageswert leer ist', () => {
-    const d = baueTagAlsMonat(tagWerte('2025-11-06', { bkw: 0 }), stundenBkw, BKW)
+  it('Rückfall auf die Stunden, wenn der Tag keinen Wert trägt (Gerät ohne Zähler)', () => {
+    const d = baueTagAlsMonat(tagWerte('2025-11-06', { bkw: null }), stundenBkw, BKW)
     expect(d.bkw_erzeugung_kwh).toBe(1.2)
+  })
+  // Harte Regel «Zähler und HA-Parität» Nr. 2 c / Nr. 4: eine 0 des Zählers bleibt 0 (kein Rückfall auf die Leistung);
+  // ein Balkonkraftwerk mit Zähler ohne Zeile bleibt «—» (Gegenprobe: ohne Zähler der Rückfall oben).
+  it('BKW-Zähler mit 0 bleibt 0, BKW mit Zähler ohne Zeile bleibt «—»', () => {
+    expect(baueTagAlsMonat(tagWerte('2025-11-06', { bkw: 0 }), stundenBkw, BKW).bkw_erzeugung_kwh).toBe(0)
+    const mitZaehler: SerieInfo[] = [{ ...BKW[0], zaehler: true }]
+    expect(baueTagAlsMonat(tagWerte('2025-11-06', { bkw: null }), stundenBkw, mitZaehler).bkw_erzeugung_kwh).toBeNull()
   })
   it('Sonstiges aus dem Tageswert', () => {
     const d = baueTagAlsMonat(
@@ -231,17 +289,43 @@ describe('Tages-Komponenten — Zählerpfad vor Leistungspfad (§2)', () => {
     expect(d.sonstiges_erzeugung_kwh).toBe(5.5)
     expect(d.sonstiges_verbrauch_kwh).toBe(2.0)
   })
+  // HP-1 (docs/HA-PARITAET.md, Regel Nr. 4): ein Gerät MIT Zähler, dessen Quelle am Tag keine Zeile führt, wird nicht aus der
+  // Leistung gefüllt — es bleibt «—»; ein Gerät OHNE Zähler behält den Rückfall auf die Stunden (diese Etappe unverändert).
+  const SONST: SerieInfo[] = [
+    { key: 'sonstiges_8', label: 'BHKW', typ: 'sonstiges', kategorie: 'sonstige', seite: 'quelle', zaehler: true },
+    { key: 'sonstiges_9', label: 'Pool', typ: 'sonstiges', kategorie: 'sonstige', seite: 'senke' },
+  ]
+  const stundenSonst = [stunde(12, { komponenten: { sonstiges_8: 2.5, sonstiges_9: -1.5 } })]
+  it('Sonstiges ohne Tageswert: Gerät mit Zähler bleibt «—», Gerät ohne Zähler aus den Stunden', () => {
+    const d = baueTagAlsMonat(tagWerte('2025-11-06', { sonstiges_erzeugung: null, sonstiges_verbrauch: null }),
+      stundenSonst, SONST)
+    expect(d.sonstiges_erzeugung_kwh).toBeNull()
+    expect(d.sonstiges_verbrauch_kwh).toBe(1.5)
+  })
+  // Harte Regel Nr. 2 c: in der Geräteliste steht ein Gerät mit Zähler auch mit 0, wenn eine Stunde seinen Schlüssel
+  // trägt; ohne jeden Wert fehlt es. Ein Gerät ohne Zähler nur mit Menge (wie bisher).
+  it('Geräteliste: Gerät mit Zähler und 0 steht da, ohne Wert nicht; ohne Zähler nur mit Menge', () => {
+    const null0 = [stunde(12, { komponenten: { sonstiges_8: 0, sonstiges_9: 0 } })]
+    const liste = baueTagAlsMonat(tagWerte('2025-11-06'), null0, SONST).sonstiges_geraete ?? []
+    expect(liste.map((g) => [g.bezeichnung, g.erzeugung_kwh ?? g.verbrauch_kwh])).toEqual([['BHKW', 0]])
+    expect(baueTagAlsMonat(tagWerte('2025-11-06'), [stunde(12, { komponenten: {} })], SONST).sonstiges_geraete)
+      .toEqual([])
+  })
 })
 
 describe('Kompressor-Starts und Betriebsstunden am Tag — der Tageswert der Antwort (Nachtrag F, N1)', () => {
   // Messung `golden-master/funde-f-2026-11-23/test_mess_n1_kachel.py` (aggregate_day, Stände in sensor_snapshots):
-  // 5 Starts / 0,5 h am Vortag 23–24 Uhr ⇒ Stunden Σ 5 / 0,5, Tageswert (Kalendertag) 0 / 0 ⇒ `wp_starts` null.
+  // 5 Starts / 0,5 h am Vortag 23–24 Uhr ⇒ Stunden Σ 5 / 0,5, Tageswert (Kalendertag) 0 / 0 ⇒ `wp_starts` 0 (seit der
+  // Harten Regel «Zähler und HA-Parität» Nr. 2: ein Zähler mit 0 ist 0, nicht «—»); ohne Schlüssel null.
   const nacht = [stunde(0, { wp_starts_anzahl: 5, wp_betriebsstunden: 0.5 })]
 
   it('Starts am Vortag 23–24 Uhr zählen nicht zum Tag (Kalendertag wie Home Assistant und Monat)', () => {
-    const d = baueTagAlsMonat(tagWerte('2026-10-28', { wp_starts: null, wp_betriebszeit_min: null }), nacht, [])
-    expect(d.wp_starts_summe_monat).toBeNull()
-    expect(d.wp_betriebsstunden_summe_monat).toBeNull()
+    const d = baueTagAlsMonat(tagWerte('2026-10-28', { wp_starts: 0, wp_betriebszeit_min: 0 }), nacht, [])
+    expect(d.wp_starts_summe_monat).toBe(0)
+    expect(d.wp_betriebsstunden_summe_monat).toBe(0)
+    const ohne = baueTagAlsMonat(tagWerte('2026-10-28', { wp_starts: null, wp_betriebszeit_min: null }), nacht, [])
+    expect(ohne.wp_starts_summe_monat).toBeNull()
+    expect(ohne.wp_betriebsstunden_summe_monat).toBeNull()
   })
   it('Starts am Tag 23–24 Uhr zählen zum Tag, obwohl die Stunden sie erst am Folgetag tragen', () => {
     const d = baueTagAlsMonat(tagWerte('2026-10-28', { wp_starts: 3, wp_betriebszeit_min: 45 }), [], [])

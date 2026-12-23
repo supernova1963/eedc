@@ -738,6 +738,7 @@ def _falte_speicher(ctx: _FaltKontext) -> dict[str, Any]:
 
     q_auslastung = quote_paarweise(monate, "speicher_entladung_kwh", "speicher_auslastungs_basis_kwh")
     q_netzladung = quote_paarweise(monate, "speicher_ladung_netz_kosten_euro", "speicher_ladung_netz_kwh")
+    q_solaranteil = quote_paarweise(monate, "speicher_ladung_netz_kwh", "speicher_ladung_kwh")
 
     return {
         "speicher_ladung_kwh": speicher_ladung,
@@ -753,6 +754,12 @@ def _falte_speicher(ctx: _FaltKontext) -> dict[str, Any]:
         "speicher_auslastung_fenster": q_auslastung.fenster_text,
         "speicher_ersparnis_euro": summe(f("speicher_ersparnis_euro")),
         "hat_speicher": any(m.get("hat_speicher") for m in monate),
+        # Etappe 1 Lauf 11 (Harte Regel «Zähler und HA-Parität» Nr. 6; R-Q): die Eingänge des Solar-Anteils im Zeitraum
+        # paarweise — Σ Ladung und Σ Netzladung über genau die Monate, die BEIDE tragen, mit Fenster. Den Anteil bildet
+        # `speicher_bilanz.speicher_solaranteil_prozent` daraus (Schema `speicher_solaranteil_prozent`, ``monat=0``).
+        "speicher_solaranteil_ladung_kwh": q_solaranteil.nenner,
+        "speicher_solaranteil_netzladung_kwh": q_solaranteil.zaehler,
+        "speicher_solaranteil_fenster": q_solaranteil.fenster_text,
         "speicher_soc_drift_signifikant": False,
         "speicher_wirkungsgrad_quelle": eta.quelle,
         "speicher_effektiver_ladepreis_cent": mittel(f("speicher_effektiver_ladepreis_cent")),
@@ -765,6 +772,28 @@ def _falte_speicher(ctx: _FaltKontext) -> dict[str, Any]:
             (m.get("speicher_ladung_netz_preis_quelle") for m in monate if m.get("speicher_ladung_netz_preis_quelle")),
             None),
     }
+
+
+def _wp_geraete_mit_zaehlern(geraete: list, monate: list[dict]) -> list:
+    """Fachregel WK-13 (21.12.2026): die Gerätezeilen des Jahres mit Starts und Betriebsstunden **je Gerät** — Σ der
+    Monatswerte des Geräts (``wp_geraete`` der zwölf Monatsantworten), Max/Tag als Maximum ihrer Max/Tag. Ein Feld ohne
+    Monatswert bleibt ``None``; die Zeilen selbst (Mengen, Arbeitszahlen) kommen unverändert aus der Übersicht."""
+    je_geraet: dict[Any, list[dict]] = {}
+    for m in monate:
+        for z in m.get("wp_geraete") or []:
+            je_geraet.setdefault(z.get("investition_id"), []).append(z)
+    out = []
+    for g in geraete:
+        zm = je_geraet.get(g.get("investition_id"), [])
+        stunden = summe(z.get("wp_betriebsstunden") for z in zm)
+        out.append({
+            **g,
+            "wp_starts": summe(z.get("wp_starts") for z in zm),
+            "wp_starts_max_tag": _max(z.get("wp_starts_max_tag") for z in zm),
+            "wp_betriebsstunden": round(stunden, 1) if stunden is not None else None,
+            "wp_betriebsstunden_max_tag": _max(z.get("wp_betriebsstunden_max_tag") for z in zm),
+        })
+    return out
 
 
 def _falte_wp(ctx: _FaltKontext) -> dict[str, Any]:
@@ -833,7 +862,7 @@ def _falte_wp(ctx: _FaltKontext) -> dict[str, Any]:
             "wp_jaz_ohne_zusatzheizung_hinweis", "wp_jaz_ohne_zusatzheizung_zaehler_kwh",
             "wp_jaz_ohne_zusatzheizung_nenner_kwh",
         )},
-        "wp_geraete": kz("wp_geraete", []),
+        "wp_geraete": _wp_geraete_mit_zaehlern(kz("wp_geraete", []), monate),
         "wp_moeglich": kz("wp_moeglich", []),
         "wp_kaelte_kwh": (k.get("wp_kaelte_kwh") if k is not None else summe(f("wp_kaelte_kwh"))),
         "wp_strom_warmwasser_kwh": summe(f("wp_strom_warmwasser_kwh")),
@@ -885,6 +914,8 @@ def _falte_emob_bkw_sonstiges(ctx: _FaltKontext) -> dict[str, Any]:
         "emob_verbrauch_basis_km": summe(f("emob_verbrauch_basis_km")),
         "emob_ladung_gesamt_kwh": summe(f("emob_ladung_gesamt_kwh")),
         "emob_ladung_pv_kwh": summe(f("emob_ladung_pv_kwh")),
+        # N-878 (E-11b): der Nenner des PV-Anteils nur aus den Monaten mit PV-Wert.
+        "emob_ladung_mit_pv_wert_kwh": summe(f("emob_ladung_mit_pv_wert_kwh")),
         "emob_ladung_netz_kwh": summe(f("emob_ladung_netz_kwh")),
         "emob_ladung_extern_kwh": summe(f("emob_ladung_extern_kwh")),
         "emob_v2h_kwh": summe(f("emob_v2h_kwh")),

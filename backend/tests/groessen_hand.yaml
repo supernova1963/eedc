@@ -92,6 +92,10 @@ monatsgroesse:
   "EmobFakten.ladung_kwh":
     abschnitt: "BERECHNUNGEN.md#heimladung-und-fahrverbrauch--zwei-verschiedene-mengen-ab-n-555"
     test: "backend/tests/test_monats_fakten_schicht.py"
+  "EmobFakten.ladung_mit_pv_wert_kwh":
+    abschnitt: "BERECHNUNGEN.md#pv-anteil-der-heimladung-gemessen-sonst-abgeleitet-ab-2026-08-08-n-141"
+    test: "backend/tests/test_emob_pv_anteil_sichten_symmetrie.py"
+    hinweis: "Nenner des PV-Anteils der Heimladung: die Ladung der Zeilen, deren PV-Teil einen Wert trägt (N-878, Fachregel E-11b)."
   "EmobFakten.ladung_netz_kwh":
     abschnitt: "BERECHNUNGEN.md#heimladung-und-fahrverbrauch--zwei-verschiedene-mengen-ab-n-555"
     test: "backend/tests/test_n555_stufe2_messung_je_auto.py"
@@ -298,6 +302,10 @@ monatsgroesse:
     abschnitt: "BERECHNUNGEN.md#35d-arbeitszahl-je-funktion-und-die-arbeitszahl-kühlen-w-4--w-5"
   "WpFakten.strom_heizen_kwh":
     abschnitt: "BERECHNUNGEN.md#die-achsen-strom-heizen-und-strom-warmwasser-des-monats"
+  "WpFakten.strom_kuehlen_mit_ersatz_kwh":
+    abschnitt: "BERECHNUNGEN.md#mit-eigenem-wärmepumpen-tarif--netzbezug-zum-wp-tarif-oder-grenze-n-767-n-770"
+    test: "backend/tests/test_co2_grundmenge_mit_ersatz_n256.py"
+    hinweis: "Regel im Kasten «Faltung der Teilmengen (N-256)» unter diesem Abschnitt; Teilmenge von `modus_strom_kuehlen_kwh` (N-885)."
   "WpFakten.strom_kwh":
     abschnitt: "BERECHNUNGEN.md#die-strommenge-eines-geräts--der-gesamtzähler-ist-die-menge-k1k3"
     test: "backend/tests/test_k3_gesamtzaehler_ist_die_menge.py"
@@ -732,7 +740,7 @@ sensor:
   "eedc_speicher_strom_kosten_cent":
     abschnitt: "BERECHNUNGEN.md#preis--und-speicher-sensoren-des-ha-exports-stufe-3b"
     test: "backend/tests/test_s3b_preise_speicher_sensoren.py"
-    hinweis: "Was eine aus dem Speicher **entnommene** Kilowattstunde kostet: die entgangene Einspeisevergütung ÷ Wirkungsgrad. Attribute: `wirkungsgrad_prozent`, `wirkungsgrad_quelle` (`gemessen` · `parameter`), `wirkungsgrad_messung`, `je_speicher`, `verguetung_cent`. ⭐ **Nie mit dem Vorgabewert:** gibt es weder einen gemessenen noch einen gepflegten Wirkungsgrad, entsteht der Sensor **nicht**. ⚠ `wirkungsgrad_messung` sagt immer, was die Messung ergeben hat — und jedes Wort verlangt einen anderen Handgriff: `zu-wenig-monate` (noch nicht genug erfasste Monate — das wächst von allein) · **`keine-entladung`** (Monate genug, aber die Entladung deines Speichers ist nicht erfasst — ordne ihr eine Quelle zu oder pflege den Wert; das geht nie von allein weg) · `keine-ladung` (im Fenster wurde gar nicht geladen) · `fenster-zu-kurz` (kurzes Fenster und kein SoC-Sensor) · `nicht-ermittelbar` (der gemessene Quotient ist unmöglich — der Daten-Checker sagt wo)"
+    hinweis: "Was eine aus dem Speicher **entnommene** Kilowattstunde kostet: die entgangene Einspeisevergütung ÷ Wirkungsgrad. Attribute: `wirkungsgrad_prozent`, `wirkungsgrad_quelle` (`gemessen` · `parameter`), `wirkungsgrad_messung`, `je_speicher`, `verguetung_cent`. ⭐ **Nie mit dem Vorgabewert:** gibt es weder einen gemessenen noch einen gepflegten Wirkungsgrad, entsteht der Sensor **nicht**. ⚠ `wirkungsgrad_messung` sagt immer, was die Messung ergeben hat — und jedes Wort verlangt einen anderen Handgriff: `zu-wenig-monate` (noch nicht genug erfasste Monate — das wächst von allein) · **`keine-entladung`** (Monate genug, aber die Entladung deines Speichers ist nicht erfasst — ordne ihr eine Quelle zu oder pflege den Wert; das geht nie von allein weg) · `monat-ohne-wert` (einem Monat fehlt die Ladung oder die Entladung — ergänze den Monat, der Daten-Checker sagt welchen) · `keine-ladung` (im Fenster wurde gar nicht geladen) · `fenster-zu-kurz` (kurzes Fenster und kein SoC-Sensor) · `nicht-ermittelbar` (der gemessene Quotient ist unmöglich — der Daten-Checker sagt wo)"
   "eedc_speicher_voll":
     abschnitt: "SENSOR-REFERENZ.md#steuerungshilfen--die-gruppe-für-automationen-neu"
     test: "backend/tests/test_s2_entscheidungs_sensoren.py"

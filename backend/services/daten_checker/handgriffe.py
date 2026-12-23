@@ -41,7 +41,18 @@ Anlage, Sprung in den Monat ans fehlende Feld; Sprung 129). **Seit E-14 204** (`
 am E-Auto, E-15/E-19): `eauto_hybrid_km_bestaetigen` «Gerät bearbeiten» (Kilometer eines bestehenden Plug-in-Hybrids zählen
 erst nach «Kilometer bestätigen») · `eauto_ladung_bei_anderem_auto` «Zuordnung prüfen» (die Ladung eines Hybrids ohne km
 steht beim Auto mit km) · `eauto_gast_ohne_zahl` «Zuordnung prüfen» (Gastfahrzeug ohne Zahl an «Heim: gesamt») ·
-`eauto_gast_mit_kosten` «Gerät bearbeiten» (Gastfahrzeug trägt Kosten); Sprung 133.
+`eauto_gast_mit_kosten` «Gerät bearbeiten» (Gastfahrzeug trägt Kosten); Sprung 133. **Seit N-881 Teil 2 208**
+(`md_anlagenwert_ueber_geraeten` «Monat öffnen»: der gespeicherte PV-Gesamtwert der Anlage liegt über der Summe der eigenen Werte
+aller PV-Quellen, eedc rechnet mit der Summe der Geräte; Sprung in den Monat an das Feld der Quelle; Sprung 134). **Seit N-881
+Teil 3 209** (`md_weicht_von_ha_ab` «Monat öffnen»: der gespeicherte Monatsabschluss weicht vom Monatswert ab, den Home Assistant
+heute führt; eedc zeigt den gespeicherten Wert; Sprung in den Monat der größten Abweichung; Sprung 135). **Seit Harte Regel «Zähler
+und HA-Parität» 210** (`zaehler_ohne_tageswerte` «Zur Zuordnung»: ein Zähler ohne PV — Netz, Speicher, Wallbox, Wärmepumpe,
+Sonstiges — hat an ganzen Tagen keine Zeile, eedc zeigt dort «—»; Sprung an das Feld des Zählers in den Datenquellen; Sprung 136).
+**Seit HP-1 211** (`zaehler_ohne_monatswert` «Zur Zuordnung»: ein zugeordneter Zähler für PV-Erzeugung, Einspeisung oder
+Netzbezug hat für abgeschlossene Monate ab seinem ersten Wert keine Menge und kein Monatsabschluss trägt das Feld, Cockpit →
+Monat zeigt dort «—» mit dem Symbol «siehe Daten-Checker»; Sprung an das Feld des Zählers in den Datenquellen; Sprung 137).
+**Seit «Wallbox-Monat» 212** (`emob_wallbox_ladung_ungleich_pv_netz` «Monat öffnen»: eine Wallbox-Zeile trägt eine gespeicherte
+Netz-Ladung, mit der PV + Netz nicht die Ladung ergibt, Sprung in den Monat ans Feld «Ladung gesamt»; Sprung 138).
 
 `knopf_fuer` liefert den Knopf-Text der **Laufzeit**-Klasse (E5.7 L1): Aktion aus der Operation (`KNOPF_JE_OPERATION`),
 Sprung aus dem Katalog (`knopf`, bei einem Aktion-Code im Zweig ohne Reparaturweg `knopf_sprung`), Auskunft «Was gilt».
@@ -129,6 +140,7 @@ HANDGRIFFE: dict[str, Handgriff] = {
     'emob_dienstwagen_heimladung_fehlt': Handgriff(SPRUNG, 'Monat öffnen', '439-heimladung-je-auto'),  # Nr 41
     'eauto_km_oder_ladung_fehlt': Handgriff(SPRUNG, 'Monat öffnen', '439-heimladung-je-auto'),  # N-873, 13.12.2026: Auto zählt nicht in kWh/100 km
     'emob_pv_ladung_groesser_gesamt': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # Nr 42
+    'emob_wallbox_ladung_ungleich_pv_netz': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # 20.12.2026: Speichern zieht die Netz-Ladung nach (N8)
     'emob_gleicher_sensor_wallbox_eauto': Handgriff(SPRUNG, 'Zuordnung prüfen', '439-heimladung-je-auto'),  # Nr 45
     'eauto_heim_pv_netz_zuordnung': Handgriff(SPRUNG, 'Zuordnung prüfen', '439-heimladung-je-auto'),  # E-14, 15.12.2026: Zuordnung an «Heim: PV/Netz» des privaten E-Autos lösen
     'eauto_ladung_bei_anderem_auto': Handgriff(SPRUNG, 'Zuordnung prüfen', '439-heimladung-je-auto'),  # E-19 Satz 1, Stufe 2b: Ladung eines Hybrids ohne km steht beim Auto mit km
@@ -153,6 +165,8 @@ HANDGRIFFE: dict[str, Handgriff] = {
     'tage_vor_umbau_ohne_regelmarke': Handgriff(AKTION, 'Tage neu aufbauen', '46-energieprofil--zaehler-abdeckung', knopf_sprung='Sensor zuordnen'),  # Nr 61
     'tage_ohne_kanal_deckung': Handgriff(AUSKUNFT, 'Was gilt', '46-energieprofil--zaehler-abdeckung'),  # Nr 62
     'pv_zaehler_ohne_stundenwerte': Handgriff(SPRUNG, 'Zur Zuordnung', '46-energieprofil--zaehler-abdeckung'),  # «App: Prognose-Seiten» C4: PV-Zähler ohne Stundenwerte an ganzen Tagen mit Sonne
+    'zaehler_ohne_tageswerte': Handgriff(SPRUNG, 'Zur Zuordnung', '46-energieprofil--zaehler-abdeckung'),  # Harte Regel «Zähler und HA-Parität» Nr. 6: Zähler ohne PV mit ganzen Tagen ohne Zeile
+    'zaehler_ohne_monatswert': Handgriff(SPRUNG, 'Zur Zuordnung', '46-energieprofil--zaehler-abdeckung'),  # Harte Regel «Zähler und HA-Parität» HP-1: zugeordneter Zähler ohne Menge in abgeschlossenen Monaten
     'einspeisung_groesser_erzeugung_tage': Handgriff(AKTION, 'Tage neu aufbauen', '47-energieprofil--plausibilitaet'),  # Nr 63
     'nachtrag_nach_eingefrorenem_zaehler': Handgriff(AUSKUNFT, 'Was gilt', '47-energieprofil--plausibilitaet'),  # Nr 64
     'erfassung_stillstand': Handgriff(AUSKUNFT, 'Was gilt', '47-energieprofil--plausibilitaet'),  # N-799 S3 (16.11.2026); ohne Fund OK-Zeile desselben Codes (Ziel des Links befund=)
@@ -199,6 +213,8 @@ HANDGRIFFE: dict[str, Handgriff] = {
     'md_einspeisung_groesser_pv': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # Nr 108
     'md_mehr_pv_verwendet_als_erzeugt': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # Nr 109
     'md_feld_dreifach_vorjahr': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # Nr 110
+    'md_anlagenwert_ueber_geraeten': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # N-881 Teil 2: Anlagenwert über Σ Geräte
+    'md_weicht_von_ha_ab': Handgriff(SPRUNG, 'Monat öffnen', '45-monatsdaten--plausibilitaet'),  # N-881 Teil 3: Abschluss ≠ HA-Monatswert
     'sensor_ohne_langzeitstatistik': Handgriff(AUSKUNFT, 'Was gilt', '415a-sensor-ohne-langzeitstatistik'),  # Nr 111
     'mqtt_subscriber_laeuft_nicht': Handgriff(SPRUNG, 'Zur Verbindung', '48-mqtt-topic-abdeckung'),  # Nr 112
     'mqtt_topics_nie_empfangen': Handgriff(SPRUNG, 'Topics prüfen', '48-mqtt-topic-abdeckung'),  # Nr 113
@@ -354,6 +370,9 @@ GRUPPEN: dict[str, GruppenVorlage] = {
     "emob_pv_ladung_groesser_gesamt": GruppenVorlage(
         "{n} Monate: PV-Ladung größer als Gesamtladung", "monat",
         "Ein Monat öffnet seine Erfassung am Feld der PV-Ladung.", je=("investition_id",)),
+    "emob_wallbox_ladung_ungleich_pv_netz": GruppenVorlage(
+        "{n} Monate: Ladung passt nicht zu PV + Netz", "monat",
+        "Ein Monat öffnet seine Erfassung am Feld der Ladung.", je=("investition_id",)),
     "wp_arbeitszahl_zu_hoch": GruppenVorlage(
         "{n} Monate mit unplausibel hoher Arbeitszahl", "monat",
         "Ein Monat öffnet seine Erfassung an der Wärmemenge.", je=("investition_id",)),

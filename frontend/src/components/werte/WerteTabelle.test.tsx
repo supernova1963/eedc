@@ -140,16 +140,16 @@ describe('WerteTabelle', () => {
     expect(heads.some((h) => h.textContent === '2024')).toBe(true)
   })
 
-  it('Tages-Granularität: Tag-native Spalte sichtbar, Footer „Tage", keine WP JAZ', () => {
+  it('Tages-Granularität: Tag-native Spalte sichtbar, Footer „Tage", keine WP Arbeitszahl', () => {
     const tage = [tw('2026-05-10'), tw('2026-05-11')].map(tagesZeile)
     render(<WerteTabelle rows={tage} granularitaet="tag" />)
     // Tag-natives Default-Feld (Überschuss / Peak PV) erscheint
     expect(screen.getByText(/Überschuss \(kWh\)/)).toBeInTheDocument()
     expect(screen.getByText('2 Tage')).toBeInTheDocument()
-    // Picker zeigt keinen monat-only Eintrag „WP JAZ" (bis 28.10.2026 stand hier „WP Wärme" — die gibt es seit
+    // Picker zeigt keinen monat-only Eintrag „WP Arbeitszahl" (bis N-882 „WP JAZ") (bis 28.10.2026 stand hier „WP Wärme" — die gibt es seit
     // 29.10. auch je Tag, aus der Wärmepumpen-Tagesreihe)
     fireEvent.click(screen.getByRole('button', { name: /Spalten/ }))
-    expect(screen.queryByText('WP JAZ')).not.toBeInTheDocument()
+    expect(screen.queryByText('WP Arbeitszahl')).not.toBeInTheDocument()
     expect(screen.getByText('WP Wärme')).toBeInTheDocument()
     // Grundlast je Nacht steht als WÄHLBARE Spalte im Picker (OB73-gif, #395) —
     // nicht voreingestellt, wie alle Zusatzspalten seit rapahls Sonstiges-Wunsch.
@@ -387,6 +387,65 @@ describe('WerteTabelle', () => {
       expect(csvFuss[2]).toBe(100)
       expect(csvFuss[3]).toBe(200)
     })
+
+    // Harte Regel Nr. 6 (Etappe 1, Lauf 8): eine Summe über einen Teil der Zeilen heißt «unvollständig», Δ zeigt «—» —
+    // auf der Seite des Zeitraums wie auf der des Vergleichs. Eine 0 ist ein Wert (Gegenprobe im selben Test).
+    it('Fuß über einen Teil der Zeilen: «unvollständig», Δ «—»; eine 0 ist ein Wert', () => {
+      const vergleich = richteMonateAus([mz(1, 2024, { erzeugung: 50 }), mz(2, 2024, { erzeugung: 50 })].map(monatsZeile))
+      const { unmount } = render(
+        <WerteTabelle
+          rows={[mz(1, 2025, { erzeugung: 100 }), mz(2, 2025, { erzeugung: null })].map(monatsZeile)}
+          vorjahrRows={vergleich}
+          granularitaet="monat" jahrLabel={2025} vergleichLabel={2024} vergleichDefaultAn
+        />,
+      )
+      let fuss = within(screen.getAllByRole('row').at(-1)!).getAllByRole('cell')
+      expect(fuss[1]).toHaveTextContent('100unvollständig')
+      expect(fuss[2]).toHaveTextContent('100')
+      expect(fuss[2]).not.toHaveTextContent('unvollständig')
+      expect(fuss[3]).toHaveTextContent('—')
+      let csvFuss = exportiereUndLiesFuss()
+      expect(csvFuss[0]).toBe('2 Monate (unvollständig: PV-Erzeugung (kWh) 2025)')
+      expect(csvFuss[1]).toBe(100)
+      expect(csvFuss[2]).toBe(100)
+      expect(csvFuss[3]).toBe('')
+      unmount()
+      vi.mocked(exportToCSV).mockClear()
+
+      // Lücke auf der Seite des Vergleichs: dort das Wort, Δ «—».
+      const { unmount: weg } = render(
+        <WerteTabelle
+          rows={[mz(1, 2025, { erzeugung: 100 }), mz(2, 2025, { erzeugung: 200 })].map(monatsZeile)}
+          vorjahrRows={richteMonateAus([mz(1, 2024, { erzeugung: 50 }), mz(2, 2024, { erzeugung: null })].map(monatsZeile))}
+          granularitaet="monat" jahrLabel={2025} vergleichLabel={2024} vergleichDefaultAn
+        />,
+      )
+      fuss = within(screen.getAllByRole('row').at(-1)!).getAllByRole('cell')
+      expect(fuss[1]).not.toHaveTextContent('unvollständig')
+      expect(fuss[2]).toHaveTextContent('50unvollständig')
+      expect(fuss[3]).toHaveTextContent('—')
+      csvFuss = exportiereUndLiesFuss()
+      expect(csvFuss[0]).toBe('2 Monate (unvollständig: PV-Erzeugung (kWh) 2024)')
+      expect(csvFuss[3]).toBe('')
+      weg()
+      vi.mocked(exportToCSV).mockClear()
+
+      // Gegenprobe: dieselbe Zeile mit 0 statt «—» ist vollständig.
+      render(
+        <WerteTabelle
+          rows={[mz(1, 2025, { erzeugung: 100 }), mz(2, 2025, { erzeugung: 0 })].map(monatsZeile)}
+          vorjahrRows={vergleich}
+          granularitaet="monat" jahrLabel={2025} vergleichLabel={2024} vergleichDefaultAn
+        />,
+      )
+      fuss = within(screen.getAllByRole('row').at(-1)!).getAllByRole('cell')
+      expect(fuss[1]).toHaveTextContent('100')
+      expect(fuss[1]).not.toHaveTextContent('unvollständig')
+      expect(fuss[3]).toHaveTextContent('=')
+      csvFuss = exportiereUndLiesFuss()
+      expect(csvFuss[0]).toBe('2 Monate')
+      expect(csvFuss[3]).toBe(0)
+    })
   })
 })
 
@@ -418,7 +477,7 @@ describe('WerteTabelle — gesperrte Kennzahl nennt ihren Grund sichtbar (N-374)
   function mitCopSpalte(rows: ReturnType<typeof monatsZeile>[]) {
     render(<WerteTabelle rows={rows} granularitaet="monat" />)
     fireEvent.click(screen.getByRole('button', { name: /Spalten/ }))
-    const label = screen.getByText('WP JAZ').closest('label')!
+    const label = screen.getByText('WP Arbeitszahl').closest('label')!
     fireEvent.click(within(label).getByRole('checkbox'))
   }
 
@@ -431,11 +490,11 @@ describe('WerteTabelle — gesperrte Kennzahl nennt ihren Grund sichtbar (N-374)
     ].map(monatsZeile))
 
     // Sichtbarer Textknoten — ein `title=` würde hier NICHT gefunden.
-    const zeile = screen.getByText(`WP JAZ: ${GRUND}`)
+    const zeile = screen.getByText(`WP Arbeitszahl: ${GRUND}`)
     expect(zeile).toBeInTheDocument()
     // Und er steht genau EINMAL, obwohl beide Monate ihn tragen: derselbe Satz
     // je Zeile wäre Rauschen statt Auskunft.
-    expect(screen.getAllByText(`WP JAZ: ${GRUND}`)).toHaveLength(1)
+    expect(screen.getAllByText(`WP Arbeitszahl: ${GRUND}`)).toHaveLength(1)
   })
 
   it('lässt die Zelle selbst beim „—" — der Grund ersetzt den Wert nicht', () => {
